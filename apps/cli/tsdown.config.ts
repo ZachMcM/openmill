@@ -7,7 +7,7 @@ export default defineConfig({
   platform: "node",
   target: "node24",
   format: "esm",
-  deps: { alwaysBundle: [/^@openmill\//] },
+  deps: { alwaysBundle: [/^[^.]/], onlyBundle: false },
   copy: [
     `${assets}/.claude-plugin`,
     `${assets}/skills`,

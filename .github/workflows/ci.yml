@@ -29,12 +29,16 @@ jobs:
 
       - run: pnpm build
 
-      - name: Smoke test the packed CLI
+      - name: Smoke test the standalone CLI tarball
         run: |
-          pnpm --filter openmill pack --pack-destination "$RUNNER_TEMP"
-          npm install -g "$RUNNER_TEMP"/openmill-*.tgz
+          version="$(node -p "require('./apps/cli/package.json').version")"
+          tarball="$RUNNER_TEMP/openmill-${version}.tar.gz"
+          unpacked="$RUNNER_TEMP/openmill-unpacked"
+          tar -czf "$tarball" -C apps/cli dist package.json
+          mkdir -p "$unpacked"
+          tar -xzf "$tarball" -C "$unpacked"
           export OPENMILL_HOME="$RUNNER_TEMP/openmill-home"
-          openmill --version
-          openmill ls
-          openmill server status
-          openmill server stop
+          node "$unpacked/dist/bin/openmill.mjs" --version
+          node "$unpacked/dist/bin/openmill.mjs" ls
+          node "$unpacked/dist/bin/openmill.mjs" server status
+          node "$unpacked/dist/bin/openmill.mjs" server stop

@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import * as p from "@clack/prompts";
 import {
@@ -29,15 +29,9 @@ import {
   uninstallPlugin,
   writeMarketplace,
 } from "./plugin.ts";
-import { hasCommand, run, runInherited, runOrThrow } from "./system.ts";
+import { hasCommand, run, runOrThrow } from "./system.ts";
 import { answer, Cancelled } from "./ui.ts";
-import {
-  installedGlobalVersion,
-  isInside,
-  isNewerVersion,
-  meetsNodeVersion,
-  MIN_NODE_MAJOR,
-} from "./versions.ts";
+import { installedGlobalVersion, isInside, meetsNodeVersion, MIN_NODE_MAJOR } from "./versions.ts";
 
 export interface InstallOptions {
   yes: boolean;
@@ -412,56 +406,6 @@ export async function install(options: InstallOptions): Promise<void> {
     }
 
     throw error;
-  }
-}
-
-export async function update(): Promise<void> {
-  p.intro(pc.inverse(" openmill update "));
-
-  const root = await globalRoot();
-
-  if (!isInside(runningBin(), root)) {
-    throw new Error("openmill isn't installed globally. Run npx openmill install first.");
-  }
-
-  try {
-    const latest = (await runOrThrow("npm", ["view", pkg.name, "version"])).trim();
-
-    if (isNewerVersion(latest, pkg.version)) {
-      await step(`Installing openmill ${latest}`, async () => {
-        await runOrThrow("npm", ["install", "-g", `${pkg.name}@${latest}`]);
-
-        return undefined;
-      });
-
-      const dir = join(root, pkg.name);
-      const installed = JSON.parse(await readFile(join(dir, "package.json"), "utf8")) as {
-        bin: Record<string, string>;
-      };
-
-      process.exitCode = await runInherited(process.execPath, [
-        join(dir, installed.bin[pkg.name] as string),
-        "update",
-      ]);
-
-      return;
-    }
-
-    p.log.info(`Already on ${pkg.version}`);
-
-    await setUpPlugins(await readyAgents(), resolvePaths().home);
-
-    const status = await serverStatus(localClient());
-
-    if (status && status.version !== pkg.version) {
-      await stopRunningServer();
-    }
-
-    p.outro("openmill is up to date");
-  } catch (error) {
-    throw new Error(`${(error as Error).message}\nRun openmill update again to finish.`, {
-      cause: error,
-    });
   }
 }
 
