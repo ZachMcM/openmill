@@ -1,49 +1,103 @@
 # Usage
 
-This page lists the `openmill` commands and how `openmill add` queues docs.
+This page shows how to queue work with `openmill add`, stack dependent PRs, run interactive
+sessions, monitor jobs, and customize prompts.
+
+## Queueing targets
+
+openmill uses no YAML frontmatter and never reads your markdown files or calls Linear, Jira, or
+Notion APIs. Instead, `openmill add` embeds the target path, URL, or inline prompt into a
+non-configurable prompt preamble and launches a T3 Code thread. The agent reads local files from
+disk and fetches tickets through the MCP servers configured in T3 Code.
+
+| Target type    | Example                                                              | Derived ID | `--id` required |
+| -------------- | -------------------------------------------------------------------- | ---------- | --------------- |
+| Linear issue   | `openmill add https://linear.app/acme/issue/ENG-142/oauth-login`     | `eng-142`  | No              |
+| Jira issue     | `openmill add https://acme.atlassian.net/browse/PLAT-889`            | `plat-889` | No              |
+| Local markdown | `openmill add docs/auth.md`                                          | `auth`     | No              |
+| Notion page    | `openmill add https://www.notion.so/acme/Auth-Spec-abc123 --id auth` | none       | Yes             |
+| Inline prompt  | `openmill add -p "Add rate limiting to POST /login" --id rate-limit` | none       | Yes             |
+
+Pass `--id <name>` on any target to override the derived ID.
+
+You can override defaults for a single job with `--base`, `--provider`, `--model`, and `--effort`.
+A job keeps the settings it was queued with, so later config edits do not alter queued or running
+jobs. Re-adding an ID that is already running or finished fails unless you pass `--force`, which
+replaces the job from scratch.
+
+## Stacking dependent PRs
+
+Chain jobs with `--deps <id...>`:
 
 ```sh
-openmill add docs/login.md        # queue a doc (and the docs it depends on)
-openmill ls                       # list unfinished jobs
-openmill ls --all                 # include merged, cancelled, and closed jobs
-openmill ls --since 2d --state failed   # failed jobs updated in the last two days
-openmill ls --repo .              # jobs in the current repo
-openmill watch                    # the same list, redrawn whenever a job changes
-openmill open login               # focus the job's window, or reopen its session
-openmill show login               # worktree, window, session, and transcript
-openmill cancel login             # close the window and cancel the job
-openmill requeue login            # resume a failed job, or restart one whose window closed
-openmill clean                    # close the windows of finished jobs
-openmill config set concurrency 3
-openmill config unset model       # back to the default
-openmill config set notify_command "curl -s -d @- ntfy.sh/my-topic"  # JSON payload on stdin
-openmill notify add               # set up Discord or Slack notifications
-openmill config set trusted_bots "coderabbitai[bot],copilot-pull-request-reviewer[bot]"
-openmill config list
-openmill server status
-openmill server stop
+openmill add https://linear.app/acme/issue/ENG-140/session-store
+openmill add https://linear.app/acme/issue/ENG-141/oauth-flow --deps eng-140
+openmill add docs/login-ui.md --deps eng-141
 ```
 
-Plain `openmill ls` hides `merged`, `cancelled`, and `closed` jobs and says how many it hid. `-a`
-or `--all` shows them. `--since` takes a duration (`30m`, `2h`, `3d`, `1w`), a date
-(`2026-11-01`, from local midnight), or a timestamp, and keeps jobs whose last change is that
-recent. `--state` takes states separated by commas or repeated, and shows exactly those states,
-finished ones included. `--repo` keeps jobs from the git repo that holds the path. The `UPDATED`
-column shows how long ago each job last changed.
+A dependent job stays `queued` until every dependency has an open draft PR. Once `eng-140` opens a
+draft PR, `eng-141` branches from `eng-140`'s branch and targets `eng-140` as its PR base. It does
+not wait for `eng-140` to merge.
 
-`openmill watch` takes the same flags as `openmill ls` and keeps the list on screen, redrawing it
-whenever a job changes. If the server restarts, it reconnects on its own. Press ctrl-c to exit.
+When `eng-140` merges, openmill rebases `eng-141` onto the base branch, force-pushes with lease,
+and retargets `eng-141`'s PR. See [How it works](./how-it-works.md) for conflict handling and
+restacking details.
 
-`openmill add` takes files or directories. For a directory, it queues every `.md` file under it
-that has an `id`, skips files without one, and pulls in each doc's dependencies even when they live
-elsewhere. Queuing a doc that is still `queued` or `blocked` updates it. A doc that already started
-is rejected unless you pass `--force`, which cancels its session and queues it from scratch.
-`--base`, `--agent`, `--permission-mode`, `--terminal`, `--model`, and `--effort` override the
-[config](./configuration.md) for the docs in that call. A job keeps the agent, permission mode, and terminal it was
-queued with, so changing the config later doesn't change jobs already queued or running.
+## Interactive mode
 
-The first command that needs the server starts it in the background. State lives in
-`~/.openmill`, or in `OPENMILL_HOME` when it's set.
+Pass `--interactive` (which requires `--id`) when you want to drive the T3 Code session yourself:
 
-See [Jobs](./jobs.md) for what happens after a doc is queued, [Design docs](./design-docs.md) for
-the doc format, and [Notifications](./notifications.md) for `notify_command` and `openmill notify`.
+```sh
+openmill add --interactive --id billing-migration --deps eng-141
+```
+
+openmill creates the stacked git worktree and starts a T3 Code thread without the autonomous PR
+loop instructions. Open the thread with `openmill open billing-migration` and work in T3 Code as
+usual. Once you open a draft PR on that branch, openmill picks it up automatically, watches CI and
+reviews, runs follow-ups, and unblocks any jobs that depend on `billing-migration`.
+
+## Watching and managing jobs
+
+The first command that needs the background server starts it automatically. State lives in
+`~/.openmill`, or in `OPENMILL_HOME` when set.
+
+```sh
+openmill ls                             # fast one-shot table of active jobs
+openmill ls --all                       # include merged, cancelled, and closed jobs
+openmill ls --since 2d --state failed   # failed jobs updated in the last 2 days
+openmill ls --repo .                    # jobs in the current git repo
+openmill watch                          # persistent live terminal view over SSE
+openmill show eng-142                   # worktree, branch, PR, and T3 thread details
+openmill open eng-142                   # open the job's T3 Code thread
+openmill cancel eng-142                 # cancel locally and print active T3 thread info
+openmill requeue eng-142                # retry a failed job or approve an awaiting_push job
+```
+
+Plain `openmill ls` hides `merged`, `cancelled`, and `closed` jobs and reports how many it hid.
+`openmill watch` accepts the same filter flags as `openmill ls`, subscribes to the server's SSE
+stream (`GET /events`) on the Unix socket, updates in place as jobs transition, and reconnects if
+the server restarts.
+
+`openmill cancel <id>` cancels the job in openmill and, if a T3 Code thread is still active, prints
+the thread info so you can stop or inspect it in T3 Code.
+
+## Customizing prompts
+
+openmill splits every run prompt into two parts:
+
+1. A non-configurable context preamble containing the target path, URL, or prompt, plus branch and
+   base branch details (and PR threads or failing checks on follow-ups).
+2. Configurable workflow instructions for `feature` runs and `followup` runs.
+
+Inspect and edit instructions globally or per repo:
+
+```sh
+openmill prompt show feature
+openmill prompt set feature "Follow Conventional Commits and run pnpm check." --repo .
+openmill prompt set followup --file ./followup-instructions.md
+openmill prompt reset feature --repo .
+```
+
+See [CLI reference](./cli.md) for every flag, [Configuration](./configuration.md) for
+`~/.openmill/config.json`, [Installation](./installation.md) for setup, and
+[How it works](./how-it-works.md) for the full lifecycle.

@@ -1,0 +1,138 @@
+# CLI reference
+
+Complete reference for `openmill` commands, flags, and environment variables.
+
+## Job commands
+
+### `openmill add [target]`
+
+Queue a Linear URL, Jira URL, Notion URL, local markdown file, inline prompt, or interactive
+session.
+
+| Flag                  | Description                                                                                                  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `--id <id>`           | Job ID. Auto-derived for Linear, Jira, and local `.md` files; required for Notion, `-p`, and `--interactive` |
+| `--deps <id...>`      | One or more dependency job IDs to stack on top of                                                            |
+| `-p, --prompt <text>` | Inline prompt target (requires `--id`)                                                                       |
+| `--interactive`       | Create stacked worktree and T3 Code thread without the autonomous PR loop (requires `--id`)                  |
+| `--base <branch>`     | Override the base branch for this job                                                                        |
+| `--provider <name>`   | Override the T3 Code provider for this job                                                                   |
+| `--model <name>`      | Override the model for this job                                                                              |
+| `--effort <level>`    | Override the effort level for this job                                                                       |
+| `--force`             | Replace an existing job with the same ID from scratch                                                        |
+
+### `openmill ls`
+
+Print a fast, one-shot table of jobs. Hides `merged`, `cancelled`, and `closed` jobs by default.
+
+| Flag               | Description                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------------ |
+| `-a, --all`        | Include `merged`, `cancelled`, and `closed` jobs                                                 |
+| `--since <window>` | Keep jobs updated within a duration (`30m`, `2h`, `3d`, `1w`), date (`2026-11-01`), or timestamp |
+| `--state <states>` | Show only the listed states (comma-separated or repeated), including finished ones               |
+| `--repo <path>`    | Filter to jobs in the git repository containing `<path>`                                         |
+
+### `openmill watch`
+
+Open a persistent live terminal view streamed over SSE (`GET /events`) from the local server's Unix
+socket. Press `q` or `Ctrl-C` to exit.
+
+### `openmill show <id>`
+
+Print full details for a job, including its state, target, worktree path, branch, base branch,
+dependencies, PR URL, and T3 Code thread ID.
+
+### `openmill open <id>`
+
+Open the job's T3 Code thread.
+
+### `openmill cancel <id>`
+
+Cancel the job in openmill. If the job's T3 Code thread is still running, openmill prints the
+active thread info so you can inspect or stop it directly.
+
+### `openmill requeue <id>`
+
+Requeue a `failed`, `needs_input`, or `awaiting_push` job. On an `awaiting_push` job, `requeue`
+approves pushing the committed follow-up changes.
+
+## Config and prompt commands
+
+### `openmill config <action>`
+
+Read and update `~/.openmill/config.json` while jobs are running. Pass `--repo <path>` to target
+per-repo overrides under `repos[<absolute-path>]`.
+
+```sh
+openmill config list [--repo <path>]
+openmill config get <key> [--repo <path>]
+openmill config set <key> <value> [--repo <path>]
+openmill config unset <key> [--repo <path>]
+```
+
+See [Configuration](./configuration.md) for every config key and default.
+
+### `openmill prompt <action>`
+
+View, override, or reset the configurable workflow instructions for `feature` and `followup` runs.
+Pass `--repo <path>` to apply changes to a single repository.
+
+```sh
+openmill prompt show [feature|followup] [--repo <path>]
+openmill prompt set <feature|followup> [text] [--file <path>] [--repo <path>]
+openmill prompt reset <feature|followup> [--repo <path>]
+```
+
+`openmill prompt show` defaults to `feature` and prints whether the active prompt comes from the
+built-in default, a global override, or a repo override. `openmill prompt set` accepts inline text,
+`--file <path>`, or `-` to read from stdin.
+
+## Server and lifecycle commands
+
+### `openmill server status`
+
+Show whether the background server is running, its PID, version, and Unix socket path.
+
+### `openmill server stop`
+
+Stop the background server cleanly. Running T3 Code threads continue inside T3 Code and are picked
+back up when the server starts again.
+
+### `openmill install`
+
+Run the setup wizard and install the `verify` skill and macOS `Openmill.app` helper.
+
+| Flag            | Description                                              |
+| --------------- | -------------------------------------------------------- |
+| `--reconfigure` | Rerun the setup wizard even when `setupComplete` is true |
+| `--yes`         | Accept defaults without interactive prompts              |
+
+### `openmill update`
+
+Download and install a release through `install.sh`.
+
+| Flag              | Description                                                     |
+| ----------------- | --------------------------------------------------------------- |
+| `--prerelease`    | Pick the latest release across stable and `-rc.<n>` prereleases |
+| `--version <tag>` | Install a specific release tag (for example `v2.0.0-rc.1`)      |
+| `--force`         | Reinstall even if already on the target version                 |
+
+### `openmill uninstall`
+
+Stop the server and remove installed versions, CLI symlinks, `Openmill.app`, and `verify` skill
+links or copies.
+
+| Flag      | Description                                        |
+| --------- | -------------------------------------------------- |
+| `--purge` | Also delete `~/.openmill` (config, database, data) |
+
+## Environment variables
+
+| Variable         | Description                                                                   |
+| ---------------- | ----------------------------------------------------------------------------- |
+| `OPENMILL_HOME`  | Override the state directory (defaults to `~/.openmill`)                      |
+| `OPENMILL_DEBUG` | Set to `1` before starting the server to log ignored reviews and debug detail |
+| `GITHUB_TOKEN`   | Optional GitHub token used by `install.sh` and `openmill update`              |
+
+See [Usage](./usage.md), [Configuration](./configuration.md), [Installation](./installation.md),
+and [How it works](./how-it-works.md).

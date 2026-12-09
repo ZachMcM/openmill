@@ -1,53 +1,112 @@
 # Installation
 
-This page covers what `openmill install` does, how to update and remove openmill, and the
-permission modes agents run in.
+This page covers prerequisites, installing openmill from GitHub Releases, the first-run setup
+wizard, native desktop notifications, updating, and uninstalling.
 
-Requires macOS or Linux, Node 24 or later, `git`, the GitHub CLI (`gh`) signed in with
-`gh auth login`, a terminal ([Rex](https://www.superlogical.com/rex),
-[herdr](https://herdr.dev), or tmux 3.0 or later), and at least one signed-in agent CLI: Claude Code (`claude`) or
-Codex (`codex`).
+## Prerequisites
+
+- macOS or Linux
+- Node 24 or later
+- `git`
+- GitHub CLI (`gh`), signed in with `gh auth login`
+- T3 Code (`t3`)
+- On macOS, Xcode Command Line Tools (`xcode-select --install`) for native desktop notifications
+
+## Install
+
+Install the latest stable release:
 
 ```sh
-npx openmill install
+curl -fsSL https://github.com/ZachMcM/openmill/releases/latest/download/install.sh | sh
 ```
 
-It:
+Install the latest prerelease (`-rc.<n>` or newer stable):
 
-1. checks the prerequisites above, including whether each agent CLI can launch and is signed in
-2. installs `openmill` globally with `npm install -g`, at the version you ran
-3. creates `~/.openmill`
-4. installs the openmill plugin, which has the workflow skill and review agents, from a local
-   marketplace in `~/.openmill/plugin`, for each agent that's ready. For Codex it also copies the
-   review agents into `~/.codex/agents`
-5. stops a running server from an older version, so the next command starts the new one
-6. asks which agent runs jobs by default when more than one is ready, then asks for
-   [`concurrency`, `model`, and `effort`](./configuration.md). For Codex, the model and effort lists come from
-   `codex debug models`
+```sh
+curl -fsSL https://github.com/ZachMcM/openmill/releases/latest/download/install.sh | sh -s -- --prerelease
+```
 
-Pass `--yes` to skip the prompts and keep the defaults.
+Install a specific version:
 
-To upgrade, run `openmill update`. It installs the latest release, refreshes the agent plugins, and
-stops a server from the old version. It keeps your config and asks no questions. Config keys added
-in a new release get their defaults, which you can change with [`openmill config set`](./configuration.md).
+```sh
+curl -fsSL https://github.com/ZachMcM/openmill/releases/latest/download/install.sh | sh -s -- --version v2.0.0
+```
 
-To remove openmill, run `openmill uninstall`. It stops the server and removes the plugins, the
-Codex review agents, and the global package. It keeps `~/.openmill` unless you pass `--purge`.
+`install.sh` checks for Node 24 or later, downloads `openmill-<version>.tar.gz` and `SHA256SUMS`
+from GitHub Releases, verifies the SHA-256 digest, unpacks the standalone bundle into
+`~/.openmill/versions/<version>`, and points `~/.openmill/current` at it. It links
+`~/.openmill/bin/openmill` and, when `~/.local/bin` exists or is on `PATH`, links
+`~/.local/bin/openmill`. If `GITHUB_TOKEN` is set or `gh auth token` returns a token, `install.sh`
+uses it to avoid anonymous GitHub API rate limits.
 
-## Permission modes
+At the end, `install.sh` runs `openmill install`.
 
-> [!CAUTION]
-> openmill starts Claude in auto mode by default, where Claude's own classifier approves or blocks
-> each action. With `permission_mode` set to `bypass`, sessions start with
-> `--dangerously-skip-permissions`, so an agent can run any command and edit any file your user
-> can. In both modes a hook denies `gh pr ready` and `gh pr merge`, but an agent that sets out to
-> get around it can.
+## First-run wizard
 
-Auto mode needs a model Claude's classifier supports. Claude 2.1.328 silently drops to manual mode
-for other models, so openmill fails the run with a message that says to pick a supported model or
-set [`permission_mode`](./configuration.md) to `bypass`. In bypass mode, the first job shows Claude Code's Bypass
-Permissions warning in the job's window. Run `openmill open <id>` and accept it once. openmill
-never accepts it for you. openmill also marks each repo you queue as trusted in `~/.claude.json`,
-so Claude doesn't ask to trust every new worktree.
+On first install, `openmill install` runs an interactive wizard that configures:
 
-For how Codex runs in each mode, see [Supported agents](./agents.md).
+1. Default T3 Code provider, model, and effort level.
+2. Maximum concurrent jobs (`concurrency`).
+3. Installation of the `verify` skill via symlink or copy into your Claude, Codex, and Antigravity
+   skill directories.
+4. On macOS, compilation and local ad-hoc signing of `~/.openmill/Openmill.app` for native desktop
+   notifications.
+
+The wizard writes `setupComplete: true` to `~/.openmill/config.json` alongside
+`~/.openmill/config.schema.json`. Later installs and updates see `setupComplete: true` and skip
+the prompts.
+
+To rerun the wizard at any time:
+
+```sh
+openmill install --reconfigure
+```
+
+Pass `--yes` to accept defaults without interactive prompts.
+
+## Native desktop notifications
+
+openmill sends native desktop notifications only. It does not integrate with Slack, Discord, or
+custom shell commands.
+
+- **macOS.** During install and update, openmill compiles a headless Swift app bundle at
+  `~/.openmill/Openmill.app` with `swiftc` and ad-hoc signs it with `codesign`. The app has no
+  Dock icon (`LSUIElement`), posts notifications through `UNUserNotificationCenter`, and opens the
+  PR or T3 Code thread when you click a banner. If `swiftc` is missing, install skips building
+  `Openmill.app` and prints an `xcode-select --install` reminder. There is no `osascript` fallback.
+- **Linux.** The server calls `notify-send -a openmill -i <icon>`. If `notify-send` is not
+  installed, the server disables desktop notifications for that run and logs once.
+
+Turn notifications off at any time with `openmill config set notify_desktop false`. See
+[Configuration](./configuration.md) for all config keys.
+
+## Updating
+
+```sh
+openmill update
+openmill update --prerelease
+openmill update --version v2.0.0-rc.1
+openmill update --force
+```
+
+`openmill update` fetches `install.sh` from GitHub Releases and runs it with the flags you passed.
+It keeps your `config.json`, skips the setup wizard when `setupComplete` is `true`, refreshes the
+`verify` skill and `Openmill.app` when their sources change, and stops a running server from an
+older version so the next command starts the new one.
+
+With `--prerelease`, openmill picks the highest semver tag across both stable releases and
+`-rc.<n>` prereleases.
+
+## Uninstalling
+
+```sh
+openmill uninstall
+openmill uninstall --purge
+```
+
+`openmill uninstall` stops the background server and removes installed versions, CLI symlinks,
+`~/.openmill/Openmill.app`, and the installed `verify` skill links or copies. It keeps your config
+and database under `~/.openmill` unless you pass `--purge`.
+
+Next: [Usage](./usage.md), [CLI reference](./cli.md), [How it works](./how-it-works.md), or
+[Configuration](./configuration.md).
