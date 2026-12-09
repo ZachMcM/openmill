@@ -1,31 +1,16 @@
-import { basename } from "node:path";
 import { EVENT_LABELS, type NotificationPayload } from "./types.ts";
 
-const REASON_LIMIT = 300;
+const BODY_LIMIT = 200;
 
-export const TEST_TITLE = "openmill is connected";
-export const TEST_BODY = "You'll get messages here when a job needs you or opens a PR.";
-
-export function title(payload: NotificationPayload): string {
-  const label = EVENT_LABELS[payload.event];
-
-  return `${label.charAt(0).toUpperCase()}${label.slice(1)} · ${payload.job}`;
+export function desktopTitle(payload: NotificationPayload): string {
+  return `openmill: ${payload.job} ${EVENT_LABELS[payload.event]}`;
 }
 
-export function repoName(payload: NotificationPayload): string {
-  return basename(payload.repo);
-}
+export function desktopBody(payload: NotificationPayload): string {
+  const hint = `Run ${payload.open}.`;
+  const limit = BODY_LIMIT - hint.length - 1;
+  const reason = payload.reason?.replace(/\s+/g, " ").trim() ?? "";
+  const clipped = reason.length > limit ? `${reason.slice(0, limit - 1).trimEnd()}…` : reason;
 
-export function reason(payload: NotificationPayload): string | undefined {
-  const text = payload.reason?.replace(/\s+/g, " ").trim();
-
-  if (!text) {
-    return undefined;
-  }
-
-  return text.length > REASON_LIMIT ? `${text.slice(0, REASON_LIMIT - 1).trimEnd()}…` : text;
-}
-
-export function matchedPrefix(url: string, prefixes: readonly string[]): string | undefined {
-  return prefixes.find((prefix) => url.startsWith(prefix));
+  return clipped ? `${clipped} ${hint}` : hint;
 }

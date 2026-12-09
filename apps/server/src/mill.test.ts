@@ -105,7 +105,6 @@ function mill(term: Terminal, gh = github(), herdr = terminal([])): Mill {
     db,
     paths,
     config: DEFAULT_CONFIG,
-    notifiers: [],
     terminals: { rex: term, herdr, tmux: terminal([]) },
     agents: { claude: claudeAgent, codex: {} as Agent },
     github: gh,

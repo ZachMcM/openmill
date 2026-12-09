@@ -6,7 +6,8 @@ export interface Paths {
   home: string;
   db: string;
   config: string;
-  notifiers: string;
+  notifierApp: string;
+  notifierAppHash: string;
   socket: string;
   pid: string;
   log: string;
@@ -24,7 +25,8 @@ export function resolvePaths(): Paths {
     home,
     db: join(home, "openmill.db"),
     config: join(home, "config.json"),
-    notifiers: join(home, "notifiers.json"),
+    notifierApp: join(home, "Openmill.app"),
+    notifierAppHash: join(home, "Openmill.app.sha256"),
     socket: join(home, "server.sock"),
     pid: join(home, "server.pid"),
     log: join(home, "server.log"),

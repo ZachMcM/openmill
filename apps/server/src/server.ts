@@ -9,7 +9,6 @@ import { ghCli } from "./github.ts";
 import { claudeAgent } from "./agent/claude.ts";
 import { codexAgent } from "./agent/codex.ts";
 import { Mill } from "./mill.ts";
-import { readNotifiers } from "./notifier-store.ts";
 import { resolvePaths } from "./paths.ts";
 import { createHerdrTerminal } from "./terminal/herdr.ts";
 import { createTmuxTerminal } from "./terminal/tmux.ts";
@@ -41,7 +40,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       db,
       paths,
       config: await readConfig(paths.config),
-      notifiers: await readNotifiers(paths.notifiers, options.log ?? (() => {})),
       terminals: {
         rex: createRexTerminal(paths.rexSession),
         herdr: createHerdrTerminal(paths.herdrWorkspace),

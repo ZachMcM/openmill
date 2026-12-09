@@ -18,7 +18,6 @@ describe("config", () => {
     expect(parseConfigValue("model", "opus")).toEqual({ ok: true, value: "opus" });
     expect(parseConfigValue("notify_desktop", "false")).toEqual({ ok: true, value: false });
     expect(parseConfigValue("notify_desktop", "no").ok).toBe(false);
-    expect(parseConfigValue("notify_command", "")).toEqual({ ok: true, value: undefined });
     expect(parseConfigValue("review_push", "auto")).toEqual({ ok: true, value: "auto" });
     expect(parseConfigValue("ci_push", "never").ok).toBe(false);
     expect(parseConfigValue("followup_attempts", "0").ok).toBe(false);

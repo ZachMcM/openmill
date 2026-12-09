@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { iconPath } from "@openmill/assets";
 import {
   CLEANABLE_STATES,
   DEFAULT_CONFIG,
@@ -60,9 +61,7 @@ import {
   transition,
 } from "./mill/lifecycle.ts";
 import { graphFor, launch, reopen, repoGraph } from "./mill/session.ts";
-import { createNotify, isWebhookUrl, sendTest } from "./notifier/index.ts";
-import { NOTIFIER_LABELS, type NotifierEntry } from "./notifier/types.ts";
-import { writeNotifiers } from "./notifier-store.ts";
+import { createNotify } from "./notifier/index.ts";
 import { branchName, worktreePath, type Paths } from "./paths.ts";
 import type { Terminal, TerminalBlock } from "./terminal/types.ts";
 import { PrWatcher } from "./watcher.ts";
@@ -71,7 +70,6 @@ export interface MillOptions {
   db: Db;
   paths: Paths;
   config: Config;
-  notifiers: NotifierEntry[];
   terminals: Record<TerminalName, Terminal>;
   agents: Record<AgentName, Agent>;
   github: GitHub;
@@ -90,7 +88,7 @@ export class Mill {
       ...options,
       log,
       debug,
-      notifier: createNotify(log),
+      notifier: createNotify({ log, notifierApp: options.paths.notifierApp, iconPath }),
       preparing: new Set(),
       staleHeads: new Map(),
       tasklessStops: new Set(),
@@ -564,49 +562,6 @@ export class Mill {
     return resolveEffort(config.agent, config.model, config.effort, catalog);
   }
 
-  listNotifiers(): NotifierEntry[] {
-    return this.ctx.notifiers;
-  }
-
-  async addNotifier(entry: NotifierEntry): Promise<NotifierEntry[]> {
-    if (this.ctx.notifiers.some((other) => other.name === entry.name)) {
-      throw new ApiError(400, `notifier ${entry.name} already exists`);
-    }
-
-    if (!isWebhookUrl(entry.type, entry.url)) {
-      throw new ApiError(
-        400,
-        `that doesn't look like a ${NOTIFIER_LABELS[entry.type]} webhook URL`,
-      );
-    }
-
-    return this.saveNotifiers([...this.ctx.notifiers, entry]);
-  }
-
-  async removeNotifier(name: string): Promise<NotifierEntry[]> {
-    this.findNotifier(name);
-
-    return this.saveNotifiers(this.ctx.notifiers.filter((entry) => entry.name !== name));
-  }
-
-  async testNotifiers(
-    name?: string,
-  ): Promise<Array<{ name: string; ok: boolean; error?: string }>> {
-    const entries = name === undefined ? this.ctx.notifiers : [this.findNotifier(name)];
-
-    return Promise.all(
-      entries.map(async (entry) => {
-        try {
-          await sendTest(entry);
-
-          return { name: entry.name, ok: true };
-        } catch (error) {
-          return { name: entry.name, ok: false, error: (error as Error).message };
-        }
-      }),
-    );
-  }
-
   status(): { pid: number; running: number; queued: number } {
     const jobs = listJobs(this.ctx.db);
 
@@ -695,23 +650,6 @@ export class Mill {
   async close(): Promise<void> {
     this.closed = true;
     await this.watcher.close();
-  }
-
-  private findNotifier(name: string): NotifierEntry {
-    const entry = this.ctx.notifiers.find((other) => other.name === name);
-
-    if (!entry) {
-      throw new ApiError(404, `no notifier named ${name}`);
-    }
-
-    return entry;
-  }
-
-  private async saveNotifiers(entries: NotifierEntry[]): Promise<NotifierEntry[]> {
-    await writeNotifiers(this.ctx.paths.notifiers, entries);
-    this.ctx.notifiers = entries;
-
-    return entries;
   }
 
   private async detectHandFinished(jobs: Job[]): Promise<Set<number>> {
