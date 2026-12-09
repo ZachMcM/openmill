@@ -1,15 +1,24 @@
-import { isConfigKey, parseConfigValue } from "@openmill/core";
+import {
+  isConfigKey,
+  isRepoConfigKey,
+  parseConfigValue,
+  parseRepoConfigValue,
+  type ParsedValue,
+} from "@openmill/core";
 import { Hono } from "hono";
 import { streamSSE, type SSEStreamingApi } from "hono/streaming";
 import { validator } from "hono/validator";
 import type { z } from "zod";
 import {
   addRequestSchema,
+  configQuerySchema,
   configSetSchema,
   hookRequestSchema,
   jobListQuerySchema,
   jobQuerySchema,
   type JobListQuery,
+  promptParamSchema,
+  promptSetSchema,
 } from "./api.ts";
 import { ApiError } from "./errors.ts";
 import type { JobList, JobsEvent } from "./events.ts";
@@ -19,7 +28,10 @@ function issues(error: z.ZodError): string {
   return error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
 }
 
-function validate<Target extends "json" | "query", T extends z.ZodType>(target: Target, schema: T) {
+function validate<Target extends "json" | "query" | "param", T extends z.ZodType>(
+  target: Target,
+  schema: T,
+) {
   return validator(target, (value, c) => {
     const parsed = schema.safeParse(value);
 
@@ -93,6 +105,30 @@ async function streamJobs(
   }
 }
 
+function repoKey(key: string) {
+  if (!isRepoConfigKey(key)) {
+    throw new ApiError(400, `${key} can't be set per repo`);
+  }
+
+  return key;
+}
+
+function globalKey(key: string) {
+  if (!isConfigKey(key)) {
+    throw new ApiError(400, `unknown config key ${key}`);
+  }
+
+  return key;
+}
+
+function parsedValue<T>(result: ParsedValue<T>): T {
+  if (!result.ok) {
+    throw new ApiError(400, result.error);
+  }
+
+  return result.value;
+}
+
 export interface AppOptions {
   version: string;
   shutdown: AbortSignal;
@@ -152,32 +188,74 @@ export function createApp(mill: Mill, { version, shutdown, onShutdown }: AppOpti
 
       return c.json({ state: await mill.requeue(job) });
     })
-    .get("/config", (c) => c.json({ config: mill.getConfig() }))
-    .put("/config/:key", validate("json", configSetSchema), async (c) => {
-      const key = c.req.param("key");
-      const { value } = c.req.valid("json");
+    .get("/config", validate("query", configQuerySchema), async (c) => {
+      const { repo } = c.req.valid("query");
 
-      if (!isConfigKey(key)) {
-        throw new ApiError(400, `unknown config key ${key}`);
-      }
-
-      const parsed = parseConfigValue(key, value);
-
-      if (!parsed.ok) {
-        throw new ApiError(400, parsed.error);
-      }
-
-      return c.json(await mill.setConfig(key, parsed.value));
+      return c.json({
+        config: mill.getConfig(),
+        repo: repo === undefined ? undefined : await mill.getRepoConfig(repo),
+      });
     })
-    .delete("/config/:key", async (c) => {
-      const key = c.req.param("key");
+    .put(
+      "/config/:key",
+      validate("query", configQuerySchema),
+      validate("json", configSetSchema),
+      async (c) => {
+        const { repo } = c.req.valid("query");
+        const { value } = c.req.valid("json");
 
-      if (!isConfigKey(key)) {
-        throw new ApiError(400, `unknown config key ${key}`);
-      }
+        if (repo !== undefined) {
+          const key = repoKey(c.req.param("key"));
 
-      return c.json(await mill.setConfig(key, undefined));
-    });
+          return c.json(
+            await mill.setRepoConfig(repo, key, parsedValue(parseRepoConfigValue(key, value))),
+          );
+        }
+
+        const key = globalKey(c.req.param("key"));
+
+        return c.json(await mill.setConfig(key, parsedValue(parseConfigValue(key, value))));
+      },
+    )
+    .delete("/config/:key", validate("query", configQuerySchema), async (c) => {
+      const { repo } = c.req.valid("query");
+
+      return c.json(
+        repo === undefined
+          ? await mill.setConfig(globalKey(c.req.param("key")), undefined)
+          : await mill.setRepoConfig(repo, repoKey(c.req.param("key")), undefined),
+      );
+    })
+    .get(
+      "/prompts/:kind",
+      validate("param", promptParamSchema),
+      validate("query", configQuerySchema),
+      async (c) =>
+        c.json(await mill.getPrompt(c.req.valid("param").kind, c.req.valid("query").repo)),
+    )
+    .put(
+      "/prompts/:kind",
+      validate("param", promptParamSchema),
+      validate("query", configQuerySchema),
+      validate("json", promptSetSchema),
+      async (c) =>
+        c.json(
+          await mill.setPrompt(
+            c.req.valid("param").kind,
+            c.req.valid("json").value,
+            c.req.valid("query").repo,
+          ),
+        ),
+    )
+    .delete(
+      "/prompts/:kind",
+      validate("param", promptParamSchema),
+      validate("query", configQuerySchema),
+      async (c) =>
+        c.json(
+          await mill.setPrompt(c.req.valid("param").kind, undefined, c.req.valid("query").repo),
+        ),
+    );
 }
 
 export type AppType = ReturnType<typeof createApp>;

@@ -1,4 +1,4 @@
-import { AGENTS, JOB_STATES, PERMISSION_MODES, TERMINALS } from "@openmill/core";
+import { AGENTS, JOB_STATES, PERMISSION_MODES, PROMPT_KINDS, TERMINALS } from "@openmill/core";
 import { z } from "zod";
 
 export const addRequestSchema = z.object({
@@ -62,6 +62,14 @@ export const jobListQuerySchema = z.object({
 export type JobListQuery = z.infer<typeof jobListQuerySchema>;
 
 export const configSetSchema = z.object({ value: z.string() });
+
+export const configQuerySchema = z.object({ repo: z.string().min(1).optional() });
+
+export const promptParamSchema = z.object({ kind: z.enum(PROMPT_KINDS) });
+
+export const promptSetSchema = z.object({
+  value: z.string().refine((value) => value.trim() !== "", "prompt must not be empty"),
+});
 
 export const hookRequestSchema = z.object({
   runId: z.number().int().positive(),
