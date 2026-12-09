@@ -8,6 +8,7 @@ openmill ls                       # list unfinished jobs
 openmill ls --all                 # include merged, cancelled, and closed jobs
 openmill ls --since 2d --state failed   # failed jobs updated in the last two days
 openmill ls --repo .              # jobs in the current repo
+openmill watch                    # the same list, redrawn whenever a job changes
 openmill open login               # focus the job's window, or reopen its session
 openmill show login               # worktree, window, session, and transcript
 openmill cancel login             # close the window and cancel the job
@@ -29,6 +30,9 @@ or `--all` shows them. `--since` takes a duration (`30m`, `2h`, `3d`, `1w`), a d
 recent. `--state` takes states separated by commas or repeated, and shows exactly those states,
 finished ones included. `--repo` keeps jobs from the git repo that holds the path. The `UPDATED`
 column shows how long ago each job last changed.
+
+`openmill watch` takes the same flags as `openmill ls` and keeps the list on screen, redrawing it
+whenever a job changes. If the server restarts, it reconnects on its own. Press ctrl-c to exit.
 
 `openmill add` takes files or directories. For a directory, it queues every `.md` file under it
 that has an `id`, skips files without one, and pulls in each doc's dependencies even when they live

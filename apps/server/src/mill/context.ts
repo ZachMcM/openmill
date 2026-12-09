@@ -21,5 +21,6 @@ export interface MillContext {
   staleHeads: Map<number, string>;
   tasklessStops: Set<number>;
   schedule: () => void;
+  emitChange: () => void;
   refresh: (job: Job) => Promise<PrObservation | undefined>;
 }
