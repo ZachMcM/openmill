@@ -13,12 +13,19 @@ import {
   filterJobs,
   jobsToStart,
   resolveEffort,
+  resolvePrompt,
+  resolveRepoConfig,
   waitingUpdates,
   type AgentName,
   type Config,
   type ConfigKey,
   type EffortCheck,
   type JobState,
+  type PromptKind,
+  type PromptSource,
+  type RepoConfig,
+  type RepoConfigKey,
+  type ResolvedRepoConfig,
   type SchedulableJob,
   type TerminalName,
 } from "@openmill/core";
@@ -41,7 +48,7 @@ import {
 import { APPROVED_MESSAGE, REOPENED_MESSAGE } from "./agent/prompt.ts";
 import type { Agent } from "./agent/types.ts";
 import type { AddAction, AddRequest, JobDetail, JobListQuery, JobSummary } from "./api.ts";
-import { writeConfigValue } from "./config-store.ts";
+import { writeConfigValue, writePromptOverride, writeRepoConfigValue } from "./config-store.ts";
 import { ApiError } from "./errors.ts";
 import { createEventBus, type EventBus, type JobList } from "./events.ts";
 import { gitRoot } from "./git.ts";
@@ -560,6 +567,59 @@ export class Mill {
     this.schedule();
 
     return { config: this.ctx.config, note };
+  }
+
+  async getRepoConfig(
+    repo: string,
+  ): Promise<{ path: string; overrides: RepoConfig; resolved: ResolvedRepoConfig }> {
+    const path = await this.repoRoot(repo);
+
+    return {
+      path,
+      overrides: this.ctx.config.repos?.[path] ?? {},
+      resolved: resolveRepoConfig(this.ctx.config, path),
+    };
+  }
+
+  async setRepoConfig(
+    repo: string,
+    key: RepoConfigKey,
+    value: RepoConfig[RepoConfigKey],
+  ): Promise<{ config: Config; note?: string }> {
+    const path = await this.repoRoot(repo);
+
+    this.ctx.config = await writeRepoConfigValue(this.ctx.paths.config, path, key, value);
+
+    return { config: this.ctx.config };
+  }
+
+  async getPrompt(
+    kind: PromptKind,
+    repo?: string,
+  ): Promise<{ kind: PromptKind; text: string; source: PromptSource }> {
+    const path = repo === undefined ? undefined : await this.repoRoot(repo);
+
+    return { kind, ...resolvePrompt(this.ctx.config, kind, path) };
+  }
+
+  async setPrompt(
+    kind: PromptKind,
+    value: string | undefined,
+    repo?: string,
+  ): Promise<{ kind: PromptKind; text: string; source: PromptSource }> {
+    const path = repo === undefined ? undefined : await this.repoRoot(repo);
+
+    this.ctx.config = await writePromptOverride(this.ctx.paths.config, kind, value, path);
+
+    return { kind, ...resolvePrompt(this.ctx.config, kind, path) };
+  }
+
+  private async repoRoot(repo: string): Promise<string> {
+    try {
+      return await gitRoot(repo);
+    } catch {
+      throw new ApiError(400, `${repo} is not inside a git repository`);
+    }
   }
 
   private async checkEffort(config: Config): Promise<EffortCheck> {

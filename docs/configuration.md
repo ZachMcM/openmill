@@ -1,7 +1,9 @@
 # Configuration
 
 Config lives in `~/.openmill/config.json`. Read and change it with `openmill config get`, `set`,
-`unset`, and `list`, which work while jobs run.
+`unset`, and `list`, which work while jobs run. Each write also refreshes
+`~/.openmill/config.schema.json`, a JSON Schema that `config.json` points to through `$schema`,
+so editors can complete and check keys.
 
 | Key                 | Default  | Meaning                                                                 |
 | ------------------- | -------- | ----------------------------------------------------------------------- |

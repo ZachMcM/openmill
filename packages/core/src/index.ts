@@ -9,6 +9,7 @@ export * from "./graph.ts";
 export * from "./job-filter.ts";
 export * from "./notifications.ts";
 export * from "./observation.ts";
+export * from "./prompts.ts";
 export * from "./scheduling.ts";
 export * from "./since.ts";
 export * from "./states.ts";

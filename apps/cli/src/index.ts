@@ -2,7 +2,9 @@
 import {
   CONFIG_KEYS,
   JOB_STATES,
+  REPO_CONFIG_KEYS,
   isConfigKey,
+  isRepoConfigKey,
   parseAgent,
   parseEffort,
   parseModel,
@@ -21,6 +23,7 @@ import { collectDocs } from "./docs.ts";
 import { hook, readStdin } from "./hook.ts";
 import { install, uninstall } from "./install.ts";
 import { update } from "./update.ts";
+import { promptCommand, repoQuery } from "./prompt-cmd.ts";
 import { table, unwrap } from "./output.ts";
 import { fail, jobState, spin, state, warn } from "./ui.ts";
 import { formatJobs, listQuery } from "./jobs.ts";
@@ -229,27 +232,43 @@ program
   });
 
 const config = program.command("config").description("read and write config.json");
+const REPO_HELP = "the repo whose overrides to use";
+const KEYS_HELP = `${CONFIG_KEYS.join(", ")}; with --repo: ${REPO_CONFIG_KEYS.join(", ")}`;
+
+function display(value: unknown, fallback: string): string {
+  return value === undefined ? pc.dim(fallback) : String(value);
+}
 
 config
   .command("get")
-  .argument("<key>", CONFIG_KEYS.join(", "))
-  .action(async (key: string) => {
-    if (!isConfigKey(key)) {
+  .argument("<key>", KEYS_HELP)
+  .option("--repo <path>", REPO_HELP)
+  .action(async (key: string, options: { repo?: string }) => {
+    const { config: values, repo } = await unwrap(
+      (await connect()).config.$get({ query: repoQuery(options) }),
+    );
+
+    if (repo && isRepoConfigKey(key)) {
+      console.log(String(repo.resolved[key] ?? ""));
+    } else if (!repo && isConfigKey(key)) {
+      console.log(String(values[key] ?? ""));
+    } else {
       throw new Error(`unknown config key ${key}`);
     }
-
-    const { config: values } = await unwrap((await connect()).config.$get());
-
-    console.log(String(values[key] ?? ""));
   });
 
 config
   .command("set")
-  .argument("<key>", CONFIG_KEYS.join(", "))
+  .argument("<key>", KEYS_HELP)
   .argument("<value>")
-  .action(async (key: string, value: string) => {
+  .option("--repo <path>", REPO_HELP)
+  .action(async (key: string, value: string, options: { repo?: string }) => {
     const { note } = await unwrap(
-      (await connect()).config[":key"].$put({ param: { key }, json: { value } }),
+      (await connect()).config[":key"].$put({
+        param: { key },
+        query: repoQuery(options),
+        json: { value },
+      }),
     );
 
     if (note) {
@@ -260,28 +279,51 @@ config
 config
   .command("unset")
   .description("remove a value so the default applies")
-  .argument("<key>", CONFIG_KEYS.join(", "))
-  .action(async (key: string) => {
-    const { note } = await unwrap((await connect()).config[":key"].$delete({ param: { key } }));
+  .argument("<key>", KEYS_HELP)
+  .option("--repo <path>", REPO_HELP)
+  .action(async (key: string, options: { repo?: string }) => {
+    const { note } = await unwrap(
+      (await connect()).config[":key"].$delete({ param: { key }, query: repoQuery(options) }),
+    );
 
     if (note) {
       console.log(note);
     }
   });
 
-config.command("list").action(async () => {
-  const { config: values } = await unwrap((await connect()).config.$get());
+config
+  .command("list")
+  .option("--repo <path>", REPO_HELP)
+  .action(async (options: { repo?: string }) => {
+    const { config: values, repo } = await unwrap(
+      (await connect()).config.$get({ query: repoQuery(options) }),
+    );
 
-  console.log(
-    table(
-      ["KEY", "VALUE"],
-      CONFIG_KEYS.map((key) => [
-        key,
-        values[key] === undefined ? pc.dim("(agent default)") : String(values[key]),
-      ]),
-    ),
-  );
-});
+    if (!repo) {
+      console.log(
+        table(
+          ["KEY", "VALUE"],
+          CONFIG_KEYS.map((key) => [key, display(values[key], "(agent default)")]),
+        ),
+      );
+
+      return;
+    }
+
+    console.log(pc.dim(repo.path));
+    console.log(
+      table(
+        ["KEY", "VALUE", "FROM"],
+        REPO_CONFIG_KEYS.map((key) => [
+          key,
+          display(repo.resolved[key], "(default)"),
+          key in repo.overrides ? "repo" : pc.dim("global"),
+        ]),
+      ),
+    );
+  });
+
+program.addCommand(promptCommand());
 
 const server = program.command("server").description("manage the background server");
 
