@@ -5,12 +5,12 @@ export interface NotificationPayload {
   job: string;
   reason: string | null;
   pr_url: string | null;
+  thread_link?: string | null;
   open: string;
 }
 
 export const EVENT_LABELS: Record<NotificationEvent, string> = {
   needs_input: "needs input",
-  needs_permission: "waiting for permission",
   failed: "failed",
   ready_for_review: "ready for review",
   followup_ready: "follow-up ready to push",

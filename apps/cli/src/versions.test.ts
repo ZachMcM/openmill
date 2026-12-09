@@ -2,7 +2,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   compareVersions,
-  installedGlobalVersion,
   isInside,
   isNewerVersion,
   isPrerelease,
@@ -33,19 +32,6 @@ describe("isInside", () => {
   it("rejects the directory itself and its parents", () => {
     expect(isInside(root, root)).toBe(false);
     expect(isInside("prefix", root)).toBe(false);
-  });
-});
-
-describe("installedGlobalVersion", () => {
-  it("reads the version from npm ls output", () => {
-    const output = JSON.stringify({ dependencies: { openmill: { version: "0.2.0" } } });
-
-    expect(installedGlobalVersion(output, "openmill")).toBe("0.2.0");
-  });
-
-  it("handles empty output when nothing is installed", () => {
-    expect(installedGlobalVersion("", "openmill")).toBeUndefined();
-    expect(installedGlobalVersion("{}", "openmill")).toBeUndefined();
   });
 });
 

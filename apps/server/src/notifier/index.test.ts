@@ -17,7 +17,7 @@ const job = {
   worktreePath: "/wt/add-login",
   state: "needs_input",
   prUrl: null,
-  sessionId: "abc",
+  threadLink: null,
 } as Job;
 
 const reason = `Should "sessions" expire? It's unclear.\nMore detail here.`;
@@ -63,6 +63,7 @@ describe("notificationPayload", () => {
       job: "add-login",
       reason,
       pr_url: null,
+      thread_link: null,
       open: "openmill open add-login",
     });
   });
@@ -105,6 +106,18 @@ describe("desktop notifications", () => {
     createNotify({ log: () => {}, notifierApp })(payload, DEFAULT_CONFIG);
 
     expect(desktopCall().args).not.toContain("--url");
+  });
+
+  it("opens the T3 Code thread when there is no PR yet", () => {
+    setPlatform("darwin");
+    createFakeNotifierApp(notifierApp);
+
+    createNotify({ log: () => {}, notifierApp })(
+      { ...payload, thread_link: "https://app.t3.codes/threads/p/t-1" },
+      DEFAULT_CONFIG,
+    );
+
+    expect(desktopCall().args.slice(-2)).toEqual(["--url", "https://app.t3.codes/threads/p/t-1"]);
   });
 
   it("silently no-ops on darwin when Openmill.app is not installed", () => {

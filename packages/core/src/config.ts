@@ -1,17 +1,11 @@
 import { DEFAULT_PROMPTS, PROMPT_KINDS, type PromptKind } from "./prompts.ts";
 
-export const AGENTS = ["claude", "codex"] as const;
-export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const PUSH_MODES = ["wait", "auto"] as const;
-export const PERMISSION_MODES = ["auto", "bypass"] as const;
-export const TERMINALS = ["rex", "herdr", "tmux"] as const;
 export const SKILL_INSTALL_METHODS = ["symlink", "copy"] as const;
 export const SKILL_TARGETS = ["claude", "codex", "antigravity"] as const;
 
-export type AgentName = (typeof AGENTS)[number];
 export type PushMode = (typeof PUSH_MODES)[number];
-export type PermissionMode = (typeof PERMISSION_MODES)[number];
-export type TerminalName = (typeof TERMINALS)[number];
 export type SkillInstallMethod = (typeof SKILL_INSTALL_METHODS)[number];
 export type SkillTarget = (typeof SKILL_TARGETS)[number];
 
@@ -39,9 +33,6 @@ export interface Config {
   setupComplete?: boolean;
   concurrency: number;
   provider?: string;
-  agent: AgentName;
-  permission_mode: PermissionMode;
-  terminal: TerminalName;
   model?: string;
   effort: string;
   notify_desktop: boolean;
@@ -57,9 +48,6 @@ export interface Config {
 export const CONFIG_KEYS = [
   "concurrency",
   "provider",
-  "agent",
-  "permission_mode",
-  "terminal",
   "model",
   "effort",
   "notify_desktop",
@@ -87,9 +75,6 @@ export type RepoConfigKey = (typeof REPO_CONFIG_KEYS)[number];
 
 export const DEFAULT_CONFIG: Config = {
   concurrency: 2,
-  agent: "claude",
-  permission_mode: "auto",
-  terminal: "rex",
   effort: "medium",
   notify_desktop: true,
   trusted_bots: [],
@@ -114,10 +99,6 @@ function parseOneOf<T extends string>(name: string, values: readonly T[]) {
       ? { ok: true, value: value as T }
       : { ok: false, error: `${name} must be one of ${values.join(", ")}` };
 }
-
-export const parseAgent = parseOneOf("agent", AGENTS);
-export const parsePermissionMode = parseOneOf("permission_mode", PERMISSION_MODES);
-export const parseTerminal = parseOneOf("terminal", TERMINALS);
 
 function parsePositiveInteger(name: string, value: string): ParsedValue<number> {
   const number = Number(value);
@@ -144,12 +125,6 @@ export function parseConfigValue(key: ConfigKey, value: string): ParsedValue<Con
       return parsePositiveInteger(key, value);
     case "provider":
       return parseProvider(value);
-    case "agent":
-      return parseAgent(value);
-    case "permission_mode":
-      return parsePermissionMode(value);
-    case "terminal":
-      return parseTerminal(value);
     case "model":
       return parseModel(value);
     case "effort":
@@ -276,10 +251,6 @@ export function resolveConfig(stored: unknown): Config {
   config.prompts = parsePrompts(stored.prompts);
   config.repos = parseRepos(stored.repos);
 
-  if (config.agent === "claude" && !(CLAUDE_EFFORTS as readonly string[]).includes(config.effort)) {
-    config.effort = DEFAULT_CONFIG.effort;
-  }
-
   return config;
 }
 
@@ -357,9 +328,6 @@ export const CONFIG_JSON_SCHEMA = {
     $schema: { type: "string" },
     setupComplete: { type: "boolean", description: "Whether openmill install finished." },
     ...overridableProperties,
-    agent: { enum: AGENTS, description: "The coding agent." },
-    permission_mode: { enum: PERMISSION_MODES, description: "Agent permission mode." },
-    terminal: { enum: TERMINALS, description: "Where job windows open." },
     notify_desktop: { type: "boolean", description: "Send desktop notifications." },
     skills: {
       type: "object",

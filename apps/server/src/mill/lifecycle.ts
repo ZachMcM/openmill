@@ -1,12 +1,9 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import {
   SESSION_STATES,
   canTransition,
   notificationFor,
   type JobState,
   type NotificationEvent,
-  type TerminalName,
 } from "@openmill/core";
 import {
   getJob,
@@ -18,22 +15,10 @@ import {
   type RunResultRecord,
 } from "@openmill/db";
 import { notificationPayload } from "../notifier/index.ts";
-import { jobDir } from "../paths.ts";
-import type { Terminal } from "../terminal/types.ts";
 import type { MillContext } from "./context.ts";
 
 export const SESSION_OPEN_REASON =
-  "someone is still using the previous session in the job's window; follow-ups start when it stops";
-
-export function terminalFor(ctx: MillContext, job: Job): Terminal {
-  return ctx.terminals[(job.terminal ?? "rex") as TerminalName];
-}
-
-export async function windowAlive(ctx: MillContext, job: Job, blockId: string): Promise<boolean> {
-  return (await terminalFor(ctx, job).list()).some(
-    (block) => block.blockId === blockId && block.alive,
-  );
-}
+  "someone is still using the job's T3 Code thread; follow-ups start when it settles";
 
 interface Transition {
   from?: readonly JobState[];
@@ -78,12 +63,7 @@ export function finish(ctx: MillContext, key: number, prUrl: string): void {
   }
 }
 
-export async function fail(
-  ctx: MillContext,
-  key: number,
-  run: Run | undefined,
-  reason: string,
-): Promise<void> {
+export function fail(ctx: MillContext, key: number, run: Run | undefined, reason: string): void {
   const job = getJob(ctx.db, key);
 
   if (!job || !SESSION_STATES.includes(job.state as JobState)) {
@@ -91,7 +71,7 @@ export async function fail(
   }
 
   if (run) {
-    await endRun(ctx, job, run, { status: "failed", reason });
+    endRun(ctx, run, { status: "failed", reason });
   }
 
   const previous = transition(ctx, key, {
@@ -119,32 +99,8 @@ export function awaitPush(ctx: MillContext, key: number): void {
   }
 }
 
-export async function endRun(
-  ctx: MillContext,
-  job: Job,
-  run: Run,
-  result: RunResultRecord,
-): Promise<void> {
-  if (run.blockId) {
-    try {
-      await mkdir(join(jobDir(ctx.paths, job.repoPath, job.id), "runs"), { recursive: true });
-      await writeFile(capturePath(ctx, job, run), await terminalFor(ctx, job).capture(run.blockId));
-    } catch (error) {
-      ctx.log(`saving the window of ${job.id} failed: ${String(error)}`);
-    }
-  }
-
-  updateRun(ctx.db, run.id, { endedAt: run.endedAt ?? new Date(), result, waitingSince: null });
-}
-
-export async function closeWindow(ctx: MillContext, job: Job, run: Run): Promise<void> {
-  if (!run.blockId) {
-    return;
-  }
-
-  await terminalFor(ctx, job)
-    .close(run.blockId)
-    .catch((error: unknown) => ctx.log(`closing window ${run.blockId} failed: ${String(error)}`));
+export function endRun(ctx: MillContext, run: Run, result: RunResultRecord): void {
+  updateRun(ctx.db, run.id, { endedAt: run.endedAt ?? new Date(), result });
 }
 
 export async function findDraft(ctx: MillContext, job: Job): Promise<string | undefined> {
@@ -153,10 +109,6 @@ export async function findDraft(ctx: MillContext, job: Job): Promise<string | un
 
     return undefined;
   });
-}
-
-export function capturePath(ctx: MillContext, job: Job, run: Run): string {
-  return join(jobDir(ctx.paths, job.repoPath, job.id), "runs", `${run.id}.txt`);
 }
 
 export function notify(

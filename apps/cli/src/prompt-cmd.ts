@@ -4,8 +4,8 @@ import { PROMPT_KINDS, type PromptKind, type PromptSource } from "@openmill/core
 import { Argument, Command } from "commander";
 import pc from "picocolors";
 import { connect } from "./connect.ts";
-import { readStdin } from "./hook.ts";
 import { unwrap } from "./output.ts";
+import { readStdin } from "./system.ts";
 
 const SOURCE_LABELS: Record<PromptSource, string> = {
   default: "default",

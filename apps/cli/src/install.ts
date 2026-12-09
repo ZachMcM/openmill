@@ -1,48 +1,73 @@
-import { realpathSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readlink, rm } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import * as p from "@clack/prompts";
 import { iconPath } from "@openmill/assets";
 import {
-  AGENTS,
-  CLAUDE_EFFORTS,
-  CODEX_MODELS_COMMAND,
   DEFAULT_CONFIG,
-  READY_CHECKS,
-  TERMINAL_CHECKS,
-  parseCodexModels,
+  EFFORTS,
+  SKILL_INSTALL_METHODS,
+  SKILL_TARGETS,
   parseConfigValue,
-  type AgentName,
-  type ModelEfforts,
-  type TerminalName,
+  type Config,
+  type ConfigKey,
+  type SkillInstallConfig,
+  type SkillInstallMethod,
+  type SkillTarget,
 } from "@openmill/core";
-import { readConfig, resolvePaths, writeConfigValue, type Paths } from "@openmill/server";
+import {
+  ensureConfigSchema,
+  readConfig,
+  resolvePaths,
+  writeConfigValue,
+  writeSetupState,
+  type Paths,
+} from "@openmill/server";
 import pc from "picocolors";
 import pkg from "../package.json" with { type: "json" };
 import { localClient, serverStatus, stopServer } from "./connect.ts";
 import { ensureMacosNotifierApp } from "./macos-notifier.ts";
-import {
-  installCodexPlugin,
-  installPlugin,
-  uninstallCodexPlugin,
-  uninstallPlugin,
-  writeMarketplace,
-} from "./plugin.ts";
-import { hasCommand, run, runOrThrow } from "./system.ts";
+import { installVerifySkill, uninstallVerifySkill } from "./skills.ts";
+import { hasCommand, run } from "./system.ts";
 import { answer, Cancelled } from "./ui.ts";
-import { installedGlobalVersion, isInside, meetsNodeVersion, MIN_NODE_MAJOR } from "./versions.ts";
+import { isInside, meetsNodeVersion, MIN_NODE_MAJOR } from "./versions.ts";
 
 export interface InstallOptions {
   yes: boolean;
+  reconfigure: boolean;
 }
 
-export interface UninstallOptions extends InstallOptions {
+export interface UninstallOptions {
+  yes: boolean;
   purge: boolean;
 }
 
-function interactive(options: InstallOptions): boolean {
-  return !options.yes && Boolean(process.stdin.isTTY);
-}
+export const DEFAULT_SKILLS: SkillInstallConfig = {
+  method: "symlink",
+  targets: [...SKILL_TARGETS],
+};
+
+const PROJECT_DEFAULT = "";
+const OTHER_PROVIDER = "other";
+
+const PROVIDERS = [
+  { value: PROJECT_DEFAULT, label: "Project default", hint: "whatever the T3 Code project uses" },
+  { value: "claudeAgent", label: "Claude" },
+  { value: "codex", label: "Codex" },
+  { value: "antigravity", label: "Antigravity" },
+  { value: OTHER_PROVIDER, label: "Other", hint: "type a provider instance id" },
+];
+
+const SKILL_TARGET_LABELS: Record<SkillTarget, string> = {
+  claude: "Claude (~/.claude/skills)",
+  codex: "Codex (~/.codex/skills)",
+  antigravity: "Antigravity (~/.gemini/config/skills)",
+};
+
+const SKILL_METHOD_LABELS: Record<SkillInstallMethod, { label: string; hint: string }> = {
+  symlink: { label: "Symlink", hint: "one copy in ~/.agents/skills, linked into each agent" },
+  copy: { label: "Copy", hint: "a separate copy in each agent's folder" },
+};
 
 async function step(title: string, task: () => Promise<string | undefined>): Promise<void> {
   const spinner = p.spinner();
@@ -57,273 +82,135 @@ async function step(title: string, task: () => Promise<string | undefined>): Pro
   }
 }
 
-interface Ready {
-  agents: AgentName[];
-  terminals: TerminalName[];
+function handleCancel(error: unknown, cancelled: string): void {
+  if (error instanceof Cancelled) {
+    p.cancel(cancelled);
+    process.exitCode = 1;
+
+    return;
+  }
+
+  throw error;
 }
 
-async function checkPrerequisites(): Promise<Ready> {
+async function checkPrerequisites(): Promise<void> {
   if (!meetsNodeVersion(process.versions.node)) {
     throw new Error(
       `openmill needs Node ${MIN_NODE_MAJOR} or later, found ${process.versions.node}`,
     );
   }
 
-  for (const tool of ["git", "gh"]) {
+  for (const tool of ["git", "gh", "t3"]) {
     if (!(await hasCommand(tool))) {
-      throw new Error(`${tool} isn't installed or isn't on PATH`);
+      throw new Error(
+        tool === "t3"
+          ? "t3 isn't on PATH. Install T3 Code and its t3 CLI; openmill runs every job in a T3 Code thread."
+          : `${tool} isn't installed or isn't on PATH`,
+      );
     }
-  }
-
-  const terminals: TerminalName[] = [];
-
-  for (const terminal of Object.keys(TERMINAL_CHECKS) as TerminalName[]) {
-    if (await passes(TERMINAL_CHECKS[terminal])) {
-      terminals.push(terminal);
-    }
-  }
-
-  if (terminals.length === 0) {
-    throw new Error(
-      "No terminal is ready. Install rex, herdr, or tmux; openmill runs every agent in a terminal window.",
-    );
   }
 
   if (!(await run("gh", ["auth", "status"])).ok) {
     p.log.warn(`gh isn't signed in. Run ${pc.bold("gh auth login")} before queuing jobs.`);
   }
-
-  return { agents: await readyAgents(), terminals };
 }
 
-async function passes(checks: Array<[string, ...string[]]>): Promise<boolean> {
-  for (const [command, ...args] of checks) {
-    if (!(await run(command, args)).ok) {
-      return false;
-    }
-  }
+function validator(key: ConfigKey) {
+  return (input = "") => {
+    const parsed = parseConfigValue(key, input);
 
-  return true;
+    return parsed.ok ? undefined : parsed.error;
+  };
 }
 
-async function readyAgents(): Promise<AgentName[]> {
-  const ready: AgentName[] = [];
-
-  for (const agent of AGENTS) {
-    if (await passes(READY_CHECKS[agent])) {
-      ready.push(agent);
-    }
-  }
-
-  if (ready.length === 0) {
-    p.log.warn(
-      "No agent CLI is ready. Install and sign in to claude or codex before queuing jobs.",
-    );
-  }
-
-  return ready;
-}
-
-function runningBin(): string {
-  return realpathSync(process.argv[1] as string);
-}
-
-async function globalRoot(): Promise<string> {
-  return realpathSync((await runOrThrow("npm", ["root", "-g"])).trim());
-}
-
-async function installGlobal(): Promise<string | undefined> {
-  const bin = runningBin();
-
-  if (!bin.split(/[\\/]/).includes("node_modules")) {
-    return "running from source, skipped";
-  }
-
-  if (isInside(bin, await globalRoot())) {
-    return "already global";
-  }
-
-  const listed = await run("npm", ["ls", "-g", pkg.name, "--json", "--depth=0"]);
-
-  if (installedGlobalVersion(listed.stdout, pkg.name) === pkg.version) {
-    return `${pkg.version} already installed`;
-  }
-
-  await runOrThrow("npm", ["install", "-g", `${pkg.name}@${pkg.version}`]);
-
-  return pkg.version;
-}
-
-const AGENT_LABELS: Record<AgentName, string> = { claude: "Claude", codex: "Codex" };
-
-async function setUpPlugins(agents: AgentName[], home: string): Promise<void> {
-  const dir = join(home, "plugin");
-
-  if (agents.length > 0) {
-    await writeMarketplace(dir, pkg.version);
-  }
-
-  for (const agent of agents) {
-    await step(`Installing the ${AGENT_LABELS[agent]} plugin`, async () => {
-      await (agent === "claude" ? installPlugin(dir) : installCodexPlugin(dir));
-
-      return undefined;
-    });
-  }
-}
-
-async function stopRunningServer(): Promise<void> {
-  await step("Stopping the old server", async () => {
-    const client = localClient();
-
-    if (!(await serverStatus(client))) {
-      return "not running";
-    }
-
-    await stopServer(client);
-
-    return "stopped";
-  });
-}
-
-const CLAUDE_MODELS = [
-  { value: "claude-opus-5-5", label: "Opus 5.5" },
-  { value: "claude-sonnet-5-5", label: "Sonnet 5.5" },
-  { value: "claude-haiku-5-5", label: "Haiku 5.5" },
-  { value: "claude-fable-5-2", label: "Fable 5.2" },
-];
-
-const DEFAULT_MODEL = "";
-const OTHER_MODEL = "other";
-
-async function codexModels(): Promise<ModelEfforts[]> {
-  const [command, ...args] = CODEX_MODELS_COMMAND;
-
-  return parseCodexModels(JSON.parse(await runOrThrow(command, args)));
-}
-
-const TERMINAL_LABELS: Record<TerminalName, string> = {
-  rex: "Rex",
-  herdr: "herdr",
-  tmux: "tmux",
-};
-
-async function promptConfig(path: string, { agents, terminals }: Ready): Promise<void> {
-  if (agents.length > 1) {
-    const current = await readConfig(path);
-    const agent = answer(
-      await p.select({
-        message: "Which agent should run jobs by default?",
-        options: agents.map((value) => ({ value, label: AGENT_LABELS[value] })),
-        initialValue: agents.includes(current.agent) ? current.agent : agents[0],
-      }),
-    );
-
-    await writeConfigValue(path, "agent", agent);
-  }
-
-  const current = await readConfig(path);
-
-  const concurrency = parseConfigValue(
-    "concurrency",
-    answer(
-      await p.text({
-        message: "How many jobs can run at once?",
-        initialValue: String(current.concurrency),
-        validate: (input = "") => {
-          const parsed = parseConfigValue("concurrency", input);
-
-          return parsed.ok ? undefined : parsed.error;
-        },
-      }),
-    ),
-  );
-
-  if (concurrency.ok) {
-    await writeConfigValue(path, "concurrency", concurrency.value);
-  }
-
-  const codex = current.agent === "codex" ? await codexModels().catch(() => []) : [];
-  const models =
-    current.agent === "codex"
-      ? codex
-          .filter((entry) => entry.visible)
-          .map((entry) => ({ value: entry.model, label: entry.model }))
-      : [{ value: DEFAULT_MODEL, label: "Agent default" }, ...CLAUDE_MODELS];
-  const custom =
-    current.model && !models.some((model) => model.value === current.model)
-      ? [{ value: current.model, label: current.model }]
-      : [];
-  let model = answer(
+async function promptProvider(current: Config): Promise<string | undefined> {
+  const known = PROVIDERS.some((option) => option.value === current.provider);
+  const provider = answer(
     await p.select({
-      message: "Which model should agents use?",
-      options: [
-        ...models,
-        ...custom,
-        { value: OTHER_MODEL, label: "Other", hint: "type a model id" },
-      ],
-      initialValue: current.model ?? models[0]?.value,
+      message: "Which T3 Code provider should run jobs by default?",
+      options: PROVIDERS,
+      initialValue:
+        current.provider === undefined
+          ? PROJECT_DEFAULT
+          : known
+            ? current.provider
+            : OTHER_PROVIDER,
     }),
   );
 
-  if (model === OTHER_MODEL) {
-    model = answer(
-      await p.text({
-        message: "Model id",
-        validate: (input = "") => {
-          const parsed = parseConfigValue("model", input);
-
-          return parsed.ok ? undefined : parsed.error;
-        },
-      }),
-    ).trim();
+  if (provider !== OTHER_PROVIDER) {
+    return provider === PROJECT_DEFAULT ? undefined : provider;
   }
 
-  await writeConfigValue(path, "model", model === DEFAULT_MODEL ? undefined : model);
+  return answer(
+    await p.text({
+      message: "Provider instance id",
+      initialValue: known ? "" : current.provider,
+      validate: validator("provider"),
+    }),
+  ).trim();
+}
 
-  const levels: Omit<ModelEfforts, "model" | "visible"> | undefined =
-    current.agent === "codex"
-      ? codex.find((entry) => entry.model === model)
-      : { efforts: CLAUDE_EFFORTS, defaultEffort: DEFAULT_CONFIG.effort };
-  let effort: string;
+async function promptConfig(path: string): Promise<SkillInstallConfig> {
+  const current = await readConfig(path);
+  const provider = await promptProvider(current);
+  const model = answer(
+    await p.text({
+      message: "Default model",
+      placeholder: "blank uses the T3 Code project default",
+      initialValue: current.model ?? "",
+    }),
+  ).trim();
+  const effort = answer(
+    await p.select({
+      message: "How much effort should agents spend?",
+      options: EFFORTS.map((value) => ({ value })),
+      initialValue: (EFFORTS as readonly string[]).includes(current.effort)
+        ? current.effort
+        : DEFAULT_CONFIG.effort,
+    }),
+  );
+  const concurrency = answer(
+    await p.text({
+      message: "How many jobs can run at once?",
+      initialValue: String(current.concurrency),
+      validate: validator("concurrency"),
+    }),
+  );
+  const method = answer(
+    await p.select({
+      message: "How should openmill install its verify skill?",
+      options: SKILL_INSTALL_METHODS.map((value) => ({ value, ...SKILL_METHOD_LABELS[value] })),
+      initialValue: current.skills?.method ?? DEFAULT_SKILLS.method,
+    }),
+  );
+  const targets = answer(
+    await p.multiselect({
+      message: "Which agents should get the verify skill?",
+      options: SKILL_TARGETS.map((value) => ({ value, label: SKILL_TARGET_LABELS[value] })),
+      initialValues: current.skills?.targets ?? DEFAULT_SKILLS.targets,
+      required: false,
+    }),
+  );
 
-  if (levels) {
-    effort = answer(
-      await p.select({
-        message: "How much effort should agents spend?",
-        options: levels.efforts.map((value) => ({ value })),
-        initialValue: levels.efforts.includes(current.effort)
-          ? current.effort
-          : levels.defaultEffort,
-      }),
-    );
-  } else {
-    effort = answer(
-      await p.text({
-        message: "Effort level",
-        initialValue: current.effort,
-        validate: (input = "") => {
-          const parsed = parseConfigValue("effort", input);
-
-          return parsed.ok ? undefined : parsed.error;
-        },
-      }),
-    ).trim();
-  }
-
+  await writeConfigValue(path, "provider", provider);
+  await writeConfigValue(path, "model", model === "" ? undefined : model);
   await writeConfigValue(path, "effort", effort);
+  await writeConfigValue(path, "concurrency", Number(concurrency));
 
-  if (terminals.length > 1) {
-    const terminal = answer(
-      await p.select({
-        message: "Which terminal should jobs open in?",
-        options: terminals.map((value) => ({ value, label: TERMINAL_LABELS[value] })),
-        initialValue: terminals.includes(current.terminal) ? current.terminal : terminals[0],
-      }),
-    );
+  return { method, targets };
+}
 
-    await writeConfigValue(path, "terminal", terminal);
+async function setUpSkill(skills: SkillInstallConfig | undefined): Promise<void> {
+  if (!skills || skills.targets.length === 0) {
+    return;
   }
+
+  await step("Installing the verify skill", async () => {
+    await installVerifySkill(skills);
+
+    return `${skills.method}: ${skills.targets.join(", ")}`;
+  });
 }
 
 async function setUpMacosNotifier(paths: Paths): Promise<void> {
@@ -340,6 +227,22 @@ async function setUpMacosNotifier(paths: Paths): Promise<void> {
       iconPath,
     });
 
+    if (result.status === "built") {
+      // The first notification makes macOS ask for permission while the user is watching.
+      void run("open", [
+        "-g",
+        "-a",
+        paths.notifierApp,
+        "--args",
+        "--title",
+        "openmill",
+        "--body",
+        "Notifications enabled",
+        "--group",
+        "openmill-setup",
+      ]);
+    }
+
     note = result.status === "skipped" ? result.note : undefined;
 
     return result.status;
@@ -350,56 +253,71 @@ async function setUpMacosNotifier(paths: Paths): Promise<void> {
   }
 }
 
+async function stopStaleServer(): Promise<void> {
+  await step("Checking the server", async () => {
+    const client = localClient();
+    const status = await serverStatus(client);
+
+    if (!status) {
+      return "not running";
+    }
+
+    if (status.version === pkg.version) {
+      return "up to date";
+    }
+
+    await stopServer(client);
+
+    return `stopped ${status.version ?? "an old version"}`;
+  });
+}
+
 export async function install(options: InstallOptions): Promise<void> {
   const paths = resolvePaths();
 
   p.intro(pc.inverse(` openmill ${pkg.version} `));
 
   try {
-    const ready = await checkPrerequisites();
-    const { agents, terminals } = ready;
+    await checkPrerequisites();
+    await mkdir(paths.home, { recursive: true, mode: 0o700 });
+    await ensureConfigSchema(paths.configSchema);
 
-    await step("Installing openmill globally", installGlobal);
-    await step("Creating the openmill home", async () => {
-      await mkdir(paths.home, { recursive: true, mode: 0o700 });
+    const config = await readConfig(paths.config);
+    const wizard =
+      (!config.setupComplete || options.reconfigure) &&
+      !options.yes &&
+      Boolean(process.stdin.isTTY);
+    let skills = config.skills;
 
-      return paths.home;
-    });
+    if (wizard) {
+      skills = await promptConfig(paths.config);
+      await writeSetupState(paths.config, { setupComplete: true, skills });
+    } else if (!config.setupComplete) {
+      skills = DEFAULT_SKILLS;
+      await writeSetupState(paths.config, { setupComplete: true, skills });
+    }
 
-    await setUpPlugins(agents, paths.home);
+    await setUpSkill(skills);
     await setUpMacosNotifier(paths);
-    await stopRunningServer();
+    await stopStaleServer();
 
-    if (agents.length === 1) {
-      await writeConfigValue(paths.config, "agent", agents[0]);
-    }
-
-    if (terminals.length === 1) {
-      await writeConfigValue(paths.config, "terminal", terminals[0]);
-    }
-
-    if (interactive(options)) {
-      await promptConfig(paths.config, ready);
-    }
-
-    p.note(
-      `openmill add docs/feature.md\nopenmill ls${
-        agents.includes("claude")
-          ? "\n\nThe first Claude job's window shows Claude Code's Bypass Permissions warning.\nRun openmill open <id> and accept it once."
-          : ""
-      }`,
-      "Next steps",
-    );
+    p.note("openmill add docs/feature.md\nopenmill ls\nopenmill open <id>", "Next steps");
     p.outro("openmill is installed");
   } catch (error) {
-    if (error instanceof Cancelled) {
-      p.cancel("Install cancelled");
-      process.exitCode = 1;
+    handleCancel(error, "Install cancelled");
+  }
+}
 
-      return;
-    }
+async function removeLauncher(paths: Paths): Promise<void> {
+  const launcher = join(homedir(), ".local", "bin", "openmill");
+  const target = await readlink(launcher).catch(() => undefined);
 
-    throw error;
+  if (target !== undefined && isInside(resolve(dirname(launcher), target), paths.home)) {
+    await rm(launcher, { force: true });
+  }
+
+  for (const dir of ["versions", "current", "bin"]) {
+    await rm(join(paths.home, dir), { recursive: true, force: true });
   }
 }
 
@@ -409,9 +327,9 @@ export async function uninstall(options: UninstallOptions): Promise<void> {
   p.intro(pc.inverse(" openmill uninstall "));
 
   try {
-    const client = localClient();
-
     await step("Stopping the server", async () => {
+      const client = localClient();
+
       if (!(await serverStatus(client))) {
         return "not running";
       }
@@ -421,28 +339,17 @@ export async function uninstall(options: UninstallOptions): Promise<void> {
       return undefined;
     });
 
-    if (await hasCommand("claude")) {
-      await step("Removing the Claude plugin", async () => {
-        await uninstallPlugin();
+    const { skills } = await readConfig(paths.config);
 
-        return undefined;
-      });
-    }
+    await step("Removing the verify skill", async () => {
+      await uninstallVerifySkill({ targets: skills?.targets ?? SKILL_TARGETS });
 
-    if (await hasCommand("codex")) {
-      await step("Removing the Codex plugin", async () => {
-        await uninstallCodexPlugin();
-
-        return undefined;
-      });
-    }
-
-    await rm(join(paths.home, "plugin"), { recursive: true, force: true });
+      return undefined;
+    });
     await rm(paths.notifierApp, { recursive: true, force: true });
     await rm(paths.notifierAppHash, { force: true });
-
-    await step("Removing the global package", async () => {
-      await run("npm", ["uninstall", "-g", pkg.name]);
+    await step("Removing the openmill launcher", async () => {
+      await removeLauncher(paths);
 
       return undefined;
     });
@@ -450,10 +357,10 @@ export async function uninstall(options: UninstallOptions): Promise<void> {
     if (options.purge) {
       const purge =
         options.yes ||
-        (interactive(options) &&
+        (Boolean(process.stdin.isTTY) &&
           answer(
             await p.confirm({
-              message: `Delete ${paths.home}? This removes every job, worktree, log, and config value.`,
+              message: `Delete ${paths.home}? This removes every job, log, and config value.`,
               initialValue: false,
             }),
           ));
@@ -471,13 +378,6 @@ export async function uninstall(options: UninstallOptions): Promise<void> {
 
     p.outro("openmill is uninstalled");
   } catch (error) {
-    if (error instanceof Cancelled) {
-      p.cancel("Uninstall cancelled");
-      process.exitCode = 1;
-
-      return;
-    }
-
-    throw error;
+    handleCancel(error, "Uninstall cancelled");
   }
 }

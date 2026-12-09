@@ -20,24 +20,6 @@ export function state(value: string): string {
   return (STATE_COLORS[value as JobState] ?? pc.reset)(value);
 }
 
-export function jobState(job: {
-  state: string;
-  waitingSince: number | null;
-  windowClosed: boolean;
-}): string {
-  let text = state(job.state);
-
-  if (job.waitingSince !== null) {
-    text += `, ${pc.yellow(`waiting for permission (${age(job.waitingSince)})`)}`;
-  }
-
-  if (job.windowClosed) {
-    text += `, ${pc.yellow("window closed")}`;
-  }
-
-  return text;
-}
-
 export function age(since: number): string {
   const minutes = Math.floor((Date.now() - since) / 60_000);
   const hours = Math.floor(minutes / 60);

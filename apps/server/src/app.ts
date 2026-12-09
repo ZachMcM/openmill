@@ -13,7 +13,6 @@ import {
   addRequestSchema,
   configQuerySchema,
   configSetSchema,
-  hookRequestSchema,
   jobListQuerySchema,
   jobQuerySchema,
   type JobListQuery,
@@ -163,7 +162,7 @@ export function createApp(mill: Mill, { version, shutdown, onShutdown }: AppOpti
     .get("/jobs/:id", validate("query", jobQuerySchema), async (c) => {
       const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);
 
-      return c.json(await mill.show(job));
+      return c.json(mill.show(job));
     })
     .post("/jobs/:id/open", validate("query", jobQuerySchema), async (c) => {
       const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);
@@ -175,13 +174,7 @@ export function createApp(mill: Mill, { version, shutdown, onShutdown }: AppOpti
     .post("/jobs/:id/cancel", validate("query", jobQuerySchema), async (c) => {
       const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);
 
-      return c.json({ state: await mill.cancel(job) });
-    })
-    .post("/clean", async (c) => c.json({ closed: await mill.clean() }))
-    .post("/hooks/:event", validate("json", hookRequestSchema), async (c) => {
-      const { runId, payload } = c.req.valid("json");
-
-      return c.json({ output: await mill.hook(runId, c.req.param("event"), payload) });
+      return c.json(await mill.cancel(job));
     })
     .post("/jobs/:id/requeue", validate("query", jobQuerySchema), async (c) => {
       const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);

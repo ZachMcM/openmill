@@ -1,12 +1,10 @@
-import { AGENTS, JOB_STATES, PERMISSION_MODES, PROMPT_KINDS, TERMINALS } from "@openmill/core";
+import { JOB_STATES, PROMPT_KINDS, type JobState } from "@openmill/core";
 import { z } from "zod";
 
 export const addRequestSchema = z.object({
   repo: z.string().min(1),
   base: z.string().min(1).optional(),
-  agent: z.enum(AGENTS).optional(),
-  permissionMode: z.enum(PERMISSION_MODES).optional(),
-  terminal: z.enum(TERMINALS).optional(),
+  provider: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
   effort: z.string().min(1).optional(),
   force: z.boolean().default(false),
@@ -33,10 +31,9 @@ export interface JobSummary {
   repo: string;
   state: string;
   reason: string | null;
-  sessionId: string | null;
+  threadId: string | null;
+  threadLink: string | null;
   prUrl: string | null;
-  waitingSince: number | null;
-  windowClosed: boolean;
   updatedAt: number;
 }
 
@@ -44,10 +41,17 @@ export interface JobDetail extends JobSummary {
   branch: string;
   worktree: string;
   prBaseBranch: string | null;
-  window: string | null;
-  transcriptPath: string | null;
-  capturePath: string | null;
+  provider: string | null;
+  model: string | null;
+  effort: string | null;
   lastResult: unknown;
+}
+
+export interface CancelResult {
+  state: JobState;
+  threadId: string | null;
+  threadLink: string | null;
+  stillRunning: boolean;
 }
 
 export const jobQuerySchema = z.object({ repo: z.string().optional() });
@@ -69,9 +73,4 @@ export const promptParamSchema = z.object({ kind: z.enum(PROMPT_KINDS) });
 
 export const promptSetSchema = z.object({
   value: z.string().refine((value) => value.trim() !== "", "prompt must not be empty"),
-});
-
-export const hookRequestSchema = z.object({
-  runId: z.number().int().positive(),
-  payload: z.unknown(),
 });

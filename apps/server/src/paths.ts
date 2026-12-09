@@ -12,9 +12,6 @@ export interface Paths {
   socket: string;
   pid: string;
   log: string;
-  rexSession: string;
-  herdrWorkspace: string;
-  tmuxSession: string;
   jobsDir: string;
   worktreesDir: string;
 }
@@ -32,9 +29,6 @@ export function resolvePaths(): Paths {
     socket: join(home, "server.sock"),
     pid: join(home, "server.pid"),
     log: join(home, "server.log"),
-    rexSession: join(home, "rex-session"),
-    herdrWorkspace: join(home, "herdr-workspace"),
-    tmuxSession: join(home, "tmux-session"),
     jobsDir: join(home, "jobs"),
     worktreesDir: join(home, "worktrees"),
   };

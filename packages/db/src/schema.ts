@@ -47,15 +47,14 @@ export interface Job {
   requestedBase: string | null;
   branchName: string;
   worktreePath: string;
-  agent: string | null;
-  permissionMode: string | null;
-  terminal: string | null;
+  provider: string | null;
   model: string | null;
   effort: string | null;
   state: string;
   blockedReason: string | null;
   prUrl: string | null;
-  sessionId: string | null;
+  threadId: string | null;
+  threadLink: string | null;
   nextRun: NextRunRecord | null;
   restack: RestackRecord | null;
   createdAt: Date;
@@ -68,7 +67,7 @@ export type NewJob = Partial<Job> &
 export interface Run {
   id: number;
   jobKey: number;
-  agent: string;
+  provider: string | null;
   model: string | null;
   effort: string;
   kind: RunKindRecord;
@@ -76,17 +75,14 @@ export interface Run {
   gate: GateRecord | null;
   startSha: string | null;
   restack: RestackRecord | null;
-  sessionId: string | null;
-  blockId: string | null;
-  transcriptPath: string | null;
-  busy: boolean;
-  waitingSince: Date | null;
+  threadId: string | null;
+  t3RunId: string | null;
   startedAt: Date;
   endedAt: Date | null;
   result: RunResultRecord | null;
 }
 
-export type NewRun = Partial<Run> & Pick<Run, "jobKey" | "agent" | "effort">;
+export type NewRun = Partial<Run> & Pick<Run, "jobKey" | "effort">;
 
 export interface PrObservationRow {
   jobKey: number;

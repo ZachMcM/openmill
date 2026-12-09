@@ -8,12 +8,14 @@ import {
   prNotificationFor,
   stackedOn,
   pushModeFor,
+  resolveRepoConfig,
   type ConflictDecision,
   type FollowupDecision,
   type JobState,
   type PrEvent,
   type PrObservation,
   type PrState,
+  type ResolvedRepoConfig,
 } from "@openmill/core";
 import {
   getJob,
@@ -30,16 +32,7 @@ import {
 } from "@openmill/db";
 import { fastForward, fetchBranch, git, removeWorktree, withRepoLock } from "../git.ts";
 import type { MillContext } from "./context.ts";
-import {
-  SESSION_OPEN_REASON,
-  closeWindow,
-  endRun,
-  finish,
-  needsInput,
-  send,
-  transition,
-  windowAlive,
-} from "./lifecycle.ts";
+import { SESSION_OPEN_REASON, endRun, finish, needsInput, send, transition } from "./lifecycle.ts";
 
 const PR_STATE_EVENTS: ReadonlyArray<[PrEvent, JobState]> = [
   ["merged", "merged"],
@@ -125,11 +118,10 @@ async function prEnded(
   observation: PrObservation,
 ): Promise<void> {
   const run = latestRun(ctx.db, job.key);
-  const live = SESSION_STATES.includes(job.state as JobState) && run?.blockId && !run.endedAt;
+  const live = SESSION_STATES.includes(job.state as JobState) && run !== undefined && !run.endedAt;
 
   if (run && live) {
-    await endRun(ctx, job, run, { status: "done" });
-    await closeWindow(ctx, job, run);
+    endRun(ctx, run, { status: "done" });
   }
 
   if (state === "merged") {
@@ -217,7 +209,7 @@ function decide(ctx: MillContext, job: Job): FollowupDecision {
     state: job.state as JobState,
     observation: observationOf(ctx, job),
     runs: listRuns(ctx.db, job.key),
-    attempts: ctx.config.followup_attempts,
+    attempts: repoConfig(ctx, job).followup_attempts,
     staleHead: ctx.staleHeads.get(job.key),
   });
 }
@@ -280,7 +272,7 @@ async function prepareFollowup(ctx: MillContext, key: number): Promise<void> {
   queueRun(ctx, key, {
     kind: "followup",
     trigger: decision.trigger,
-    gate: pushModeFor(decision.trigger, ctx.config) === "wait" ? "closed" : null,
+    gate: pushModeFor(decision.trigger, repoConfig(ctx, job)) === "wait" ? "closed" : null,
     startSha: synced.head,
     resume: false,
   });
@@ -313,7 +305,8 @@ async function reconcile(ctx: MillContext, key: number): Promise<void> {
   }
 
   if (
-    conflictAttempts(listRuns(ctx.db, key), base, record.baseSha) >= ctx.config.followup_attempts
+    conflictAttempts(listRuns(ctx.db, key), base, record.baseSha) >=
+    repoConfig(ctx, job).followup_attempts
   ) {
     needsInput(ctx, key, conflictReason(base), true);
 
@@ -389,7 +382,7 @@ async function restackJob(ctx: MillContext, key: number, record: RestackRecord):
   queueRun(ctx, key, {
     kind: "restack",
     trigger: null,
-    gate: ctx.config.review_push === "wait" ? "closed" : null,
+    gate: repoConfig(ctx, job).review_push === "wait" ? "closed" : null,
     startSha: landed.head,
     resume: false,
     restack: record,
@@ -447,14 +440,18 @@ function queueRun(ctx: MillContext, key: number, nextRun: NextRunRecord): void {
   transition(ctx, key, { from: ["done"], to: "queued", fields: { nextRun } });
 }
 
-async function sessionBusy(ctx: MillContext, job: Job): Promise<boolean> {
-  const run = latestRun(ctx.db, job.key);
+function repoConfig(ctx: MillContext, job: Job): ResolvedRepoConfig {
+  return resolveRepoConfig(ctx.config, job.repoPath);
+}
 
-  if (!run?.blockId || !run.busy) {
+async function sessionBusy(ctx: MillContext, job: Job): Promise<boolean> {
+  if (!job.threadId) {
     return false;
   }
 
-  return windowAlive(ctx, job, run.blockId);
+  const thread = await ctx.runner.show(job.threadId).catch(() => undefined);
+
+  return thread !== undefined && (thread.status === "running" || thread.pendingRequestCount > 0);
 }
 
 async function cleanUpMerged(ctx: MillContext, job: Job): Promise<void> {

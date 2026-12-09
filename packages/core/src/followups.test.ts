@@ -164,16 +164,16 @@ describe("followupAttempts", () => {
   });
 });
 
-describe("conflictAttempts", () => {
-  function reconcile(startSha: string, baseSha?: string): PastRun {
-    return {
-      kind: "restack",
-      trigger: null,
-      startSha,
-      restack: { base: "main", cut: "c1", ...(baseSha ? { baseSha } : {}) },
-    };
-  }
+function reconcile(startSha: string, baseSha?: string): PastRun {
+  return {
+    kind: "restack",
+    trigger: null,
+    startSha,
+    restack: { base: "main", cut: "c1", ...(baseSha ? { baseSha } : {}) },
+  };
+}
 
+describe("conflictAttempts", () => {
   it("counts consecutive runs against the same base commit", () => {
     expect(conflictAttempts([reconcile("h1", "b1"), reconcile("h2", "b1")], "main", "b1")).toBe(2);
   });
@@ -212,25 +212,24 @@ describe("followupOutcome", () => {
   const pushed = { progressed: true, unpushed: false, dirty: false };
 
   it("finishes when every new commit is pushed and the worktree is clean", () => {
-    expect(followupOutcome(pushed, true, false)).toBe("done");
-    expect(followupOutcome(pushed, false, false)).toBe("done");
+    expect(followupOutcome(pushed, true)).toBe("done");
+    expect(followupOutcome(pushed, false)).toBe("done");
   });
 
   it("waits for approval when a gated run has unpushed commits", () => {
-    expect(followupOutcome({ ...pushed, unpushed: true }, true, false)).toBe("awaiting_push");
+    expect(followupOutcome({ ...pushed, unpushed: true }, true)).toBe("awaiting_push");
   });
 
-  it("blocks the first stop, then asks a human, when nothing usable was committed", () => {
+  it("asks a human when nothing usable was committed or pushed", () => {
     for (const branch of [
       { ...pushed, progressed: false },
       { ...pushed, dirty: true },
       { ...pushed, unpushed: true },
     ]) {
-      expect(followupOutcome(branch, false, false)).toBe("block");
-      expect(followupOutcome(branch, false, true)).toBe("needs_input");
+      expect(followupOutcome(branch, false)).toBe("needs_input");
     }
 
-    expect(followupOutcome({ ...pushed, progressed: false }, true, true)).toBe("needs_input");
+    expect(followupOutcome({ ...pushed, progressed: false }, true)).toBe("needs_input");
   });
 });
 
@@ -238,18 +237,13 @@ describe("editTurnOutcome", () => {
   const clean = { progressed: false, unpushed: false, dirty: false };
 
   it("finishes a clean, pushed branch whether or not the turn committed", () => {
-    expect(editTurnOutcome(clean, false)).toBe("done");
-    expect(editTurnOutcome({ ...clean, progressed: true }, true)).toBe("done");
+    expect(editTurnOutcome(clean)).toBe("done");
+    expect(editTurnOutcome({ ...clean, progressed: true })).toBe("done");
   });
 
-  it("blocks the first stop, then asks a human, when edits are uncommitted or unpushed", () => {
-    for (const branch of [
-      { ...clean, dirty: true },
-      { ...clean, progressed: true, unpushed: true },
-    ]) {
-      expect(editTurnOutcome(branch, false)).toBe("block");
-      expect(editTurnOutcome(branch, true)).toBe("needs_input");
-    }
+  it("asks a human when edits are uncommitted or unpushed", () => {
+    expect(editTurnOutcome({ ...clean, dirty: true })).toBe("needs_input");
+    expect(editTurnOutcome({ ...clean, progressed: true, unpushed: true })).toBe("needs_input");
   });
 });
 

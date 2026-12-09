@@ -1,0 +1,272 @@
+import {
+  editTurnOutcome,
+  followupOutcome,
+  triggerCleared,
+  type BranchState,
+  type FollowupOutcome,
+} from "@openmill/core";
+import {
+  getJob,
+  latestRun,
+  updateJob,
+  updateRun,
+  type Job,
+  type NewJob,
+  type Run,
+} from "@openmill/db";
+import { branchState, git, withRepoLock } from "../git.ts";
+import type { ThreadState } from "../runner/types.ts";
+import type { MillContext } from "./context.ts";
+import { completeFollowup } from "./followups.ts";
+import {
+  SESSION_OPEN_REASON,
+  awaitPush,
+  endRun,
+  fail,
+  findDraft,
+  finish,
+  inEditTurn,
+  inSession,
+  notify,
+  transition,
+} from "./lifecycle.ts";
+
+export const SETTLE_GRACE_MS = 15_000;
+export const REGISTERED_GRACE_MS = 3_000;
+
+export const WAITING_REASON = "waiting for input in T3 Code";
+export const NO_DRAFT_REASON = "the agent stopped without opening a draft PR";
+const UNPUSHED_REASON = "the agent stopped without pushing its changes";
+const EDIT_UNPUSHED_REASON = "the agent stopped with uncommitted or unpushed edits";
+
+const FAILED_STATUSES = ["error", "failed"];
+
+export async function applyThread(
+  ctx: MillContext,
+  key: number,
+  thread: ThreadState,
+): Promise<void> {
+  const stored = getJob(ctx.db, key);
+
+  if (!stored || stored.threadId !== thread.threadId) {
+    return;
+  }
+
+  const job = syncThread(ctx, stored, thread);
+  const run = latestRun(ctx.db, key);
+
+  switch (job.state) {
+    case "running":
+      if (run) {
+        await onRunning(ctx, job, run, thread);
+      }
+
+      return;
+    case "needs_input":
+      await onNeedsInput(ctx, job, run, thread);
+
+      return;
+    case "awaiting_push":
+      if (run && busy(thread)) {
+        updateRun(ctx.db, run.id, { gate: "open" });
+        transition(ctx, key, { from: ["awaiting_push"], to: "running" });
+      }
+
+      return;
+    case "done":
+      if (job.prUrl && busy(thread)) {
+        if (run && !run.endedAt) {
+          endRun(ctx, run, run.result ?? { status: "done" });
+        }
+
+        transition(ctx, key, { from: ["done"], to: "running", fields: { blockedReason: null } });
+      }
+  }
+}
+
+function syncThread(ctx: MillContext, job: Job, thread: ThreadState): Job {
+  const fields: Partial<NewJob> = {};
+
+  if (thread.link && thread.link !== job.threadLink) {
+    fields.threadLink = thread.link;
+  }
+
+  if (thread.worktreePath && thread.worktreePath !== job.worktreePath) {
+    fields.worktreePath = thread.worktreePath;
+  }
+
+  if (Object.keys(fields).length === 0) {
+    return job;
+  }
+
+  updateJob(ctx.db, job.key, fields);
+  ctx.emitChange();
+
+  return { ...job, ...fields };
+}
+
+function busy(thread: ThreadState): boolean {
+  return thread.status === "running" || thread.activeRunId !== null;
+}
+
+// T3 can report a thread idle for a moment after start or send, before the new run registers.
+function settled(run: Run, thread: ThreadState): boolean {
+  const registered = run.t3RunId !== null && thread.latestRunId === run.t3RunId;
+  const elapsed = Date.now() - run.startedAt.getTime();
+
+  return (
+    elapsed >= (registered ? REGISTERED_GRACE_MS : SETTLE_GRACE_MS) &&
+    !busy(thread) &&
+    thread.pendingBackgroundTasks === 0
+  );
+}
+
+async function onRunning(ctx: MillContext, job: Job, run: Run, thread: ThreadState): Promise<void> {
+  if (thread.pendingRequestCount > 0) {
+    waitForInput(ctx, job, run, WAITING_REASON);
+
+    return;
+  }
+
+  if (!settled(run, thread)) {
+    return;
+  }
+
+  if (thread.error || FAILED_STATUSES.includes(thread.status)) {
+    fail(ctx, job.key, run, thread.error ?? `the T3 Code thread ${thread.status}`);
+
+    return;
+  }
+
+  if (inEditTurn(job, run)) {
+    if ((await readOutcome(ctx, job, run, editTurnOutcome)) === "done") {
+      transition(ctx, job.key, { from: ["running"], to: "done", fields: { blockedReason: null } });
+    } else {
+      waitForInput(ctx, job, run, EDIT_UNPUSHED_REASON);
+    }
+
+    return;
+  }
+
+  if (run.kind === "feature") {
+    const prUrl = thread.linkedPullRequestUrl ?? (await findDraft(ctx, job));
+
+    if (prUrl) {
+      endRun(ctx, run, { status: "done" });
+      finish(ctx, job.key, prUrl);
+    } else {
+      waitForInput(ctx, job, run, NO_DRAFT_REASON);
+    }
+
+    return;
+  }
+
+  const outcome: FollowupOutcome = await readOutcome(ctx, job, run, (branch) =>
+    followupOutcome(branch, run.gate === "closed"),
+  );
+
+  if (outcome === "done" || (outcome === "needs_input" && (await nothingToFix(ctx, job, run)))) {
+    endRun(ctx, run, { status: "done" });
+    await completeFollowup(ctx, job.key, run);
+  } else if (outcome === "awaiting_push") {
+    awaitPush(ctx, job.key);
+  } else {
+    waitForInput(ctx, job, run, UNPUSHED_REASON);
+  }
+}
+
+async function onNeedsInput(
+  ctx: MillContext,
+  job: Job,
+  run: Run | undefined,
+  thread: ThreadState,
+): Promise<void> {
+  if (job.blockedReason === SESSION_OPEN_REASON) {
+    if (!busy(thread) && thread.pendingRequestCount === 0) {
+      transition(ctx, job.key, {
+        from: ["needs_input"],
+        to: "done",
+        fields: { blockedReason: null },
+      });
+    }
+
+    return;
+  }
+
+  if (!inSession(job) || thread.pendingRequestCount > 0) {
+    return;
+  }
+
+  if (busy(thread)) {
+    if (run && !inEditTurn(job, run)) {
+      updateRun(ctx.db, run.id, { result: null });
+    }
+
+    transition(ctx, job.key, { from: ["needs_input"], to: "running" });
+
+    return;
+  }
+
+  const prUrl = job.prUrl
+    ? undefined
+    : (thread.linkedPullRequestUrl ?? (await findDraft(ctx, job)));
+
+  if (prUrl) {
+    if (run && !run.endedAt) {
+      endRun(ctx, run, { status: "done" });
+    }
+
+    finish(ctx, job.key, prUrl);
+  }
+}
+
+function waitForInput(ctx: MillContext, job: Job, run: Run, reason: string): void {
+  if (
+    transition(ctx, job.key, {
+      from: ["running"],
+      to: "needs_input",
+      fields: { blockedReason: null },
+    })
+  ) {
+    if (!run.endedAt) {
+      updateRun(ctx.db, run.id, { result: { status: "needs_input", reason } });
+    }
+
+    notify(ctx, job.key, "running", "needs_input", reason);
+  }
+}
+
+async function readOutcome<T extends string>(
+  ctx: MillContext,
+  job: Job,
+  run: Run,
+  decide: (branch: BranchState) => T | "needs_input",
+): Promise<T | "needs_input"> {
+  try {
+    await withRepoLock(job.repoPath, () =>
+      git(job.worktreePath, ["fetch", "origin", job.branchName]),
+    ).catch((error: unknown) => ctx.log(`fetching ${job.branchName} failed: ${String(error)}`));
+
+    return decide(await branchState(job.worktreePath, job.branchName, run.startSha));
+  } catch (error) {
+    ctx.log(`reading the branch of ${job.id} failed: ${String(error)}`);
+
+    return "needs_input";
+  }
+}
+
+async function nothingToFix(ctx: MillContext, job: Job, run: Run): Promise<boolean> {
+  if (!run.trigger) {
+    return false;
+  }
+
+  try {
+    const observation = await ctx.refresh(job);
+
+    return observation !== undefined && triggerCleared(run.trigger, observation);
+  } catch (error) {
+    ctx.log(`refreshing the PR of ${job.id} failed: ${String(error)}`);
+
+    return false;
+  }
+}
