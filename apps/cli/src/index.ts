@@ -21,7 +21,8 @@ import pc from "picocolors";
 import { connect, isRunning, localClient, stopServer } from "./connect.ts";
 import { collectDocs } from "./docs.ts";
 import { hook, readStdin } from "./hook.ts";
-import { install, uninstall, update } from "./install.ts";
+import { install, uninstall } from "./install.ts";
+import { update } from "./update.ts";
 import { promptNotifiers } from "./notify-prompt.ts";
 import { fitLastColumn, table, unwrap } from "./output.ts";
 import { Cancelled, age, fail, jobState, spin, state, warn } from "./ui.ts";
@@ -434,7 +435,10 @@ program
 
 program
   .command("update")
-  .description("update openmill to the latest release and refresh the Claude plugin")
+  .description("update openmill to the latest release")
+  .option("--prerelease", "include -rc.<n> prereleases", false)
+  .option("--version <tag>", "install a specific release tag")
+  .option("--force", "reinstall even if already on the target version", false)
   .action(update);
 
 program

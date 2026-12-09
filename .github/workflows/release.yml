@@ -5,12 +5,11 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: read
-  id-token: write
+  contents: write
 
 jobs:
-  publish:
-    name: Publish to npm
+  release:
+    name: Create GitHub Release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -21,23 +20,43 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
-          registry-url: https://registry.npmjs.org
 
-      - run: pnpm install --frozen-lockfile
-
-      - name: Check the tag matches the package version
+      - name: Validate tag format and package version
         run: |
+          if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "tag $GITHUB_REF_NAME does not match ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$"
+            exit 1
+          fi
           version="v$(node -p "require('./apps/cli/package.json').version")"
           if [ "$version" != "$GITHUB_REF_NAME" ]; then
             echo "tag $GITHUB_REF_NAME doesn't match apps/cli/package.json ($version)"
             exit 1
           fi
 
+      - run: pnpm install --frozen-lockfile
+
       - run: pnpm check
 
       - run: pnpm build
 
-      # pnpm pack rewrites workspace: and catalog: versions. npm publish then uses trusted publishing.
-      - run: pnpm --filter openmill pack --pack-destination "$RUNNER_TEMP"
+      - name: Package release archive and checksums
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          tarball="openmill-${version}.tar.gz"
+          tar -czf "$RUNNER_TEMP/$tarball" -C apps/cli dist package.json
+          (cd "$RUNNER_TEMP" && sha256sum "$tarball" > SHA256SUMS)
 
-      - run: npm publish "$RUNNER_TEMP"/openmill-*.tgz --access public
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          args=(--title "$GITHUB_REF_NAME" --generate-notes)
+          if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            "$RUNNER_TEMP/openmill-${version}.tar.gz" \
+            "$RUNNER_TEMP/SHA256SUMS" \
+            install.sh \
+            "${args[@]}"
