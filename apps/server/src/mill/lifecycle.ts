@@ -54,7 +54,6 @@ export function transition(
   }
 
   updateJob(ctx.db, key, { ...fields, state: to });
-  ctx.emitChange();
 
   return job;
 }

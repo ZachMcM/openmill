@@ -78,7 +78,6 @@ async function dispatch(
 ): Promise<unknown> {
   if (run.waitingSince && event.type !== "permission_wait") {
     updateRun(ctx.db, run.id, { waitingSince: null });
-    ctx.emitChange();
   }
 
   switch (event.type) {
@@ -86,7 +85,6 @@ async function dispatch(
       if (event.sessionId !== run.sessionId) {
         updateRun(ctx.db, run.id, { sessionId: event.sessionId });
         updateJob(ctx.db, job.key, { sessionId: event.sessionId });
-        ctx.emitChange();
       }
 
       return null;
@@ -116,7 +114,6 @@ async function dispatch(
     case "permission_wait":
       if (job.state === "running" && !run.waitingSince) {
         updateRun(ctx.db, run.id, { waitingSince: new Date() });
-        ctx.emitChange();
         send(ctx, "needs_permission", job.key, event.message ?? null);
       }
 
