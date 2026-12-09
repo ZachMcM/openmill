@@ -1,0 +1,75 @@
+const now = "(unixepoch('subsec') * 1000)";
+
+export const migrations: readonly string[] = [
+  `
+  CREATE TABLE jobs (
+    "key" integer PRIMARY KEY AUTOINCREMENT,
+    id text NOT NULL,
+    repoPath text NOT NULL,
+    docPath text NOT NULL,
+    docSnapshot text NOT NULL,
+    projectSnapshot text,
+    baseBranch text,
+    prBaseBranch text,
+    requestedBase text,
+    branchName text NOT NULL,
+    worktreePath text NOT NULL,
+    agent text,
+    permissionMode text,
+    terminal text,
+    model text,
+    effort text,
+    state text DEFAULT 'queued' NOT NULL,
+    blockedReason text,
+    prUrl text,
+    sessionId text,
+    nextRun text,
+    restack text,
+    createdAt integer DEFAULT ${now} NOT NULL,
+    updatedAt integer DEFAULT ${now} NOT NULL
+  );
+  CREATE UNIQUE INDEX jobs_repo_id ON jobs (repoPath, id);
+
+  CREATE TABLE job_dependencies (
+    jobKey integer NOT NULL REFERENCES jobs ("key") ON DELETE CASCADE,
+    dependsOnKey integer NOT NULL REFERENCES jobs ("key") ON DELETE CASCADE,
+    PRIMARY KEY (jobKey, dependsOnKey)
+  );
+  CREATE INDEX job_dependencies_depends_on ON job_dependencies (dependsOnKey);
+
+  CREATE TABLE runs (
+    id integer PRIMARY KEY AUTOINCREMENT,
+    jobKey integer NOT NULL REFERENCES jobs ("key") ON DELETE CASCADE,
+    agent text NOT NULL,
+    model text,
+    effort text NOT NULL,
+    kind text DEFAULT 'feature' NOT NULL,
+    "trigger" text,
+    gate text,
+    startSha text,
+    restack text,
+    sessionId text,
+    blockId text,
+    transcriptPath text,
+    busy integer DEFAULT false NOT NULL,
+    waitingSince integer,
+    startedAt integer DEFAULT ${now} NOT NULL,
+    endedAt integer,
+    result text
+  );
+  CREATE INDEX runs_job ON runs (jobKey);
+
+  CREATE TABLE pr_observations (
+    jobKey integer PRIMARY KEY REFERENCES jobs ("key") ON DELETE CASCADE,
+    prUrl text NOT NULL,
+    polledAt integer NOT NULL,
+    state text NOT NULL,
+    headSha text NOT NULL,
+    checks text NOT NULL,
+    unresolvedThreads text NOT NULL,
+    latestReviewId text,
+    readyNotifiedSha text,
+    mergeable integer
+  );
+  `,
+];

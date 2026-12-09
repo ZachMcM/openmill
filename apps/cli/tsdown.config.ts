@@ -13,7 +13,6 @@ export default defineConfig({
     `${assets}/skills`,
     `${assets}/agents`,
     `${assets}/icon`,
-    "../../packages/db/drizzle",
     { from: "../../README.md", to: "." },
   ],
 });

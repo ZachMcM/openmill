@@ -1,0 +1,122 @@
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { openDb, type Db } from "./client.ts";
+import {
+  getJob,
+  getObservation,
+  getRun,
+  insertJob,
+  insertRun,
+  latestRuns,
+  listDependencies,
+  saveObservation,
+  setDependencies,
+  updateJob,
+  updateObservation,
+  updateRun,
+} from "./queries.ts";
+
+let db: Db;
+
+beforeEach(() => {
+  db = openDb(":memory:");
+});
+
+afterEach(() => {
+  db.close();
+});
+
+function addJob(id: string) {
+  return insertJob(db, {
+    id,
+    repoPath: "/repo",
+    docPath: `${id}.md`,
+    docSnapshot: `# ${id}`,
+    branchName: `openmill/${id}`,
+    worktreePath: `/worktrees/${id}`,
+  });
+}
+
+test("round-trips jobs with defaults and JSON columns", () => {
+  const job = addJob("a");
+
+  expect(job.state).toBe("queued");
+  expect(job.nextRun).toBeNull();
+  expect(job.createdAt).toBeInstanceOf(Date);
+
+  const nextRun = {
+    kind: "followup" as const,
+    trigger: { reviewId: null, threads: ["t1"], checks: [], headSha: "abc" },
+    gate: "open" as const,
+    startSha: null,
+    resume: true,
+  };
+
+  updateJob(db, job.key, { state: "running", nextRun, prUrl: null });
+
+  const updated = getJob(db, job.key);
+
+  expect(updated?.state).toBe("running");
+  expect(updated?.nextRun).toEqual(nextRun);
+  expect(updated?.updatedAt.getTime()).toBeGreaterThanOrEqual(job.updatedAt.getTime());
+});
+
+test("round-trips runs with booleans, dates, and JSON", () => {
+  const job = addJob("a");
+  const run = insertRun(db, { jobKey: job.key, agent: "claude", effort: "high" });
+
+  expect(run.kind).toBe("feature");
+  expect(run.busy).toBe(false);
+  expect(run.endedAt).toBeNull();
+
+  const endedAt = new Date(1_765_000_000_123);
+
+  updateRun(db, run.id, { busy: true, endedAt, result: { status: "failed", reason: "x" } });
+
+  expect(getRun(db, run.id)).toMatchObject({
+    busy: true,
+    endedAt,
+    result: { status: "failed", reason: "x" },
+  });
+
+  const later = insertRun(db, { jobKey: job.key, agent: "codex", effort: "low" });
+
+  expect(latestRuns(db, [job.key]).get(job.key)?.id).toBe(later.id);
+});
+
+test("replaces dependencies and cascades deletes", () => {
+  const a = addJob("a");
+  const b = addJob("b");
+  const c = addJob("c");
+
+  setDependencies(db, a.key, [b.key, c.key]);
+  setDependencies(db, a.key, [c.key]);
+  expect(listDependencies(db)).toEqual([[a.key, c.key]]);
+
+  db.$client.prepare(`DELETE FROM jobs WHERE "key" = ?`).run(c.key);
+  expect(listDependencies(db)).toEqual([]);
+});
+
+test("upserts PR observations", () => {
+  const job = addJob("a");
+  const observation = {
+    jobKey: job.key,
+    prUrl: "https://example.com/pr/1",
+    polledAt: new Date(1_765_000_000_000),
+    state: "OPEN",
+    headSha: "abc",
+    checks: { state: null, checks: [] },
+    unresolvedThreads: ["t1"],
+  };
+
+  saveObservation(db, observation);
+  saveObservation(db, { ...observation, headSha: "def", mergeable: true });
+  updateObservation(db, job.key, { readyNotifiedSha: "def" });
+
+  expect(getObservation(db, job.key)).toEqual({
+    ...observation,
+    headSha: "def",
+    mergeable: true,
+    latestReviewId: null,
+    readyNotifiedSha: "def",
+  });
+});

@@ -1,25 +1,66 @@
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
-import { drizzle } from "drizzle-orm/node-sqlite";
-import { migrate } from "drizzle-orm/node-sqlite/migrator";
+import { adoptDrizzleDb, hasDrizzleJournal } from "./drizzle-legacy.ts";
+import { migrations } from "./migrations.ts";
 
-export type Db = ReturnType<typeof createDb>;
+export interface Queryable {
+  readonly $client: DatabaseSync;
+}
 
-const migrationsFolder: string = fileURLToPath(new URL("../drizzle", import.meta.url));
+export interface Db extends Queryable {
+  transaction<T>(fn: (tx: Queryable) => T): T;
+  close(): void;
+}
 
-function createDb(path: string) {
+function inTransaction<T>(client: DatabaseSync, fn: () => T): T {
+  client.exec("BEGIN");
+
+  try {
+    const result = fn();
+
+    client.exec("COMMIT");
+
+    return result;
+  } catch (error) {
+    client.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function userVersion(client: DatabaseSync): number {
+  return Number(client.prepare("PRAGMA user_version").get()?.user_version);
+}
+
+function migrate(client: DatabaseSync): void {
+  if (userVersion(client) === 0 && hasDrizzleJournal(client)) {
+    inTransaction(client, () => adoptDrizzleDb(client));
+  }
+
+  const version = userVersion(client);
+
+  for (const [index, sql] of migrations.entries()) {
+    if (index < version) {
+      continue;
+    }
+
+    inTransaction(client, () => {
+      client.exec(sql);
+      client.exec(`PRAGMA user_version = ${index + 1}`);
+    });
+  }
+}
+
+export function openDb(path: string): Db {
   const client = new DatabaseSync(path);
 
   client.exec("PRAGMA journal_mode = WAL;");
   client.exec("PRAGMA foreign_keys = ON;");
+  migrate(client);
 
-  return drizzle({ client });
-}
-
-export function openDb(path: string): Db {
-  const db = createDb(path);
-
-  migrate(db, { migrationsFolder });
+  const db: Db = {
+    $client: client,
+    transaction: (fn) => inTransaction(client, () => fn(db)),
+    close: () => client.close(),
+  };
 
   return db;
 }
