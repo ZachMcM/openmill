@@ -43,6 +43,7 @@ import type { Agent } from "./agent/types.ts";
 import type { AddAction, AddRequest, JobDetail, JobListQuery, JobSummary } from "./api.ts";
 import { writeConfigValue } from "./config-store.ts";
 import { ApiError } from "./errors.ts";
+import { createEventBus, type EventBus, type JobList } from "./events.ts";
 import { gitRoot } from "./git.ts";
 import type { GitHub } from "./github.ts";
 import type { MillContext } from "./mill/context.ts";
@@ -81,9 +82,11 @@ export interface MillOptions {
 export class Mill {
   private readonly ctx: MillContext;
   private readonly watcher: PrWatcher;
+  private readonly events: EventBus;
   private closed = false;
 
   constructor({ log = () => {}, debug = () => {}, ...options }: MillOptions) {
+    this.events = createEventBus(log);
     this.ctx = {
       ...options,
       log,
@@ -93,6 +96,7 @@ export class Mill {
       staleHeads: new Map(),
       tasklessStops: new Set(),
       schedule: () => this.schedule(),
+      emitChange: () => this.events.emit(),
       refresh: (job) => this.watcher.refresh(job),
     };
     this.watcher = new PrWatcher({
@@ -263,18 +267,16 @@ export class Mill {
     return plan.map(({ doc, action }) => ({ id: doc.id, action: action as AddAction }));
   }
 
-  async list({
-    since,
-    state,
-    repo,
-    all,
-  }: JobListQuery): Promise<{ jobs: JobSummary[]; hidden: number }> {
-    const { db } = this.ctx;
-
-    if ((await this.detectHandFinished(listJobs(db))).size > 0) {
+  async list(query: JobListQuery): Promise<JobList> {
+    if ((await this.detectHandFinished(listJobs(this.ctx.db))).size > 0) {
       this.schedule();
     }
 
+    return this.view(query);
+  }
+
+  async view({ since, state, repo, all }: JobListQuery): Promise<JobList> {
+    const { db } = this.ctx;
     const repoPath = repo
       ? await gitRoot(repo).catch(() => {
           throw new ApiError(400, `${repo} is not a git repository`);
@@ -523,6 +525,10 @@ export class Mill {
     return reply;
   }
 
+  subscribe(listener: () => void): () => void {
+    return this.events.subscribe(listener);
+  }
+
   getConfig(): Config {
     return this.ctx.config;
   }
@@ -617,6 +623,7 @@ export class Mill {
 
     followUp(this.ctx);
     this.watcher.wake();
+    this.events.emit();
   }
 
   async reconcile(): Promise<void> {
