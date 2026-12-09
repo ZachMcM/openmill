@@ -12,6 +12,7 @@ export default defineConfig({
     `${assets}/.claude-plugin`,
     `${assets}/skills`,
     `${assets}/agents`,
+    `${assets}/icon`,
     "../../packages/db/drizzle",
     { from: "../../README.md", to: "." },
   ],
