@@ -3,6 +3,7 @@ import {
   diffObservation,
   isTrusted,
   observe,
+  resolveRepoConfig,
   stackedOn,
   type Config,
   type JobState,
@@ -285,7 +286,7 @@ export class PrWatcher {
       return undefined;
     }
 
-    const trustedBots = config().trusted_bots;
+    const trustedBots = resolveRepoConfig(config(), job.repoPath).trusted_bots;
 
     for (const item of [...snapshot.threads, ...snapshot.reviews]) {
       if (!isTrusted(item.author, trustedBots)) {

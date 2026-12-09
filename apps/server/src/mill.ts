@@ -1,8 +1,5 @@
-import { existsSync } from "node:fs";
 import { iconPath } from "@openmill/assets";
 import {
-  CLEANABLE_STATES,
-  DEFAULT_CONFIG,
   HAND_OFF_STATES,
   REQUEUEABLE_STATES,
   SESSION_STATES,
@@ -12,14 +9,11 @@ import {
   checkGraph,
   filterJobs,
   jobsToStart,
-  resolveEffort,
   resolvePrompt,
   resolveRepoConfig,
   waitingUpdates,
-  type AgentName,
   type Config,
   type ConfigKey,
-  type EffortCheck,
   type JobState,
   type PromptKind,
   type PromptSource,
@@ -27,7 +21,6 @@ import {
   type RepoConfigKey,
   type ResolvedRepoConfig,
   type SchedulableJob,
-  type TerminalName,
 } from "@openmill/core";
 import {
   findJobsById,
@@ -39,60 +32,54 @@ import {
   listJobs,
   setDependencies,
   updateJob,
-  updateRun,
   type Db,
   type Job,
   type NextRunRecord,
   type Run,
 } from "@openmill/db";
-import { APPROVED_MESSAGE, REOPENED_MESSAGE } from "./agent/prompt.ts";
-import type { Agent } from "./agent/types.ts";
-import type { AddAction, AddRequest, JobDetail, JobListQuery, JobSummary } from "./api.ts";
+import type {
+  AddAction,
+  AddRequest,
+  CancelResult,
+  JobDetail,
+  JobListQuery,
+  JobSummary,
+} from "./api.ts";
 import { writeConfigValue, writePromptOverride, writeRepoConfigValue } from "./config-store.ts";
 import { ApiError } from "./errors.ts";
 import { createEventBus, type EventBus, type JobList } from "./events.ts";
 import { gitRoot } from "./git.ts";
 import type { GitHub } from "./github.ts";
 import type { MillContext } from "./mill/context.ts";
-import { applyMergeable, applyPrEvents, completeFollowup, followUp } from "./mill/followups.ts";
-import { followupState, handleHook, settleEditTurn } from "./mill/hooks.ts";
-import {
-  capturePath,
-  closeWindow,
-  endRun,
-  findDraft,
-  finish,
-  inEditTurn,
-  inSession,
-  send,
-  terminalFor,
-  transition,
-} from "./mill/lifecycle.ts";
-import { graphFor, launch, reopen, repoGraph } from "./mill/session.ts";
+import { applyMergeable, applyPrEvents, followUp } from "./mill/followups.ts";
+import { endRun, fail, findDraft, send, transition } from "./mill/lifecycle.ts";
+import { APPROVED_MESSAGE, graphFor, launch, repoGraph } from "./mill/session.ts";
+import { applyThread } from "./mill/threads.ts";
 import { createNotify } from "./notifier/index.ts";
 import { branchName, worktreePath, type Paths } from "./paths.ts";
-import type { Terminal, TerminalBlock } from "./terminal/types.ts";
+import type { Runner } from "./runner/types.ts";
+import { ThreadWatcher, isTracked } from "./thread-watcher.ts";
 import { PrWatcher } from "./watcher.ts";
 
 export interface MillOptions {
   db: Db;
   paths: Paths;
   config: Config;
-  terminals: Record<TerminalName, Terminal>;
-  agents: Record<AgentName, Agent>;
+  runner: Runner;
   github: GitHub;
-  hookCommand: string[];
   log?: (message: string) => void;
   debug?: (message: string) => void;
+  threadPollMs?: number;
 }
 
 export class Mill {
   private readonly ctx: MillContext;
   private readonly watcher: PrWatcher;
+  private readonly threads: ThreadWatcher;
   private readonly events: EventBus;
   private closed = false;
 
-  constructor({ log = () => {}, debug = () => {}, ...options }: MillOptions) {
+  constructor({ log = () => {}, debug = () => {}, threadPollMs, ...options }: MillOptions) {
     this.events = createEventBus(log);
     this.ctx = {
       ...options,
@@ -101,11 +88,21 @@ export class Mill {
       notifier: createNotify({ log, notifierApp: options.paths.notifierApp, iconPath }),
       preparing: new Set(),
       staleHeads: new Map(),
-      tasklessStops: new Set(),
       schedule: () => this.schedule(),
       emitChange: () => this.events.emit(),
       refresh: (job) => this.watcher.refresh(job),
+      wakeThreads: () => this.threads.wake(),
     };
+    this.threads = new ThreadWatcher({
+      runner: options.runner,
+      jobs: () => listJobs(this.ctx.db).filter(isTracked),
+      onThread: async (job, thread) => {
+        await applyThread(this.ctx, job.key, thread);
+        this.schedule();
+      },
+      log,
+      intervalMs: threadPollMs,
+    });
     this.watcher = new PrWatcher({
       db: options.db,
       github: options.github,
@@ -175,38 +172,12 @@ export class Mill {
       throw new ApiError(400, check.error);
     }
 
-    const resolved = {
-      agent: request.agent ?? this.ctx.config.agent,
-      permissionMode: request.permissionMode ?? this.ctx.config.permission_mode,
-      terminal: request.terminal ?? this.ctx.config.terminal,
-    };
-    const superseded: Array<{ job: Job; run: Run }> = [];
-
     for (const { job, action } of plan) {
       const run = job && action === "requeued" ? latestRun(db, job.key) : undefined;
 
-      if (!job || !run) {
-        continue;
+      if (job && run && SESSION_STATES.includes(job.state as JobState)) {
+        endRun(this.ctx, run, { status: "cancelled", reason: "re-queued with --force" });
       }
-
-      if (SESSION_STATES.includes(job.state as JobState)) {
-        await endRun(this.ctx, job, run, { status: "cancelled", reason: "re-queued with --force" });
-        superseded.push({ job, run });
-      } else if ((job.terminal ?? "rex") !== resolved.terminal) {
-        // The next run can only replace windows in its own terminal.
-        superseded.push({ job, run });
-      }
-    }
-
-    const effort = await this.checkEffort({
-      ...this.ctx.config,
-      agent: resolved.agent,
-      model: request.model ?? this.ctx.config.model,
-      effort: request.effort ?? this.ctx.config.effort,
-    });
-
-    if (!effort.ok) {
-      throw new ApiError(400, effort.error);
     }
 
     db.transaction((tx) => {
@@ -219,8 +190,7 @@ export class Mill {
           docSnapshot: doc.content,
           projectSnapshot: doc.project?.content ?? null,
           ...(request.base ? { requestedBase: request.base } : {}),
-          ...(request.agent ? { agent: request.agent } : {}),
-          ...(request.permissionMode ? { permissionMode: request.permissionMode } : {}),
+          ...(request.provider ? { provider: request.provider } : {}),
           ...(request.model ? { model: request.model } : {}),
           ...(request.effort ? { effort: request.effort } : {}),
         };
@@ -232,7 +202,6 @@ export class Mill {
             branchName: branchName(doc.id),
             worktreePath: worktreePath(paths, repoPath, doc.id),
             ...fields,
-            ...resolved,
           });
 
           keys.set(doc.id, row.key);
@@ -244,11 +213,11 @@ export class Mill {
           assertTransition(getJob(tx, job.key)?.state as JobState, "queued");
           updateJob(tx, job.key, {
             ...fields,
-            ...resolved,
             state: "queued",
             blockedReason: null,
             prUrl: null,
-            sessionId: null,
+            threadId: null,
+            threadLink: null,
             nextRun: null,
             restack: null,
           });
@@ -264,10 +233,6 @@ export class Mill {
         );
       }
     });
-
-    for (const { job, run } of superseded) {
-      await closeWindow(this.ctx, job, run);
-    }
 
     this.schedule();
 
@@ -299,18 +264,8 @@ export class Mill {
       db,
       jobs.map((job) => job.key),
     );
-    const blocks = perTerminal(this.ctx, listBlocks);
 
-    return {
-      jobs: await Promise.all(
-        jobs.map(async (job) => {
-          const run = runs.get(job.key);
-
-          return summary(job, run, await windowClosed(job, run, blocks));
-        }),
-      ),
-      hidden,
-    };
+    return { jobs: jobs.map((job) => summary(job, runs.get(job.key))), hidden };
   }
 
   async resolve(id: string, repo?: string): Promise<Job> {
@@ -339,106 +294,58 @@ export class Mill {
     return match;
   }
 
-  async show(job: Job): Promise<JobDetail> {
+  show(job: Job): JobDetail {
     const run = latestRun(this.ctx.db, job.key);
     const current = getJob(this.ctx.db, job.key) ?? job;
-    const capture = run ? capturePath(this.ctx, current, run) : undefined;
-    const closed = await windowClosed(current, run, () =>
-      listBlocks(terminalFor(this.ctx, current)),
-    );
 
     return {
-      ...summary(current, run, closed),
+      ...summary(current, run),
       branch: current.branchName,
       worktree: current.worktreePath,
       prBaseBranch: current.prBaseBranch,
-      window: run?.blockId ? current.id : null,
-      transcriptPath: run?.transcriptPath ?? null,
-      capturePath: capture && existsSync(capture) ? capture : null,
+      provider: run?.provider ?? current.provider,
+      model: run?.model ?? current.model,
+      effort: run?.effort ?? current.effort,
       lastResult: run?.result ?? null,
     };
   }
 
   async open(job: Job): Promise<void> {
-    const run = latestRun(this.ctx.db, job.key);
+    const link =
+      job.threadLink ??
+      (job.threadId ? (await this.ctx.runner.show(job.threadId))?.link : undefined);
 
-    if (!run?.blockId) {
-      throw new ApiError(409, `${job.id} has no window`);
+    if (!link) {
+      throw new ApiError(409, `${job.id} has no T3 Code thread yet`);
     }
 
-    const terminal = terminalFor(this.ctx, job);
-    const block = (await terminal.list()).find((other) => other.blockId === run.blockId);
-
-    if (block?.alive) {
-      await terminal.focus(block.blockId);
-
-      return;
-    }
-
-    if (!REOPENABLE_STATES.includes(job.state as JobState)) {
-      throw new ApiError(
-        409,
-        job.state === "failed"
-          ? `${job.id} is failed; run openmill requeue ${job.id}`
-          : `${job.id} is ${job.state} and has no session to open`,
-      );
-    }
-
-    if (!job.sessionId) {
-      throw new ApiError(
-        409,
-        `${job.id}'s session id was never recorded, so it can't be resumed; run openmill requeue ${job.id} to start it fresh`,
-      );
-    }
-
-    const message = job.state === "running" ? REOPENED_MESSAGE : undefined;
-
-    await terminal.focus(await reopen(this.ctx, job, run, message, block?.blockId));
+    await this.ctx.runner.open(link);
   }
 
-  async cancel(job: Job): Promise<JobState> {
+  async cancel(job: Job): Promise<CancelResult> {
     if (!canTransition(job.state as JobState, "cancelled")) {
       throw new ApiError(409, `${job.id} is ${job.state} and can't be cancelled`);
     }
 
+    const thread = job.threadId
+      ? await this.ctx.runner.show(job.threadId).catch(() => undefined)
+      : undefined;
     const run = latestRun(this.ctx.db, job.key);
 
-    if (run) {
-      await endRun(this.ctx, job, run, { status: "cancelled" });
+    if (run && !run.endedAt) {
+      endRun(this.ctx, run, { status: "cancelled" });
     }
 
     transition(this.ctx, job.key, { to: "cancelled", fields: { blockedReason: null } });
-
-    if (run) {
-      await closeWindow(this.ctx, job, run);
-    }
-
     this.schedule();
 
-    return "cancelled";
-  }
-
-  async clean(): Promise<number> {
-    const { db } = this.ctx;
-    const blocks = perTerminal(this.ctx, (terminal) => terminal.list());
-    const jobs = listJobs(db).filter((job) => CLEANABLE_STATES.includes(job.state as JobState));
-    const runs = latestRuns(
-      db,
-      jobs.map((job) => job.key),
-    );
-    let closed = 0;
-
-    for (const job of jobs) {
-      const run = runs.get(job.key);
-
-      if (run?.blockId && (await blocks(job)).some((block) => block.blockId === run.blockId)) {
-        await endRun(this.ctx, job, run, run.result ?? { status: "done" });
-        await closeWindow(this.ctx, job, run);
-        closed += 1;
-      }
-    }
-
-    return closed;
+    return {
+      state: "cancelled",
+      threadId: job.threadId,
+      threadLink: job.threadLink,
+      stillRunning:
+        thread !== undefined && (thread.status === "running" || thread.activeRunId !== null),
+    };
   }
 
   async requeue(job: Job): Promise<JobState> {
@@ -454,44 +361,19 @@ export class Mill {
     const state = current?.state as JobState | undefined;
     const run = latestRun(db, job.key);
 
-    if (
-      state === "running" &&
-      current &&
-      run &&
-      (await windowClosed(current, run, () => listBlocks(terminalFor(this.ctx, current))))
-    ) {
-      if (
-        transition(this.ctx, job.key, {
-          from: ["running"],
-          to: "queued",
-          fields: { blockedReason: null, nextRun: null, sessionId: null },
-        })
-      ) {
-        await endRun(this.ctx, current, run, {
-          status: "failed",
-          reason: "requeued after its window closed",
-        });
-      }
-
-      this.schedule();
-
-      return "queued";
-    }
-
     if (!current || !state || !REQUEUEABLE_STATES.includes(state)) {
       throw new ApiError(
         409,
-        `${job.id} is ${state}; only failed, awaiting_push, and needs_input jobs, and running jobs whose window closed, can be requeued`,
+        `${job.id} is ${state}; only failed, awaiting_push, and needs_input jobs can be requeued`,
       );
     }
 
     if (state === "needs_input") {
       if (!current.prUrl) {
-        throw new ApiError(409, `${job.id} is waiting for an answer; run openmill open ${job.id}`);
-      }
-
-      if (run) {
-        updateRun(db, run.id, { busy: false });
+        throw new ApiError(
+          409,
+          `${job.id} is waiting for an answer; reply in its T3 Code thread (openmill open ${job.id})`,
+        );
       }
 
       transition(this.ctx, job.key, {
@@ -520,18 +402,6 @@ export class Mill {
     return "queued";
   }
 
-  async hook(runId: number, event: string, payload: unknown): Promise<unknown> {
-    const { reply, type } = await handleHook(this.ctx, runId, event, payload);
-
-    // Tool-use hooks fire on every agent tool call, and neither they, permission waits, nor
-    // session starts change job state.
-    if (type && type !== "tool_use" && type !== "permission_wait" && type !== "session_start") {
-      this.schedule();
-    }
-
-    return reply;
-  }
-
   subscribe(listener: () => void): () => void {
     return this.events.subscribe(listener);
   }
@@ -544,29 +414,11 @@ export class Mill {
     key: ConfigKey,
     value: Config[ConfigKey],
   ): Promise<{ config: Config; note?: string }> {
-    let note: string | undefined;
-
-    if (key === "agent" || key === "model" || key === "effort") {
-      const check = await this.checkEffort({
-        ...this.ctx.config,
-        [key]: value ?? DEFAULT_CONFIG[key],
-      });
-
-      if (!check.ok && key === "effort") {
-        throw new ApiError(400, check.error);
-      }
-
-      if (!check.ok) {
-        await writeConfigValue(this.ctx.paths.config, "effort", check.fallback);
-        note = `effort reset to ${check.fallback} for ${check.model}`;
-      }
-    }
-
     this.ctx.config = await writeConfigValue(this.ctx.paths.config, key, value);
 
     this.schedule();
 
-    return { config: this.ctx.config, note };
+    return { config: this.ctx.config };
   }
 
   async getRepoConfig(
@@ -622,12 +474,6 @@ export class Mill {
     }
   }
 
-  private async checkEffort(config: Config): Promise<EffortCheck> {
-    const catalog = await this.ctx.agents[config.agent]?.catalog().catch(() => undefined);
-
-    return resolveEffort(config.agent, config.model, config.effort, catalog);
-  }
-
   status(): { pid: number; running: number; queued: number } {
     const jobs = listJobs(this.ctx.db);
 
@@ -649,9 +495,11 @@ export class Mill {
     const repos = Map.groupBy(jobs, (job) => job.repoPath);
     const edges = listDependencies(db);
     const starts: number[] = [];
-    let slots = this.ctx.config.concurrency - jobs.filter((job) => job.state === "running").length;
+    let slots = this.ctx.config.concurrency - countRunning(jobs);
 
-    for (const repoJobs of repos.values()) {
+    for (const [repoPath, repoJobs] of repos) {
+      const repoSlots =
+        resolveRepoConfig(this.ctx.config, repoPath).concurrency - countRunning(repoJobs);
       const graph = graphFor(repoJobs, byKey, edges);
       const byId = new Map(repoJobs.map((job) => [job.id, job]));
       const states = new Map<string, SchedulableJob>(
@@ -671,7 +519,7 @@ export class Mill {
         states.set(id, { ...(states.get(id) as SchedulableJob), ...update });
       }
 
-      for (const id of jobsToStart(graph, states, Math.max(0, slots))) {
+      for (const id of jobsToStart(graph, states, Math.max(0, Math.min(slots, repoSlots)))) {
         starts.push((byId.get(id) as Job).key);
         slots -= 1;
       }
@@ -686,37 +534,28 @@ export class Mill {
     this.events.emit();
   }
 
-  async reconcile(): Promise<void> {
+  reconcile(): void {
     const { db } = this.ctx;
-    const jobs = listJobs(db).filter((job) => inSession(job));
 
-    await Promise.all(
-      jobs.map(async (job) => {
-        const run = latestRun(db, job.key);
-
-        if (run && inEditTurn(job, run)) {
-          await settleEditTurn(this.ctx, job, run);
-        } else if (run && run.kind !== "feature") {
-          if ((await followupState(this.ctx, job, run)) === "done") {
-            await completeFollowup(this.ctx, job.key, run);
-          }
-        } else {
-          const prUrl = await findDraft(this.ctx, job);
-
-          if (prUrl) {
-            finish(this.ctx, job.key, prUrl);
-          }
-        }
-      }),
-    );
+    for (const job of listJobs(db)) {
+      if (job.state === "running" && job.threadId === null) {
+        fail(
+          this.ctx,
+          job.key,
+          latestRun(db, job.key),
+          "openmill stopped before T3 Code started the thread",
+        );
+      }
+    }
 
     this.schedule();
     this.watcher.poll();
+    void this.threads.poll();
   }
 
   async close(): Promise<void> {
     this.closed = true;
-    await this.watcher.close();
+    await Promise.all([this.watcher.close(), this.threads.close()]);
   }
 
   private async detectHandFinished(jobs: Job[]): Promise<Set<number>> {
@@ -748,20 +587,8 @@ export class Mill {
 
 type PlannedAction = AddAction | "rejected";
 
-function perTerminal<T>(
-  ctx: MillContext,
-  list: (terminal: Terminal) => Promise<T>,
-): (job: Job) => Promise<T> {
-  const results = new Map<Terminal, Promise<T>>();
-
-  return (job) => {
-    const terminal = terminalFor(ctx, job);
-    const result = results.get(terminal) ?? list(terminal);
-
-    results.set(terminal, result);
-
-    return result;
-  };
+function countRunning(jobs: Job[]): number {
+  return jobs.filter((job) => job.state === "running").length;
 }
 
 function planAction(
@@ -788,31 +615,7 @@ function planAction(
   return "rejected";
 }
 
-const REOPENABLE_STATES: readonly JobState[] = ["running", "needs_input", "awaiting_push", "done"];
-
-const WINDOWED_STATES: readonly JobState[] = ["running", "needs_input", "awaiting_push"];
-
-async function listBlocks(terminal: Terminal): Promise<TerminalBlock[] | undefined> {
-  return terminal.list().catch(() => undefined);
-}
-
-async function windowClosed(
-  job: Job,
-  run: Run | undefined,
-  blocks: (job: Job) => Promise<TerminalBlock[] | undefined>,
-): Promise<boolean> {
-  if (!WINDOWED_STATES.includes(job.state as JobState) || !run?.blockId) {
-    return false;
-  }
-
-  const listed = await blocks(job);
-
-  return (
-    listed !== undefined && !listed.some((block) => block.blockId === run.blockId && block.alive)
-  );
-}
-
-function summary(job: Job, run: Run | undefined, windowClosed: boolean): JobSummary {
+function summary(job: Job, run: Run | undefined): JobSummary {
   const runReason =
     job.state === "needs_input" || job.state === "failed" ? (run?.result?.reason ?? null) : null;
 
@@ -821,10 +624,9 @@ function summary(job: Job, run: Run | undefined, windowClosed: boolean): JobSumm
     repo: job.repoPath,
     state: job.state,
     reason: job.blockedReason ?? runReason,
-    sessionId: job.sessionId,
+    threadId: job.threadId,
+    threadLink: job.threadLink,
     prUrl: job.prUrl,
-    waitingSince: job.state === "running" ? (run?.waitingSince?.getTime() ?? null) : null,
-    windowClosed,
     updatedAt: job.updatedAt.getTime(),
   };
 }

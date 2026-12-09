@@ -60,25 +60,32 @@ test("round-trips jobs with defaults and JSON columns", () => {
   expect(updated?.updatedAt.getTime()).toBeGreaterThanOrEqual(job.updatedAt.getTime());
 });
 
-test("round-trips runs with booleans, dates, and JSON", () => {
+test("round-trips runs with thread ids, dates, and JSON", () => {
   const job = addJob("a");
-  const run = insertRun(db, { jobKey: job.key, agent: "claude", effort: "high" });
+  const run = insertRun(db, { jobKey: job.key, provider: "codex", effort: "high" });
 
   expect(run.kind).toBe("feature");
-  expect(run.busy).toBe(false);
+  expect(run.threadId).toBeNull();
   expect(run.endedAt).toBeNull();
 
   const endedAt = new Date(1_765_000_000_123);
 
-  updateRun(db, run.id, { busy: true, endedAt, result: { status: "failed", reason: "x" } });
-
-  expect(getRun(db, run.id)).toMatchObject({
-    busy: true,
+  updateRun(db, run.id, {
+    threadId: "thread-1",
+    t3RunId: "run-1",
     endedAt,
     result: { status: "failed", reason: "x" },
   });
 
-  const later = insertRun(db, { jobKey: job.key, agent: "codex", effort: "low" });
+  expect(getRun(db, run.id)).toMatchObject({
+    provider: "codex",
+    threadId: "thread-1",
+    t3RunId: "run-1",
+    endedAt,
+    result: { status: "failed", reason: "x" },
+  });
+
+  const later = insertRun(db, { jobKey: job.key, effort: "low" });
 
   expect(latestRuns(db, [job.key]).get(job.key)?.id).toBe(later.id);
 });

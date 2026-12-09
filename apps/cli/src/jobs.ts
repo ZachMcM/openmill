@@ -3,9 +3,9 @@ import { parseSince, type JobState } from "@openmill/core";
 import type { JobList, JobListQuery } from "@openmill/server/client";
 import pc from "picocolors";
 import { fitLastColumn, table } from "./output.ts";
-import { age, jobState } from "./ui.ts";
+import { age, state } from "./ui.ts";
 
-const HEADER = ["ID", "STATE", "UPDATED", "SESSION", "PR", "REASON"];
+const HEADER = ["ID", "STATE", "UPDATED", "THREAD", "PR", "REASON"];
 
 export interface ListOptions {
   since?: string;
@@ -34,9 +34,9 @@ export function formatJobs({ jobs, hidden }: JobList): string {
             HEADER,
             jobs.map((job) => [
               pc.bold(job.id),
-              jobState(job),
+              state(job.state),
               age(job.updatedAt),
-              pc.dim(job.sessionId ?? ""),
+              pc.dim(job.threadId ?? ""),
               job.prUrl ?? "",
               job.reason ?? "",
             ]),

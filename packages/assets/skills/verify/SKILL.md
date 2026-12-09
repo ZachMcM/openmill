@@ -117,6 +117,7 @@ Include these instructions verbatim when prompting the simplicity subagent:
 
 ## Acting on the verdicts
 
+- Limit verification to **at most 3 rounds** per commit (the initial review plus up to 2 fix-and-recheck cycles) unless the caller specifies a different limit. If the final round still returns **REFUTED** or **INCONCLUSIVE**, stop before committing, report the remaining unresolved findings, and ask the user how to proceed. Do not commit unverified code to escape the cap.
 - If either verifier returns **REFUTED** and fixing its valid findings changes code: make the fixes, rerun the repository's required checks, and rerun **both** verifiers on the updated diff. A simplicity fix can introduce a bug, and a correctness fix can add complexity.
 - If a verifier returns **REFUTED** and its valid findings need no code change (such as missing evidence or a misread requirement): address them and rerun only that verifier.
 - If a verifier returns **INCONCLUSIVE**: gather the missing evidence and rerun only that verifier.

@@ -74,8 +74,10 @@ function desktopCommand(
       `openmill-${payload.job}`,
     ];
 
-    if (payload.pr_url) {
-      args.push("--url", payload.pr_url);
+    const url = payload.pr_url ?? payload.thread_link;
+
+    if (url) {
+      args.push("--url", url);
     }
 
     return { command: "open", args };

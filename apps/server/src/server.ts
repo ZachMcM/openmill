@@ -6,17 +6,12 @@ import { openDb } from "@openmill/db";
 import { createApp } from "./app.ts";
 import { readConfig } from "./config-store.ts";
 import { ghCli } from "./github.ts";
-import { claudeAgent } from "./agent/claude.ts";
-import { codexAgent } from "./agent/codex.ts";
 import { Mill } from "./mill.ts";
 import { resolvePaths } from "./paths.ts";
-import { createHerdrTerminal } from "./terminal/herdr.ts";
-import { createTmuxTerminal } from "./terminal/tmux.ts";
-import { createRexTerminal } from "./terminal/rex.ts";
+import { createT3Runner } from "./runner/t3.ts";
 
 export interface ServerOptions {
   version: string;
-  hookCommand: string[];
   log?: (message: string) => void;
 }
 
@@ -40,14 +35,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       db,
       paths,
       config: await readConfig(paths.config),
-      terminals: {
-        rex: createRexTerminal(paths.rexSession),
-        herdr: createHerdrTerminal(paths.herdrWorkspace),
-        tmux: createTmuxTerminal(paths.tmuxSession),
-      },
-      agents: { claude: claudeAgent, codex: codexAgent },
+      runner: createT3Runner(),
       github: ghCli,
-      hookCommand: options.hookCommand,
       log: options.log,
       debug: process.env.OPENMILL_DEBUG ? options.log : undefined,
     });
@@ -82,7 +71,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }) as Server;
 
   await listen(server, paths.socket);
-  void mill.reconcile();
+  mill.reconcile();
 
   return { closed: closed.promise, close };
 }

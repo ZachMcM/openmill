@@ -5,11 +5,9 @@ import {
   REPO_CONFIG_KEYS,
   isConfigKey,
   isRepoConfigKey,
-  parseAgent,
   parseEffort,
   parseModel,
-  parsePermissionMode,
-  parseTerminal,
+  parseProvider,
   type JobState,
   type ParsedValue,
 } from "@openmill/core";
@@ -20,12 +18,11 @@ import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import { connect, isRunning, localClient, stopServer } from "./connect.ts";
 import { collectDocs } from "./docs.ts";
-import { hook, readStdin } from "./hook.ts";
 import { install, uninstall } from "./install.ts";
 import { update } from "./update.ts";
 import { promptCommand, repoQuery } from "./prompt-cmd.ts";
 import { table, unwrap } from "./output.ts";
-import { fail, jobState, spin, state, warn } from "./ui.ts";
+import { fail, spin, state, warn } from "./ui.ts";
 import { formatJobs, listQuery } from "./jobs.ts";
 import { watch } from "./watch.ts";
 
@@ -72,17 +69,7 @@ program
   .argument("<paths...>", "design docs or directories of them")
   .option("--repo <path>", "target repo (default: the git root of the current directory)")
   .option("--base <branch>", "base branch for jobs with no dependency")
-  .option("--agent <name>", "agent for these jobs", option(parseAgent))
-  .option(
-    "--permission-mode <mode>",
-    "permission mode for these jobs: auto or bypass",
-    option(parsePermissionMode),
-  )
-  .option(
-    "--terminal <name>",
-    "terminal for these jobs: rex, herdr, or tmux",
-    option(parseTerminal),
-  )
+  .option("--provider <name>", "T3 Code provider for these jobs", option(parseProvider))
   .option("--model <name>", "model for these jobs", option(parseModel))
   .option("--effort <level>", "effort for these jobs", option(parseEffort))
   .option("--force", "re-queue jobs that already started", false)
@@ -100,9 +87,7 @@ program
           json: {
             repo: options.repo ?? process.cwd(),
             base: options.base,
-            agent: options.agent,
-            permissionMode: options.permissionMode,
-            terminal: options.terminal,
+            provider: options.provider,
             model: options.model,
             effort: options.effort,
             force: options.force,
@@ -150,7 +135,7 @@ listCommand("watch", "list jobs and keep the list updated as they change").actio
 
 program
   .command("show")
-  .description("show a job, its window, and its Claude session")
+  .description("show a job and its T3 Code thread")
   .argument("<id>")
   .action(async (id: string) => {
     const job = await unwrap(
@@ -159,14 +144,15 @@ program
     const fields: Array<[string, string]> = [
       ["id", pc.bold(job.id)],
       ["repo", job.repo],
-      ["state", `${jobState(job)}${job.reason ? ` (${job.reason})` : ""}`],
+      ["state", `${state(job.state)}${job.reason ? ` (${job.reason})` : ""}`],
       ["branch", `${job.branch}${job.prBaseBranch ? ` -> ${job.prBaseBranch}` : ""}`],
       ["worktree", job.worktree],
-      ["window", job.window ?? "-"],
-      ["session", job.sessionId ?? "-"],
-      ["transcript", job.transcriptPath ?? "-"],
+      ["provider", job.provider ?? pc.dim("(default)")],
+      ["model", job.model ?? pc.dim("(default)")],
+      ["effort", job.effort ?? pc.dim("(default)")],
+      ["thread", job.threadId ?? "-"],
+      ["threadLink", job.threadLink ?? "-"],
       ["pr", job.prUrl ?? "-"],
-      ["capture", job.capturePath ?? "-"],
       ["result", job.lastResult ? JSON.stringify(job.lastResult) : "-"],
     ];
 
@@ -177,7 +163,7 @@ program
 
 program
   .command("open")
-  .description("focus a job's window, or reopen its session in a new one")
+  .description("open a job's T3 Code thread")
   .argument("<id>")
   .action(async (id: string) => {
     await unwrap(
@@ -187,7 +173,7 @@ program
 
 program
   .command("cancel")
-  .description("close a job's window and cancel it")
+  .description("cancel a job")
   .argument("<id>")
   .action(async (id: string) => {
     const result = await unwrap(
@@ -195,12 +181,20 @@ program
     );
 
     console.log(`${pc.bold(id)} is ${state(result.state)}`);
+
+    if (result.stillRunning) {
+      console.log(
+        pc.dim(
+          `its T3 Code thread is still working; stop the active turn in T3 Code: ${result.threadLink ?? result.threadId}`,
+        ),
+      );
+    }
   });
 
 program
   .command("requeue")
   .description(
-    "resume a failed job's session, approve an awaiting_push job's changes, or retry a needs_input job's follow-ups",
+    "resume a failed job's thread, approve an awaiting_push job's changes, or retry a needs_input job's follow-ups",
   )
   .argument("<id>")
   .action(async (id: string) => {
@@ -212,23 +206,6 @@ program
     );
 
     console.log(`${pc.bold(id)} is ${state(result.state)}`);
-  });
-
-program
-  .command("clean")
-  .description("close the windows of done, merged, closed, and cancelled jobs")
-  .action(async () => {
-    const { closed } = await unwrap((await connect()).clean.$post());
-
-    console.log(`closed ${closed} ${closed === 1 ? "window" : "windows"}`);
-  });
-
-program
-  .command("hook", { hidden: true })
-  .description("forward an agent hook event to the server")
-  .argument("<event>")
-  .action(async (event: string) => {
-    await hook(event, await readStdin());
   });
 
 const config = program.command("config").description("read and write config.json");
@@ -303,7 +280,7 @@ config
       console.log(
         table(
           ["KEY", "VALUE"],
-          CONFIG_KEYS.map((key) => [key, display(values[key], "(agent default)")]),
+          CONFIG_KEYS.map((key) => [key, display(values[key], "(T3 Code default)")]),
         ),
       );
 
@@ -358,7 +335,6 @@ server
   .action(async () => {
     const running = await startServer({
       version: pkg.version,
-      hookCommand: [process.execPath, ...process.execArgv, process.argv[1] as string],
       log: (message) => console.error(message),
     });
 
@@ -371,8 +347,9 @@ server
 
 program
   .command("install")
-  .description("install openmill globally and set up the Claude plugin")
+  .description("check prerequisites, set up config, and install the verify skill")
   .option("-y, --yes", "accept defaults without prompting", false)
+  .option("--reconfigure", "run the setup wizard again", false)
   .action(install);
 
 program
@@ -385,7 +362,7 @@ program
 
 program
   .command("uninstall")
-  .description("remove the Claude plugin and the global package")
+  .description("remove the verify skill, the notifier app, and the openmill launcher")
   .option("--purge", "also delete the openmill home directory", false)
   .option("-y, --yes", "don't ask before deleting", false)
   .action(uninstall);

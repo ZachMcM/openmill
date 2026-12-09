@@ -12,14 +12,6 @@ export function isInside(path: string, dir: string): boolean {
   return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
-export function installedGlobalVersion(npmLsOutput: string, name: string): string | undefined {
-  const parsed = JSON.parse(npmLsOutput || "{}") as {
-    dependencies?: Record<string, { version?: string }>;
-  };
-
-  return parsed.dependencies?.[name]?.version;
-}
-
 export interface ParsedVersion {
   major: number;
   minor: number;

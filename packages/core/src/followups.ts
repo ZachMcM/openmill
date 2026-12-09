@@ -32,7 +32,7 @@ export type FollowupDecision =
   | { action: "exhausted"; reason: string };
 
 function problem(trigger: FollowupTrigger): string {
-  return JSON.stringify([[...trigger.checks].sort(), [...trigger.threads].sort()]);
+  return JSON.stringify([trigger.checks.toSorted(), trigger.threads.toSorted()]);
 }
 
 // Resuming a run, after a restart or an approval, copies its trigger, so it isn't a new attempt.
@@ -148,13 +148,9 @@ export interface BranchState {
   dirty: boolean;
 }
 
-export type FollowupOutcome = "done" | "awaiting_push" | "block" | "needs_input";
+export type FollowupOutcome = "done" | "awaiting_push" | "needs_input";
 
-export function followupOutcome(
-  branch: BranchState,
-  gateClosed: boolean,
-  stopHookActive: boolean,
-): FollowupOutcome {
+export function followupOutcome(branch: BranchState, gateClosed: boolean): FollowupOutcome {
   if (branch.progressed && !branch.dirty) {
     if (!branch.unpushed) {
       return "done";
@@ -165,16 +161,9 @@ export function followupOutcome(
     }
   }
 
-  return stopHookActive ? "needs_input" : "block";
+  return "needs_input";
 }
 
-export function editTurnOutcome(
-  branch: BranchState,
-  stopHookActive: boolean,
-): "done" | "block" | "needs_input" {
-  if (!branch.dirty && !branch.unpushed) {
-    return "done";
-  }
-
-  return stopHookActive ? "needs_input" : "block";
+export function editTurnOutcome(branch: BranchState): "done" | "needs_input" {
+  return !branch.dirty && !branch.unpushed ? "done" : "needs_input";
 }

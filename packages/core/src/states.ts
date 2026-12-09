@@ -60,8 +60,6 @@ export const HAND_OFF_STATES: readonly JobState[] = ["needs_input", "failed"];
 
 export const SESSION_STATES: readonly JobState[] = ["running", "needs_input"];
 
-export const CLEANABLE_STATES: readonly JobState[] = ["done", "merged", "closed", "cancelled"];
-
 export const UPDATABLE_STATES: readonly JobState[] = ["queued", "blocked"];
 
 // closed is watched too, since that is the only way to see the PR reopen.

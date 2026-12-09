@@ -1,10 +1,14 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { stackParent, type PermissionMode } from "@openmill/core";
+import {
+  buildFeaturePrompt,
+  buildFollowupPrompt,
+  buildRestackPrompt,
+  resolvePrompt,
+  resolveRepoConfig,
+  stackParent,
+  type PromptTarget,
+} from "@openmill/core";
 import {
   findJob,
-  getJob,
   getRun,
   insertRun,
   latestRun,
@@ -15,17 +19,15 @@ import {
   type Job,
   type Run,
 } from "@openmill/db";
-import { followupPrompt, restackPrompt, startPrompt } from "../agent/prompt.ts";
-import type { Agent, Launch, RunInput } from "../agent/types.ts";
-import { ensureWorktree, fetchDefaultBranch, git, withRepoLock } from "../git.ts";
-import { jobDir } from "../paths.ts";
-import type { SpawnInput, Terminal } from "../terminal/types.ts";
+import { fetchDefaultBranch, withRepoLock } from "../git.ts";
 import type { MillContext } from "./context.ts";
-import { closeWindow, fail, terminalFor, transition } from "./lifecycle.ts";
+import { fail, transition } from "./lifecycle.ts";
 
-export function permissionMode(ctx: MillContext, job: Job): PermissionMode {
-  return (job.permissionMode ?? ctx.config.permission_mode) as PermissionMode;
-}
+export const APPROVED_MESSAGE =
+  "The human approved these changes. Push and post your thread replies, then stop.";
+
+export const RESUMED_MESSAGE =
+  "openmill restarted this job. Check where you left off and continue until the work is done.";
 
 export function launch(ctx: MillContext, key: number): void {
   const job = transition(ctx, key, {
@@ -38,216 +40,118 @@ export function launch(ctx: MillContext, key: number): void {
     return;
   }
 
-  const previous = latestRun(ctx.db, key);
+  const repo = resolveRepoConfig(ctx.config, job.repoPath);
   const next = job.nextRun;
-  const agent = job.agent ?? ctx.config.agent;
-  const resume = next?.resume ?? job.sessionId !== null;
   const run = insertRun(ctx.db, {
     jobKey: key,
-    agent,
-    model: job.model ?? ctx.config.model ?? null,
-    effort: job.effort ?? ctx.config.effort,
+    provider: job.provider ?? repo.provider ?? null,
+    model: job.model ?? repo.model ?? null,
+    effort: job.effort ?? repo.effort,
     kind: next?.kind ?? "feature",
     trigger: next?.trigger ?? null,
     gate: next?.gate ?? null,
     startSha: next?.startSha ?? null,
     restack: next?.restack ?? null,
-    sessionId: resume
-      ? job.sessionId
-      : ctx.agents[agent]?.presetSessionId === false
-        ? null
-        : randomUUID(),
-    transcriptPath: resume ? previous?.transcriptPath : null,
+    threadId: job.threadId,
   });
+  const resumed = job.threadId !== null && (next === null || next.resume);
+  const message = next?.message ?? (resumed ? RESUMED_MESSAGE : undefined);
 
-  void spawn(ctx, job, run, previous, resume, next?.message).catch(async (error: unknown) => {
+  void startRun(ctx, job, run, message).catch((error: unknown) => {
     if (latestRun(ctx.db, key)?.id === run.id) {
-      await fail(ctx, key, getRun(ctx.db, run.id), (error as Error).message ?? String(error));
+      fail(ctx, key, getRun(ctx.db, run.id), (error as Error).message ?? String(error));
       ctx.schedule();
     }
   });
 }
 
-async function spawn(
+async function startRun(
   ctx: MillContext,
   job: Job,
   run: Run,
-  previous: Run | undefined,
-  resume: boolean,
   message: string | undefined,
 ): Promise<void> {
-  const agent = agentFor(ctx, run);
-
-  if (resume && !job.sessionId) {
-    throw new Error(
-      `the ${run.agent} session id was never recorded, so the session can't be resumed`,
-    );
-  }
-
-  const terminal = await readyTerminal(ctx, job, agent);
-  const input = await prepare(ctx, job, run);
-  const session = resume
-    ? agent.resume(input, message)
-    : agent.launch(input, prompt(agent, job, run, input));
-
-  await agent.trust(job.repoPath);
-
-  const previousBlock = previous?.blockId
-    ? (await terminal.list().catch(() => [])).find((block) => block.blockId === previous.blockId)
-    : undefined;
-
-  const replace =
-    previousBlock && !(previousBlock.alive && resume) ? previousBlock.blockId : undefined;
-
-  if (previous && !replace) {
-    await closeWindow(ctx, job, previous);
-  }
-
-  const blockId = await terminal.spawn(spawnInput(ctx, job, run, session, replace));
-
-  updateRun(ctx.db, run.id, { blockId });
-
-  if (getJob(ctx.db, job.key)?.state === "running" && latestRun(ctx.db, job.key)?.id === run.id) {
-    updateJob(ctx.db, job.key, { sessionId: getRun(ctx.db, run.id)?.sessionId ?? null });
-  } else {
-    await closeWindow(ctx, job, { ...run, blockId });
-  }
-}
-
-export async function reopen(
-  ctx: MillContext,
-  job: Job,
-  run: Run,
-  message: string | undefined,
-  replace: string | undefined,
-): Promise<string> {
-  const agent = agentFor(ctx, run);
-  const terminal = await readyTerminal(ctx, job, agent);
-  const input = { ...(await prepare(ctx, job, run)), sessionId: job.sessionId };
-  const session = agent.resume(input, message);
-
-  await agent.trust(job.repoPath);
-
-  const blockId = await terminal.spawn(spawnInput(ctx, job, run, session, replace));
-
-  updateRun(ctx.db, run.id, { blockId });
-
-  return blockId;
-}
-
-function agentFor(ctx: MillContext, run: Run): Agent {
-  const agent = ctx.agents[run.agent];
-
-  if (!agent) {
-    throw new Error(`unknown agent ${run.agent}`);
-  }
-
-  return agent;
-}
-
-async function readyTerminal(ctx: MillContext, job: Job, agent: Agent): Promise<Terminal> {
-  const readiness = await agent.ready(permissionMode(ctx, job));
+  const readiness = await ctx.runner.ready();
 
   if (!readiness.ok) {
     throw new Error(readiness.reason);
   }
 
-  const terminal = terminalFor(ctx, job);
-  const terminalReadiness = await terminal.ready();
-
-  if (!terminalReadiness.ok) {
-    throw new Error(terminalReadiness.reason);
-  }
-
-  return terminal;
-}
-
-function spawnInput(
-  ctx: MillContext,
-  job: Job,
-  run: Run,
-  { command, env }: Launch,
-  replace: string | undefined,
-): SpawnInput {
-  return {
-    label: job.id,
-    cwd: job.worktreePath,
-    command,
-    env: { ...env, OPENMILL_HOME: ctx.paths.home, OPENMILL_RUN_ID: String(run.id) },
-    replace,
-  };
-}
-
-async function prepare(ctx: MillContext, job: Job, run: Run): Promise<RunInput> {
-  const dir = jobDir(ctx.paths, job.repoPath, job.id);
-  const docPath = join(dir, `${job.id}.md`);
-  let projectPath: string | undefined;
-
-  await mkdir(dir, { recursive: true });
-  await writeFile(docPath, job.docSnapshot);
-
-  if (job.projectSnapshot !== null) {
-    projectPath = join(dir, "project.md");
-    await writeFile(projectPath, job.projectSnapshot);
-  }
-
-  const prBaseBranch = await withRepoLock(job.repoPath, async () => {
-    let branches = { baseBranch: job.baseBranch, prBaseBranch: job.prBaseBranch };
-
-    if (!branches.baseBranch || !branches.prBaseBranch) {
-      branches = await branchBase(ctx, job);
-      updateJob(ctx.db, job.key, branches);
+  const branches = await withRepoLock(job.repoPath, async () => {
+    if (job.baseBranch && job.prBaseBranch) {
+      return { baseBranch: job.baseBranch, prBaseBranch: job.prBaseBranch };
     }
 
-    await ensureWorktree(
-      job.repoPath,
-      job.worktreePath,
-      job.branchName,
-      branches.baseBranch as string,
-    );
+    const resolved = await branchBase(ctx, job);
 
-    return branches.prBaseBranch as string;
+    updateJob(ctx.db, job.key, resolved);
+
+    return resolved;
   });
+  const text = message ?? prompt(ctx, job, run, branches.prBaseBranch);
 
-  const [gitDir, gitCommonDir] = (
-    await git(job.worktreePath, [
-      "rev-parse",
-      "--path-format=absolute",
-      "--git-dir",
-      "--git-common-dir",
-    ])
-  ).split("\n") as [string, string];
+  if (job.threadId) {
+    const { runId } = await ctx.runner.send(job.threadId, text);
 
-  return {
-    docPath,
-    projectPath,
-    branch: job.branchName,
-    prBaseBranch,
-    model: run.model ?? undefined,
-    effort: run.effort,
-    permissionMode: permissionMode(ctx, job),
-    sessionId: run.sessionId,
-    hookCommand: ctx.hookCommand,
-    worktreePath: job.worktreePath,
-    gitDir,
-    gitCommonDir,
-  };
+    updateRun(ctx.db, run.id, { t3RunId: runId });
+  } else {
+    const started = await ctx.runner.start({
+      repoPath: job.repoPath,
+      message: text,
+      title: job.id,
+      baseBranch: branches.baseBranch,
+      branchName: job.branchName,
+      provider: run.provider ?? undefined,
+      model: run.model ?? undefined,
+      effort: run.effort,
+    });
+
+    updateJob(ctx.db, job.key, {
+      threadId: started.threadId,
+      threadLink: started.link,
+      ...(started.worktreePath ? { worktreePath: started.worktreePath } : {}),
+    });
+    updateRun(ctx.db, run.id, { threadId: started.threadId, t3RunId: started.runId });
+  }
+
+  ctx.emitChange();
+  ctx.wakeThreads();
 }
 
-function prompt(agent: Agent, job: Job, run: Run, input: RunInput): string {
+function prompt(ctx: MillContext, job: Job, run: Run, prBaseBranch: string): string {
+  const target: PromptTarget = { kind: "file", path: job.docPath };
   const push = run.gate === null;
-
-  if (run.kind === "followup" && run.trigger && job.prUrl) {
-    return followupPrompt(agent, input, job.prUrl, run.trigger, push);
-  }
-
+  const branch = job.branchName;
   const restack = run.restack ?? job.restack;
 
-  if (run.kind === "restack" && restack) {
-    return restackPrompt(input, restack, push);
+  if (run.kind === "followup" && run.trigger && job.prUrl) {
+    return buildFollowupPrompt({
+      target,
+      prUrl: job.prUrl,
+      branch,
+      threads: run.trigger.threads,
+      checks: run.trigger.checks,
+      push,
+      instructions: resolvePrompt(ctx.config, "followup", job.repoPath).text,
+    });
   }
 
-  return startPrompt(agent, input);
+  if (run.kind === "restack" && restack) {
+    return buildRestackPrompt({
+      branch,
+      base: restack.base,
+      cut: restack.cut,
+      baseSha: restack.baseSha ?? null,
+      push,
+    });
+  }
+
+  return buildFeaturePrompt({
+    target,
+    branch,
+    prBaseBranch,
+    instructions: resolvePrompt(ctx.config, "feature", job.repoPath).text,
+  });
 }
 
 async function branchBase(
@@ -271,11 +175,10 @@ async function branchBase(
     return { baseBranch: parent.branchName, prBaseBranch: parent.branchName };
   }
 
-  if (job.requestedBase) {
-    return {
-      baseBranch: job.requestedBase,
-      prBaseBranch: job.requestedBase.replace(/^origin\//, ""),
-    };
+  const requested = job.requestedBase ?? resolveRepoConfig(ctx.config, job.repoPath).base;
+
+  if (requested) {
+    return { baseBranch: requested, prBaseBranch: requested.replace(/^origin\//, "") };
   }
 
   const branch = await fetchDefaultBranch(job.repoPath);

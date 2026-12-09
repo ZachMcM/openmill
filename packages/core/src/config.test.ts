@@ -18,13 +18,8 @@ describe("config", () => {
     expect(parseConfigValue("concurrency", "1.5").ok).toBe(false);
     expect(parseConfigValue("effort", "xhigh")).toEqual({ ok: true, value: "xhigh" });
     expect(parseConfigValue("effort", " ").ok).toBe(false);
-    expect(parseConfigValue("agent", "codex")).toEqual({ ok: true, value: "codex" });
-    expect(parseConfigValue("permission_mode", "auto")).toEqual({ ok: true, value: "auto" });
-    expect(parseConfigValue("permission_mode", "bypass")).toEqual({ ok: true, value: "bypass" });
-    expect(parseConfigValue("permission_mode", "manual").ok).toBe(false);
-    expect(parseConfigValue("terminal", "herdr")).toEqual({ ok: true, value: "herdr" });
-    expect(parseConfigValue("terminal", "tmux")).toEqual({ ok: true, value: "tmux" });
-    expect(parseConfigValue("terminal", "screen").ok).toBe(false);
+    expect(parseConfigValue("provider", "codex")).toEqual({ ok: true, value: "codex" });
+    expect(parseConfigValue("provider", "").ok).toBe(false);
     expect(parseConfigValue("model", "opus")).toEqual({ ok: true, value: "opus" });
     expect(parseConfigValue("notify_desktop", "false")).toEqual({ ok: true, value: false });
     expect(parseConfigValue("notify_desktop", "no").ok).toBe(false);
@@ -39,11 +34,10 @@ describe("config", () => {
 
   it("fills defaults and drops unknown or invalid stored values", () => {
     expect(resolveConfig(undefined)).toEqual(DEFAULT_CONFIG);
-    expect(DEFAULT_CONFIG.permission_mode).toBe("auto");
     expect(
       resolveConfig({
         concurrency: 3,
-        effort: "nope",
+        effort: " ",
         extra: 1,
         model: "sonnet",
         trusted_bots: ["a[bot]", "b[bot]"],
@@ -56,9 +50,11 @@ describe("config", () => {
     });
   });
 
-  it("resets an effort Claude doesn't support but leaves Codex efforts alone", () => {
-    expect(resolveConfig({ effort: "ultra" }).effort).toBe(DEFAULT_CONFIG.effort);
-    expect(resolveConfig({ agent: "codex", effort: "ultra" }).effort).toBe("ultra");
+  it("passes provider-specific efforts through", () => {
+    expect(resolveConfig({ provider: "codex", effort: "ultra" })).toMatchObject({
+      provider: "codex",
+      effort: "ultra",
+    });
   });
 
   it("parses repos, prompts, and skills and drops invalid entries", () => {

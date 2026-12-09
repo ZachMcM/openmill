@@ -72,4 +72,23 @@ export const migrations: readonly string[] = [
     mergeable integer
   );
   `,
+  `
+  ALTER TABLE jobs ADD COLUMN provider text;
+  ALTER TABLE jobs ADD COLUMN threadId text;
+  ALTER TABLE jobs ADD COLUMN threadLink text;
+  ALTER TABLE jobs DROP COLUMN agent;
+  ALTER TABLE jobs DROP COLUMN permissionMode;
+  ALTER TABLE jobs DROP COLUMN terminal;
+  ALTER TABLE jobs DROP COLUMN sessionId;
+
+  ALTER TABLE runs ADD COLUMN provider text;
+  ALTER TABLE runs ADD COLUMN threadId text;
+  ALTER TABLE runs ADD COLUMN t3RunId text;
+  ALTER TABLE runs DROP COLUMN agent;
+  ALTER TABLE runs DROP COLUMN sessionId;
+  ALTER TABLE runs DROP COLUMN blockId;
+  ALTER TABLE runs DROP COLUMN transcriptPath;
+  ALTER TABLE runs DROP COLUMN busy;
+  ALTER TABLE runs DROP COLUMN waitingSince;
+  `,
 ];
