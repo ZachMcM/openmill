@@ -1,86 +1,192 @@
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
-import type { Db } from "./client.ts";
-import {
-  jobDependencies,
-  jobs,
-  prObservations,
-  runs,
-  type Job,
-  type NewJob,
-  type NewPrObservationRow,
-  type PrObservationRow,
-  type Run,
-} from "./schema.ts";
+import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
+import type { Queryable } from "./client.ts";
+import type { Job, NewJob, NewPrObservationRow, NewRun, PrObservationRow, Run } from "./schema.ts";
+import { jobs, prObservations, runs, type ColumnKind, type Table } from "./tables.ts";
 
-export type Queryable = Pick<Db, "select" | "insert" | "update" | "delete">;
+type Row = Record<string, SQLOutputValue>;
+type Entry = [column: string, value: SQLInputValue];
 
-export function listJobs(db: Queryable): Job[] {
-  return db.select().from(jobs).orderBy(asc(jobs.createdAt), asc(jobs.key)).all();
+function toSql(kind: ColumnKind, value: unknown): SQLInputValue {
+  if (value === null) {
+    return null;
+  }
+
+  if (kind === "json") {
+    return JSON.stringify(value);
+  }
+
+  if (value instanceof Date) {
+    return value.getTime();
+  }
+
+  if (typeof value === "boolean") {
+    return value ? 1 : 0;
+  }
+
+  if (typeof value === "string" || typeof value === "number") {
+    return value;
+  }
+
+  throw new TypeError(`Cannot store ${typeof value} in a ${kind} column`);
 }
 
-export function getJob(db: Queryable, key: number): Job | undefined {
-  return db.select().from(jobs).where(eq(jobs.key, key)).get();
-}
+function fromSql(kind: ColumnKind, value: SQLOutputValue): unknown {
+  if (value === null) {
+    return null;
+  }
 
-export function findJobsById(db: Queryable, id: string): Job[] {
-  return db.select().from(jobs).where(eq(jobs.id, id)).orderBy(asc(jobs.key)).all();
-}
-
-export function findJob(db: Queryable, repoPath: string, id: string): Job | undefined {
-  return db
-    .select()
-    .from(jobs)
-    .where(and(eq(jobs.repoPath, repoPath), eq(jobs.id, id)))
-    .get();
-}
-
-export function insertJob(db: Queryable, job: NewJob): Job {
-  return db.insert(jobs).values(job).returning().get();
-}
-
-export function updateJob(db: Queryable, key: number, patch: Partial<NewJob>): void {
-  db.update(jobs)
-    .set({ ...patch, updatedAt: new Date() })
-    .where(eq(jobs.key, key))
-    .run();
-}
-
-export function listDependencies(db: Queryable): Array<[number, number]> {
-  return db
-    .select()
-    .from(jobDependencies)
-    .all()
-    .map((edge) => [edge.jobKey, edge.dependsOnKey]);
-}
-
-export function setDependencies(db: Queryable, jobKey: number, dependsOnKeys: number[]): void {
-  db.delete(jobDependencies).where(eq(jobDependencies.jobKey, jobKey)).run();
-
-  if (dependsOnKeys.length > 0) {
-    db.insert(jobDependencies)
-      .values(dependsOnKeys.map((dependsOnKey) => ({ jobKey, dependsOnKey })))
-      .run();
+  switch (kind) {
+    case "json":
+      return JSON.parse(String(value));
+    case "boolean":
+      return value !== 0;
+    case "timestamp":
+      return new Date(Number(value));
+    default:
+      return value;
   }
 }
 
-export function insertRun(db: Queryable, run: typeof runs.$inferInsert): Run {
-  return db.insert(runs).values(run).returning().get();
+function encode<T>(table: Table<T>, values: Readonly<Record<string, unknown>>): Entry[] {
+  return Object.entries<ColumnKind>(table.columns).flatMap(([column, kind]): Entry[] =>
+    values[column] === undefined ? [] : [[column, toSql(kind, values[column])]],
+  );
 }
 
-export function updateRun(
+function decode<T>(table: Table<T>, row: Row): T {
+  return Object.fromEntries(
+    Object.entries<ColumnKind>(table.columns).map(([column, kind]) => [
+      column,
+      fromSql(kind, row[column] ?? null),
+    ]),
+  ) as T;
+}
+
+function columnList(entries: Entry[]): string {
+  return entries.map(([column]) => `"${column}"`).join(", ");
+}
+
+function placeholders(count: number): string {
+  return Array.from({ length: count }, () => "?").join(", ");
+}
+
+function bindings(entries: Entry[]): SQLInputValue[] {
+  return entries.map(([, value]) => value);
+}
+
+function selectAll<T>(
   db: Queryable,
-  id: number,
-  patch: Partial<typeof runs.$inferInsert>,
+  table: Table<T>,
+  clause: string,
+  ...params: SQLInputValue[]
+): T[] {
+  return db.$client
+    .prepare(`SELECT * FROM ${table.name} ${clause}`)
+    .all(...params)
+    .map((row) => decode(table, row));
+}
+
+function selectOne<T>(
+  db: Queryable,
+  table: Table<T>,
+  clause: string,
+  ...params: SQLInputValue[]
+): T | undefined {
+  const row = db.$client.prepare(`SELECT * FROM ${table.name} ${clause} LIMIT 1`).get(...params);
+
+  return row && decode(table, row);
+}
+
+function insert<T>(db: Queryable, table: Table<T>, row: Readonly<Record<string, unknown>>): T {
+  const entries = encode(table, row);
+  const inserted = db.$client
+    .prepare(
+      `INSERT INTO ${table.name} (${columnList(entries)}) VALUES (${placeholders(entries.length)}) RETURNING *`,
+    )
+    .get(...bindings(entries));
+
+  if (!inserted) {
+    throw new Error(`Insert into ${table.name} returned no row`);
+  }
+
+  return decode(table, inserted);
+}
+
+function update<T>(
+  db: Queryable,
+  table: Table<T>,
+  patch: Readonly<Record<string, unknown>>,
+  where: string,
+  ...params: SQLInputValue[]
 ): void {
-  db.update(runs).set(patch).where(eq(runs.id, id)).run();
+  const entries = encode(table, patch);
+
+  if (entries.length > 0) {
+    db.$client
+      .prepare(
+        `UPDATE ${table.name} SET ${entries.map(([column]) => `"${column}" = ?`).join(", ")} WHERE ${where}`,
+      )
+      .run(...bindings(entries), ...params);
+  }
+}
+
+export function listJobs(db: Queryable): Job[] {
+  return selectAll(db, jobs, `ORDER BY createdAt, "key"`);
+}
+
+export function getJob(db: Queryable, key: number): Job | undefined {
+  return selectOne(db, jobs, `WHERE "key" = ?`, key);
+}
+
+export function findJobsById(db: Queryable, id: string): Job[] {
+  return selectAll(db, jobs, `WHERE id = ? ORDER BY "key"`, id);
+}
+
+export function findJob(db: Queryable, repoPath: string, id: string): Job | undefined {
+  return selectOne(db, jobs, "WHERE repoPath = ? AND id = ?", repoPath, id);
+}
+
+export function insertJob(db: Queryable, job: NewJob): Job {
+  return insert(db, jobs, job);
+}
+
+export function updateJob(db: Queryable, key: number, patch: Partial<NewJob>): void {
+  update(db, jobs, { ...patch, updatedAt: new Date() }, `"key" = ?`, key);
+}
+
+export function listDependencies(db: Queryable): Array<[number, number]> {
+  return db.$client
+    .prepare("SELECT jobKey, dependsOnKey FROM job_dependencies")
+    .all()
+    .map((edge) => [Number(edge.jobKey), Number(edge.dependsOnKey)]);
+}
+
+export function setDependencies(db: Queryable, jobKey: number, dependsOnKeys: number[]): void {
+  db.$client.prepare("DELETE FROM job_dependencies WHERE jobKey = ?").run(jobKey);
+
+  const insertEdge = db.$client.prepare(
+    "INSERT INTO job_dependencies (jobKey, dependsOnKey) VALUES (?, ?)",
+  );
+
+  for (const dependsOnKey of dependsOnKeys) {
+    insertEdge.run(jobKey, dependsOnKey);
+  }
+}
+
+export function insertRun(db: Queryable, run: NewRun): Run {
+  return insert(db, runs, run);
+}
+
+export function updateRun(db: Queryable, id: number, patch: Partial<NewRun>): void {
+  update(db, runs, patch, "id = ?", id);
 }
 
 export function latestRun(db: Queryable, jobKey: number): Run | undefined {
-  return db.select().from(runs).where(eq(runs.jobKey, jobKey)).orderBy(desc(runs.id)).get();
+  return selectOne(db, runs, "WHERE jobKey = ? ORDER BY id DESC", jobKey);
 }
 
 export function listRuns(db: Queryable, jobKey: number): Run[] {
-  return db.select().from(runs).where(eq(runs.jobKey, jobKey)).orderBy(asc(runs.id)).all();
+  return selectAll(db, runs, "WHERE jobKey = ? ORDER BY id", jobKey);
 }
 
 export function latestRuns(db: Queryable, jobKeys: number[]): Map<number, Run> {
@@ -90,12 +196,9 @@ export function latestRuns(db: Queryable, jobKeys: number[]): Map<number, Run> {
     return latest;
   }
 
-  for (const run of db
-    .select()
-    .from(runs)
-    .where(inArray(runs.jobKey, jobKeys))
-    .orderBy(asc(runs.id))
-    .all()) {
+  const clause = `WHERE jobKey IN (${placeholders(jobKeys.length)}) ORDER BY id`;
+
+  for (const run of selectAll(db, runs, clause, ...jobKeys)) {
     latest.set(run.jobKey, run);
   }
 
@@ -103,18 +206,22 @@ export function latestRuns(db: Queryable, jobKeys: number[]): Map<number, Run> {
 }
 
 export function getRun(db: Queryable, id: number): Run | undefined {
-  return db.select().from(runs).where(eq(runs.id, id)).get();
+  return selectOne(db, runs, "WHERE id = ?", id);
 }
 
 export function getObservation(db: Queryable, jobKey: number): PrObservationRow | undefined {
-  return db.select().from(prObservations).where(eq(prObservations.jobKey, jobKey)).get();
+  return selectOne(db, prObservations, "WHERE jobKey = ?", jobKey);
 }
 
 export function saveObservation(db: Queryable, row: NewPrObservationRow): void {
-  db.insert(prObservations)
-    .values(row)
-    .onConflictDoUpdate({ target: prObservations.jobKey, set: row })
-    .run();
+  const entries = encode(prObservations, row);
+
+  db.$client
+    .prepare(
+      `INSERT INTO pr_observations (${columnList(entries)}) VALUES (${placeholders(entries.length)})
+       ON CONFLICT (jobKey) DO UPDATE SET ${entries.map(([column]) => `"${column}" = excluded."${column}"`).join(", ")}`,
+    )
+    .run(...bindings(entries));
 }
 
 export function updateObservation(
@@ -122,5 +229,5 @@ export function updateObservation(
   jobKey: number,
   patch: Partial<NewPrObservationRow>,
 ): void {
-  db.update(prObservations).set(patch).where(eq(prObservations.jobKey, jobKey)).run();
+  update(db, prObservations, patch, "jobKey = ?", jobKey);
 }
