@@ -4,10 +4,6 @@
 
 A local software factory built on T3 Code.
 
-> [!WARNING]
-> openmill is in early development. Commands, config keys, and job states can change between minor
-> versions.
-
 Queue a Linear ticket, Jira ticket, Notion page, local markdown file, or inline prompt. Chain
 related tasks with `--deps`. openmill creates stacked git worktrees, starts T3 Code threads,
 watches GitHub PRs, runs CI and review follow-ups, and sends native desktop notifications when a
