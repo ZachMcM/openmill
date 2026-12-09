@@ -17,7 +17,6 @@ export interface Config {
   model?: string;
   effort: string;
   notify_desktop: boolean;
-  notify_command?: string;
   trusted_bots: string[];
   review_push: PushMode;
   ci_push: PushMode;
@@ -32,7 +31,6 @@ export const CONFIG_KEYS = [
   "model",
   "effort",
   "notify_desktop",
-  "notify_command",
   "trusted_bots",
   "review_push",
   "ci_push",
@@ -107,8 +105,6 @@ export function parseConfigValue(key: ConfigKey, value: string): ParsedValue<Con
       return value === "true" || value === "false"
         ? { ok: true, value: value === "true" }
         : { ok: false, error: "notify_desktop must be true or false" };
-    case "notify_command":
-      return { ok: true, value: value.trim() === "" ? undefined : value };
     case "trusted_bots":
       return {
         ok: true,

@@ -1,12 +1,13 @@
-import { exec, execFile } from "node:child_process";
-import { PassThrough } from "node:stream";
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DEFAULT_CONFIG } from "@openmill/core";
 import type { Job } from "@openmill/db";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createNotify, notificationPayload } from "./index.ts";
 
 vi.mock("node:child_process", () => ({
-  exec: vi.fn<typeof exec>(),
   execFile: vi.fn<typeof execFile>(),
 }));
 
@@ -24,6 +25,9 @@ const payload = notificationPayload("needs_input", job, reason);
 const body = `Should "sessions" expire? It's unclear. More detail here. Run openmill open add-login.`;
 const platform = process.platform;
 
+let tempDir: string;
+let notifierApp: string;
+
 function setPlatform(value: NodeJS.Platform): void {
   Object.defineProperty(process, "platform", { value, configurable: true });
 }
@@ -34,14 +38,22 @@ function desktopCall(): { command: string; args: string[] } {
   return { command, args };
 }
 
+function createFakeNotifierApp(appPath: string): void {
+  const macosDir = join(appPath, "Contents", "MacOS");
+
+  mkdirSync(macosDir, { recursive: true });
+  writeFileSync(join(macosDir, "openmill-notify"), "");
+}
+
 beforeEach(() => {
   vi.mocked(execFile).mockReset();
-  vi.mocked(exec).mockReset();
+  tempDir = mkdtempSync(join(tmpdir(), "openmill-notifier-test-"));
+  notifierApp = join(tempDir, "Openmill.app");
 });
 
 afterEach(() => {
   setPlatform(platform);
-  vi.unstubAllGlobals();
+  rmSync(tempDir, { recursive: true, force: true });
 });
 
 describe("notificationPayload", () => {
@@ -49,8 +61,6 @@ describe("notificationPayload", () => {
     expect(payload).toEqual({
       event: "needs_input",
       job: "add-login",
-      repo: "/src/app",
-      state: "needs_input",
       reason,
       pr_url: null,
       open: "openmill open add-login",
@@ -59,30 +69,91 @@ describe("notificationPayload", () => {
 });
 
 describe("desktop notifications", () => {
-  it("passes the title and body to osascript as arguments", () => {
+  it("invokes Openmill.app via open on darwin when the app bundle exists", () => {
     setPlatform("darwin");
-    createNotify(() => {})(payload, DEFAULT_CONFIG, []);
+    createFakeNotifierApp(notifierApp);
 
-    const { command, args } = desktopCall();
+    createNotify({ log: () => {}, notifierApp })(
+      { ...payload, pr_url: "https://github.com/o/r/pull/42" },
+      DEFAULT_CONFIG,
+    );
 
-    expect(command).toBe("osascript");
-    expect(args.slice(-2)).toEqual(["openmill: add-login needs input", body]);
-    expect(args.slice(0, -2).join(" ")).not.toContain("sessions");
+    expect(desktopCall()).toEqual({
+      command: "open",
+      args: [
+        "-n",
+        "-g",
+        "-a",
+        notifierApp,
+        "--args",
+        "--title",
+        "openmill: add-login needs input",
+        "--body",
+        body,
+        "--group",
+        "openmill-add-login",
+        "--url",
+        "https://github.com/o/r/pull/42",
+      ],
+    });
   });
 
-  it("passes the title and body to notify-send after --", () => {
-    setPlatform("linux");
-    createNotify(() => {})(payload, DEFAULT_CONFIG, []);
+  it("omits --url on darwin when pr_url is null", () => {
+    setPlatform("darwin");
+    createFakeNotifierApp(notifierApp);
 
-    expect(desktopCall()).toMatchObject({
+    createNotify({ log: () => {}, notifierApp })(payload, DEFAULT_CONFIG);
+
+    expect(desktopCall().args).not.toContain("--url");
+  });
+
+  it("silently no-ops on darwin when Openmill.app is not installed", () => {
+    setPlatform("darwin");
+
+    createNotify({ log: () => {}, notifierApp })(payload, DEFAULT_CONFIG);
+
+    expect(execFile).not.toHaveBeenCalled();
+  });
+
+  it("passes -a openmill and title/body to notify-send on linux", () => {
+    setPlatform("linux");
+    createNotify({ log: () => {}, notifierApp })(payload, DEFAULT_CONFIG);
+
+    expect(desktopCall()).toEqual({
       command: "notify-send",
-      args: ["--", "openmill: add-login needs input", body],
+      args: ["-a", "openmill", "--", "openmill: add-login needs input", body],
     });
+  });
+
+  it("passes -i iconPath to notify-send on linux when the icon exists", () => {
+    setPlatform("linux");
+    const iconPath = join(tempDir, "icon.png");
+
+    writeFileSync(iconPath, "png");
+    createNotify({ log: () => {}, notifierApp, iconPath })(payload, DEFAULT_CONFIG);
+
+    expect(desktopCall()).toEqual({
+      command: "notify-send",
+      args: ["-a", "openmill", "-i", iconPath, "--", "openmill: add-login needs input", body],
+    });
+  });
+
+  it("skips desktop notifications when notify_desktop is false", () => {
+    setPlatform("linux");
+    createNotify({ log: () => {}, notifierApp })(payload, {
+      ...DEFAULT_CONFIG,
+      notify_desktop: false,
+    });
+
+    expect(execFile).not.toHaveBeenCalled();
   });
 
   it("keeps the open hint when it shortens a long reason", () => {
     setPlatform("linux");
-    createNotify(() => {})({ ...payload, reason: "x".repeat(500) }, DEFAULT_CONFIG, []);
+    createNotify({ log: () => {}, notifierApp })(
+      { ...payload, reason: "x".repeat(500) },
+      DEFAULT_CONFIG,
+    );
 
     const shown = desktopCall().args.at(-1) ?? "";
 
@@ -99,55 +170,12 @@ describe("desktop notifications", () => {
     }) as unknown as typeof execFile);
 
     const log = vi.fn<(message: string) => void>();
-    const notify = createNotify(log);
+    const notify = createNotify({ log, notifierApp });
 
-    notify(payload, DEFAULT_CONFIG, []);
-    notify(payload, DEFAULT_CONFIG, []);
+    notify(payload, DEFAULT_CONFIG);
+    notify(payload, DEFAULT_CONFIG);
     await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(1));
 
     expect(execFile).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("notify_command", () => {
-  it("writes the payload to stdin and skips the desktop when it is off", () => {
-    const stdin = new PassThrough();
-    let written = "";
-
-    stdin.on("data", (chunk: Buffer) => (written += chunk.toString()));
-    vi.mocked(exec).mockReturnValue({ stdin } as unknown as ReturnType<typeof exec>);
-
-    createNotify(() => {})(
-      payload,
-      { ...DEFAULT_CONFIG, notify_desktop: false, notify_command: "cat > /dev/null" },
-      [],
-    );
-
-    expect(execFile).not.toHaveBeenCalled();
-    expect(vi.mocked(exec).mock.calls[0]?.[0]).toBe("cat > /dev/null");
-    expect(JSON.parse(written)).toEqual(payload);
-  });
-});
-
-describe("connectors", () => {
-  it("sends to every connector and logs the one that failed by name", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async (url) =>
-      String(url).includes("discord")
-        ? new Response(null, { status: 500, statusText: "Internal Server Error" })
-        : new Response("ok"),
-    );
-    const log = vi.fn<(message: string) => void>();
-
-    vi.stubGlobal("fetch", fetch);
-    createNotify(log)(payload, { ...DEFAULT_CONFIG, notify_desktop: false }, [
-      { name: "phone", type: "discord", url: "https://discord.com/api/webhooks/1/a" },
-      { name: "team", type: "slack", url: "https://hooks.slack.com/services/T/B/c" },
-    ]);
-    await vi.waitFor(() => expect(log).toHaveBeenCalled());
-
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(log).toHaveBeenCalledExactlyOnceWith(
-      "notification to phone failed: 500 Internal Server Error",
-    );
   });
 });

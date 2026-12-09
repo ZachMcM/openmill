@@ -15,13 +15,11 @@ import {
   type ModelEfforts,
   type TerminalName,
 } from "@openmill/core";
-import { readConfig, resolvePaths, writeConfigValue } from "@openmill/server";
-import type { Client } from "@openmill/server/client";
+import { readConfig, resolvePaths, writeConfigValue, type Paths } from "@openmill/server";
 import pc from "picocolors";
 import pkg from "../package.json" with { type: "json" };
-import { connect, localClient, serverStatus, stopServer } from "./connect.ts";
-import { promptNotifiers } from "./notify-prompt.ts";
-import { unwrap } from "./output.ts";
+import { localClient, serverStatus, stopServer } from "./connect.ts";
+import { ensureMacosNotifierApp } from "./macos-notifier.ts";
 import {
   installCodexPlugin,
   installPlugin,
@@ -327,32 +325,26 @@ async function promptConfig(path: string, { agents, terminals }: Ready): Promise
   }
 }
 
-async function setUpNotifiers(): Promise<void> {
-  let client: Client;
-
-  try {
-    client = await connect();
-  } catch {
-    p.log.warn("Couldn't start the server to set up notifications. Run openmill notify add later.");
-
+async function setUpMacosNotifier(paths: Paths): Promise<void> {
+  if (process.platform !== "darwin") {
     return;
   }
 
-  try {
-    const { notifiers } = await unwrap(client.notifiers.$get());
+  let note: string | undefined;
 
-    if (notifiers.length > 0) {
-      p.note(
-        notifiers.map((entry) => `${entry.name}  ${entry.type}  ${entry.url}`).join("\n"),
-        "Notifications",
-      );
-    } else {
-      await promptNotifiers(client);
-    }
-  } finally {
-    // The server started from this process's binary, which may be a temporary npx copy, so stop it
-    // and let the next command start it from the installed one.
-    await stopServer(client);
+  await step("Setting up macOS notifications", async () => {
+    const result = await ensureMacosNotifierApp({
+      appPath: paths.notifierApp,
+      hashPath: paths.notifierAppHash,
+    });
+
+    note = result.status === "skipped" ? result.note : undefined;
+
+    return result.status;
+  });
+
+  if (note) {
+    p.log.warn(note);
   }
 }
 
@@ -373,6 +365,7 @@ export async function install(options: InstallOptions): Promise<void> {
     });
 
     await setUpPlugins(agents, paths.home);
+    await setUpMacosNotifier(paths);
     await stopRunningServer();
 
     if (agents.length === 1) {
@@ -385,7 +378,6 @@ export async function install(options: InstallOptions): Promise<void> {
 
     if (interactive(options)) {
       await promptConfig(paths.config, ready);
-      await setUpNotifiers();
     }
 
     p.note(
@@ -444,6 +436,8 @@ export async function uninstall(options: UninstallOptions): Promise<void> {
     }
 
     await rm(join(paths.home, "plugin"), { recursive: true, force: true });
+    await rm(paths.notifierApp, { recursive: true, force: true });
+    await rm(paths.notifierAppHash, { force: true });
 
     await step("Removing the global package", async () => {
       await run("npm", ["uninstall", "-g", pkg.name]);

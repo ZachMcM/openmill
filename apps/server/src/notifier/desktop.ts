@@ -1,61 +1,93 @@
 import { execFile } from "node:child_process";
-import { EVENT_LABELS, type Notifier } from "./types.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { desktopBody, desktopTitle } from "./message.ts";
+import type { NotificationPayload } from "./types.ts";
 
-const BODY_LIMIT = 200;
+export interface DesktopNotifierOptions {
+  notifierApp: string;
+  iconPath?: string;
+}
 
-export function createDesktop(): Notifier {
+export function createDesktop({
+  notifierApp,
+  iconPath,
+}: DesktopNotifierOptions): (payload: NotificationPayload) => Promise<void> {
   let missing = false;
 
-  return {
-    send(payload) {
-      if (missing) {
-        return Promise.resolve();
-      }
+  return (payload) => {
+    if (missing) {
+      return Promise.resolve();
+    }
 
-      const title = `openmill: ${payload.job} ${EVENT_LABELS[payload.event]}`;
-      const hint = `Run ${payload.open}.`;
-      const limit = BODY_LIMIT - hint.length - 1;
-      const reason = payload.reason?.replace(/\s+/g, " ").trim() ?? "";
-      const clipped = reason.length > limit ? `${reason.slice(0, limit - 1).trimEnd()}…` : reason;
-      const body = clipped ? `${clipped} ${hint}` : hint;
-      const { command, args } = desktopCommand(title, body);
+    const invocation = desktopCommand(payload, notifierApp, iconPath);
 
-      return new Promise((resolve, reject) => {
-        execFile(command, args, (error) => {
-          if (!error) {
-            resolve();
-          } else if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-            missing = true;
-            reject(
-              new Error(
-                `${command} was not found, so desktop notifications are off until the server restarts`,
-              ),
-            );
-          } else {
-            reject(error);
-          }
-        });
+    if (!invocation) {
+      return Promise.resolve();
+    }
+
+    const { command, args } = invocation;
+
+    return new Promise((resolve, reject) => {
+      execFile(command, args, (error) => {
+        if (!error) {
+          resolve();
+        } else if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          missing = true;
+          reject(
+            new Error(
+              `${command} was not found, so desktop notifications are off until the server restarts`,
+            ),
+          );
+        } else {
+          reject(error);
+        }
       });
-    },
+    });
   };
 }
 
-function desktopCommand(title: string, body: string): { command: string; args: string[] } {
+function desktopCommand(
+  payload: NotificationPayload,
+  notifierApp: string,
+  iconPath?: string,
+): { command: string; args: string[] } | undefined {
+  const title = desktopTitle(payload);
+  const body = desktopBody(payload);
+
   if (process.platform === "darwin") {
-    return {
-      command: "osascript",
-      args: [
-        "-e",
-        "on run argv",
-        "-e",
-        "display notification (item 2 of argv) with title (item 1 of argv)",
-        "-e",
-        "end run",
-        title,
-        body,
-      ],
-    };
+    if (!existsSync(join(notifierApp, "Contents", "MacOS", "openmill-notify"))) {
+      return undefined;
+    }
+
+    const args = [
+      "-n",
+      "-g",
+      "-a",
+      notifierApp,
+      "--args",
+      "--title",
+      title,
+      "--body",
+      body,
+      "--group",
+      `openmill-${payload.job}`,
+    ];
+
+    if (payload.pr_url) {
+      args.push("--url", payload.pr_url);
+    }
+
+    return { command: "open", args };
   }
 
-  return { command: "notify-send", args: ["--", title, body] };
+  const args = ["-a", "openmill"];
+
+  if (iconPath && existsSync(iconPath)) {
+    args.push("-i", iconPath);
+  }
+
+  args.push("--", title, body);
+
+  return { command: "notify-send", args };
 }
