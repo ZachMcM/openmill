@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { iconPath } from "@openmill/assets";
 import {
   CLEANABLE_STATES,
   DEFAULT_CONFIG,
@@ -87,7 +88,7 @@ export class Mill {
       ...options,
       log,
       debug,
-      notifier: createNotify({ log, notifierApp: options.paths.notifierApp }),
+      notifier: createNotify({ log, notifierApp: options.paths.notifierApp, iconPath }),
       preparing: new Set(),
       staleHeads: new Map(),
       tasklessStops: new Set(),

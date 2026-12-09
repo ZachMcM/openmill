@@ -2,6 +2,7 @@ import { realpathSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import * as p from "@clack/prompts";
+import { iconPath } from "@openmill/assets";
 import {
   AGENTS,
   CLAUDE_EFFORTS,
@@ -336,6 +337,7 @@ async function setUpMacosNotifier(paths: Paths): Promise<void> {
     const result = await ensureMacosNotifierApp({
       appPath: paths.notifierApp,
       hashPath: paths.notifierAppHash,
+      iconPath,
     });
 
     note = result.status === "skipped" ? result.note : undefined;
