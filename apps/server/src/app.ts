@@ -1,5 +1,6 @@
 import { isConfigKey, parseConfigValue } from "@openmill/core";
 import { Hono } from "hono";
+import { streamSSE, type SSEStreamingApi } from "hono/streaming";
 import { validator } from "hono/validator";
 import type { z } from "zod";
 import {
@@ -9,8 +10,10 @@ import {
   jobListQuerySchema,
   jobQuerySchema,
   notifierTestSchema,
+  type JobListQuery,
 } from "./api.ts";
 import { ApiError } from "./errors.ts";
+import type { JobList, JobsEvent } from "./events.ts";
 import type { Mill } from "./mill.ts";
 import { maskUrl, notifierEntrySchema } from "./notifier-store.ts";
 import type { NotifierEntry } from "./notifier/types.ts";
@@ -33,12 +36,77 @@ function masked(entries: NotifierEntry[]) {
   return { notifiers: entries.map((entry) => ({ ...entry, url: maskUrl(entry.url) })) };
 }
 
+const KEEPALIVE_MS = 15_000;
+
+async function streamJobs(
+  mill: Mill,
+  query: JobListQuery,
+  snapshot: JobList,
+  stream: SSEStreamingApi,
+  ended: AbortSignal,
+): Promise<void> {
+  let sent = "";
+  let dirty = false;
+  let flushing = false;
+
+  async function write(event: JobsEvent["event"], list: JobList): Promise<void> {
+    const data = JSON.stringify(list);
+
+    if (data !== sent) {
+      sent = data;
+      await stream.writeSSE({ event, data });
+    }
+  }
+
+  async function flush(): Promise<void> {
+    flushing = true;
+
+    try {
+      while (dirty && !ended.aborted) {
+        dirty = false;
+        await write("update", await mill.view(query));
+      }
+    } catch {
+      stream.abort();
+    } finally {
+      flushing = false;
+    }
+  }
+
+  await write("snapshot", snapshot);
+
+  if (ended.aborted) {
+    return;
+  }
+
+  const unsubscribe = mill.subscribe(() => {
+    dirty = true;
+
+    if (!flushing) {
+      void flush();
+    }
+  });
+  const keepalive = setInterval(() => void stream.write(": keepalive\n\n"), KEEPALIVE_MS);
+  const done = Promise.withResolvers<void>();
+
+  stream.onAbort(done.resolve);
+  ended.addEventListener("abort", () => done.resolve(), { once: true });
+
+  try {
+    await done.promise;
+  } finally {
+    clearInterval(keepalive);
+    unsubscribe();
+  }
+}
+
 export interface AppOptions {
   version: string;
+  shutdown: AbortSignal;
   onShutdown: () => void;
 }
 
-export function createApp(mill: Mill, { version, onShutdown }: AppOptions) {
+export function createApp(mill: Mill, { version, shutdown, onShutdown }: AppOptions) {
   return new Hono()
     .onError((error, c) =>
       c.json({ error: error.message }, error instanceof ApiError ? error.status : 500),
@@ -55,6 +123,14 @@ export function createApp(mill: Mill, { version, onShutdown }: AppOptions) {
     .get("/jobs", validate("query", jobListQuerySchema), async (c) =>
       c.json(await mill.list(c.req.valid("query"))),
     )
+    .get("/events", validate("query", jobListQuerySchema), async (c) => {
+      const query = c.req.valid("query");
+      const snapshot = await mill.list(query);
+
+      return streamSSE(c, (stream) =>
+        streamJobs(mill, query, snapshot, stream, AbortSignal.any([shutdown, c.req.raw.signal])),
+      );
+    })
     .get("/jobs/:id", validate("query", jobQuerySchema), async (c) => {
       const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);
 

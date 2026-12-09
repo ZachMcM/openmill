@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { resolve } from "node:path";
 import {
   CONFIG_KEYS,
   JOB_STATES,
@@ -8,7 +7,6 @@ import {
   parseEffort,
   parseModel,
   parsePermissionMode,
-  parseSince,
   parseTerminal,
   type JobState,
   type ParsedValue,
@@ -23,8 +21,10 @@ import { collectDocs } from "./docs.ts";
 import { hook, readStdin } from "./hook.ts";
 import { install, uninstall, update } from "./install.ts";
 import { promptNotifiers } from "./notify-prompt.ts";
-import { fitLastColumn, table, unwrap } from "./output.ts";
-import { Cancelled, age, fail, jobState, spin, state, warn } from "./ui.ts";
+import { table, unwrap } from "./output.ts";
+import { Cancelled, fail, jobState, spin, state, warn } from "./ui.ts";
+import { formatJobs, listQuery } from "./jobs.ts";
+import { watch } from "./watch.ts";
 
 function option<T>(parse: (value: string) => ParsedValue<T>) {
   return (value: string): T => {
@@ -116,50 +116,34 @@ program
     }
   });
 
-program
-  .command("ls")
-  .description("list jobs")
-  .option("--since <when>", "only jobs updated since a duration like 3d or a date")
-  .option("--state <states...>", "only jobs in these states, comma-separated or repeated")
-  .option("--repo <path>", "only jobs in the repo at this path")
-  .option("-a, --all", "include merged, cancelled, and closed jobs")
-  .action(async (options: { since?: string; state?: string[]; repo?: string; all?: boolean }) => {
-    const states = options.state?.flatMap((value) => value.split(",")).map(jobStateArg);
-    const query = {
-      since:
-        options.since === undefined
-          ? undefined
-          : parseSince(options.since, new Date()).toISOString(),
-      state: states,
-      repo: options.repo === undefined ? undefined : resolve(options.repo),
-      all: options.all ? ("true" as const) : undefined,
-    };
-    const { jobs, hidden } = await unwrap((await connect()).jobs.$get({ query }));
-    const header = ["ID", "STATE", "UPDATED", "SESSION", "PR", "REASON"];
+function listCommand(name: string, description: string) {
+  return program
+    .command(name)
+    .description(description)
+    .option("--since <when>", "only jobs updated since a duration like 3d or a date")
+    .option("--state <states...>", "only jobs in these states, comma-separated or repeated")
+    .option("--repo <path>", "only jobs in the repo at this path")
+    .option("-a, --all", "include merged, cancelled, and closed jobs");
+}
 
-    console.log(
-      jobs.length === 0
-        ? pc.dim("no matching jobs")
-        : table(
-            header,
-            fitLastColumn(
-              header,
-              jobs.map((job) => [
-                pc.bold(job.id),
-                jobState(job),
-                age(job.updatedAt),
-                pc.dim(job.sessionId ?? ""),
-                job.prUrl ?? "",
-                job.reason ?? "",
-              ]),
-            ),
-          ),
-    );
+function listOptions(options: { since?: string; state?: string[]; repo?: string; all?: boolean }) {
+  return {
+    ...options,
+    state: options.state?.flatMap((value) => value.split(",")).map(jobStateArg),
+  };
+}
 
-    if (hidden > 0) {
-      console.log(pc.dim(`${hidden} finished ${hidden === 1 ? "job" : "jobs"} hidden (use --all)`));
-    }
-  });
+listCommand("ls", "list jobs").action(async (options) => {
+  const query = listQuery(listOptions(options));
+
+  console.log(formatJobs(await unwrap((await connect()).jobs.$get({ query }))));
+});
+
+listCommand("watch", "list jobs and keep the list updated as they change").action(
+  async (options) => {
+    await watch(listOptions(options));
+  },
+);
 
 program
   .command("show")
