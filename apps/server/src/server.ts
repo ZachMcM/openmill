@@ -60,11 +60,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   let closing: Promise<void> | undefined;
   const closed = Promise.withResolvers<void>();
-  const shutdown = new AbortController();
 
   function close(): Promise<void> {
     closing ??= (async () => {
-      shutdown.abort();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await mill.close();
       db.$client.close();
@@ -76,11 +74,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   const server = createAdaptorServer({
-    fetch: createApp(mill, {
-      version: options.version,
-      shutdown: shutdown.signal,
-      onShutdown: () => void close(),
-    }).fetch,
+    fetch: createApp(mill, { version: options.version, onShutdown: () => void close() }).fetch,
   }) as Server;
 
   await listen(server, paths.socket);
