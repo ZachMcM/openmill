@@ -194,10 +194,12 @@ export async function requeueJob(ctx: MillContext, job: Job): Promise<JobState> 
   return "queued";
 }
 
+export function awaitsHandOff(job: Job): boolean {
+  return job.prUrl === null && HAND_OFF_STATES.includes(job.state as JobState);
+}
+
 export async function detectHandFinished(ctx: MillContext, jobs: Job[]): Promise<Set<number>> {
-  const candidates = jobs.filter(
-    (job) => job.prUrl === null && HAND_OFF_STATES.includes(job.state as JobState),
-  );
+  const candidates = jobs.filter(awaitsHandOff);
   const found = await Promise.all(candidates.map((job) => findPr(ctx, job)));
   const moved = new Set<number>();
 

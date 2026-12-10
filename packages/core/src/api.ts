@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { PROMPT_KINDS } from "./prompts.ts";
-import { JOB_STATES, type JobState } from "./states.ts";
+import { FINISHED_STATES, JOB_STATES, type JobState } from "./states.ts";
 import { ID_SOURCES, type TargetKind } from "./targets.ts";
 
 export const jobTargetSchema = z.discriminatedUnion("kind", [
@@ -73,6 +73,34 @@ export interface CancelResult {
   threadId: string | null;
   threadLink: string | null;
   stillRunning: boolean;
+}
+
+export const pruneRequestSchema = z.object({
+  states: z
+    .array(
+      z.enum(JOB_STATES).refine((state) => FINISHED_STATES.includes(state), {
+        message: `only ${FINISHED_STATES.join(", ")} jobs can be pruned`,
+      }),
+    )
+    .min(1)
+    .optional(),
+  before: z.iso.datetime({ offset: true }).optional(),
+  repo: z.string().min(1).optional(),
+  dryRun: z.boolean().default(false),
+});
+
+export type PruneRequest = z.infer<typeof pruneRequestSchema>;
+
+export interface PrunedJob {
+  id: string;
+  repo: string;
+  state: string;
+}
+
+export interface PruneResult {
+  pruned: PrunedJob[];
+  held: Array<PrunedJob & { dependents: string[] }>;
+  keptWorktrees: Array<{ id: string; worktree: string; reason: string }>;
 }
 
 export const jobQuerySchema = z.object({ repo: z.string().optional() });

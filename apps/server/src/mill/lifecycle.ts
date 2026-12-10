@@ -16,6 +16,7 @@ import {
 } from "@openmill/db";
 import type { DiscoveredPr } from "../github/discover.ts";
 import { notificationPayload } from "../notifier/index.ts";
+import { removalRisk, removeWorktree, withRepoLock } from "../sys/git.ts";
 import type { MillContext } from "./context.ts";
 
 export const SESSION_OPEN_REASON =
@@ -159,4 +160,25 @@ export async function sessionBusy(ctx: MillContext, job: Job): Promise<boolean> 
     thread !== undefined &&
     (thread.status === "running" || thread.activeRunId !== null || thread.pendingRequestCount > 0)
   );
+}
+
+// Returns why the worktree and branch were kept, or undefined once they're removed.
+export async function removeWorktreeIfSafe(
+  ctx: MillContext,
+  job: Job,
+  pushedSha?: string,
+): Promise<string | undefined> {
+  if (await sessionBusy(ctx, job)) {
+    return "its T3 Code thread was still running a turn";
+  }
+
+  return withRepoLock(job.repoPath, async () => {
+    const risk = await removalRisk(job.repoPath, job.worktreePath, job.branchName, pushedSha);
+
+    if (!risk) {
+      await removeWorktree(job.repoPath, job.worktreePath, job.branchName);
+    }
+
+    return risk;
+  });
 }

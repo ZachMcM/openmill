@@ -20,7 +20,7 @@ export function cancelCommand(): Command {
       if (job.state === "running") {
         const ok = answer(
           await p.confirm({
-            message: `${job.id} is currently running. Cancel it?`,
+            message: `${job.id} is running. openmill stops tracking it but can't interrupt its T3 Code turn. Cancel it?`,
             initialValue: false,
           }),
         );
@@ -39,7 +39,7 @@ export function cancelCommand(): Command {
       if (result.stillRunning) {
         console.log(
           pc.dim(
-            `its T3 Code thread is still working; stop the active turn in T3 Code: ${result.threadLink ?? result.threadId}`,
+            `its T3 Code turn is still running because the t3 CLI can't interrupt it; stop it in T3 Code: ${result.threadLink ?? result.threadId}`,
           ),
         );
       }

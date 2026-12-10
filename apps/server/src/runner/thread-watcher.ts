@@ -3,6 +3,7 @@ import type { Job } from "@openmill/db";
 import type { Runner, ThreadState } from "./types.ts";
 
 const THREAD_POLL_MS = 2_500;
+const IDLE_POLL_MS = 60_000;
 
 const THREAD_STATES: readonly JobState[] = [
   "running",
@@ -11,6 +12,8 @@ const THREAD_STATES: readonly JobState[] = [
   "done",
   "failed",
 ];
+
+const ACTIVE_STATES: readonly JobState[] = ["running", "needs_input", "awaiting_push"];
 
 // thread list leaves out pendingRequestCount and activeRunId, so these states read the full thread.
 const SHOWN_STATES: readonly JobState[] = ["running", "needs_input"];
@@ -28,11 +31,17 @@ export function isTracked(job: Job): job is TrackedJob {
   return job.threadId !== null && THREAD_STATES.includes(job.state as JobState);
 }
 
+// done and failed jobs only change when someone picks the thread up by hand, so they poll slowly.
+function isActive(job: Job): boolean {
+  return ACTIVE_STATES.includes(job.state as JobState);
+}
+
 export class ThreadWatcher {
   private timer: NodeJS.Timeout | undefined;
   private polling: Promise<void> | undefined;
   private closed = false;
   private readonly seen = new Map<number, string>();
+  private readonly polledAt = new Map<string, number>();
   private readonly options: ThreadWatcherOptions;
 
   constructor(options: ThreadWatcherOptions) {
@@ -70,16 +79,41 @@ export class ThreadWatcher {
   }
 
   private scheduleNext(): void {
-    if (!this.closed && this.options.jobs().length > 0) {
-      this.timer = setTimeout(() => void this.poll(), THREAD_POLL_MS);
+    const tracked = this.options.jobs();
+
+    if (this.closed || tracked.length === 0) {
+      return;
     }
+
+    const delay = tracked.some(isActive)
+      ? THREAD_POLL_MS
+      : Math.min(...tracked.map((job) => this.idleDue(job.repoPath))) - Date.now();
+
+    this.timer = setTimeout(() => void this.poll(), Math.max(THREAD_POLL_MS, delay));
+  }
+
+  private idleDue(repoPath: string): number {
+    return (this.polledAt.get(repoPath) ?? -Infinity) + IDLE_POLL_MS;
   }
 
   private async sweep(): Promise<void> {
     const { runner, jobs, onThread, log } = this.options;
     const tracked = jobs();
+    const repos = Map.groupBy(tracked, (job) => job.repoPath);
 
-    for (const [repoPath, repoJobs] of Map.groupBy(tracked, (job) => job.repoPath)) {
+    for (const repoPath of this.polledAt.keys()) {
+      if (!repos.has(repoPath)) {
+        this.polledAt.delete(repoPath);
+      }
+    }
+
+    for (const [repoPath, repoJobs] of repos) {
+      if (!repoJobs.some(isActive) && Date.now() < this.idleDue(repoPath)) {
+        continue;
+      }
+
+      this.polledAt.set(repoPath, Date.now());
+
       const listed = await runner.list(repoPath).catch((error: unknown) => {
         log(`t3 thread list for ${repoPath} failed: ${String(error)}`);
 
