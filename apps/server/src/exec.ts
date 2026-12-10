@@ -33,6 +33,7 @@ export function exec(
     );
 
     if (input !== undefined) {
+      child.stdin?.on("error", () => {});
       child.stdin?.end(input);
     }
   });

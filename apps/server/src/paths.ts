@@ -12,7 +12,6 @@ export interface Paths {
   socket: string;
   pid: string;
   log: string;
-  jobsDir: string;
   worktreesDir: string;
 }
 
@@ -29,7 +28,6 @@ export function resolvePaths(): Paths {
     socket: join(home, "server.sock"),
     pid: join(home, "server.pid"),
     log: join(home, "server.log"),
-    jobsDir: join(home, "jobs"),
     worktreesDir: join(home, "worktrees"),
   };
 }
@@ -40,10 +38,6 @@ function repoDirName(repoPath: string): string {
 
 function shortHash(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 8);
-}
-
-export function jobDir(paths: Paths, repoPath: string, id: string): string {
-  return join(paths.jobsDir, repoDirName(repoPath), id);
 }
 
 export function worktreePath(paths: Paths, repoPath: string, id: string): string {

@@ -12,6 +12,7 @@ import {
   updateRun,
   type Job,
   type NewJob,
+  type NewRun,
   type Run,
 } from "@openmill/db";
 import { branchState, git, withRepoLock } from "../git.ts";
@@ -31,8 +32,8 @@ import {
   transition,
 } from "./lifecycle.ts";
 
-export const SETTLE_GRACE_MS = 15_000;
-export const REGISTERED_GRACE_MS = 3_000;
+const SETTLE_GRACE_MS = 15_000;
+const REGISTERED_GRACE_MS = 3_000;
 
 export const WAITING_REASON = "waiting for input in T3 Code";
 export const NO_DRAFT_REASON = "the agent stopped without opening a draft PR";
@@ -67,9 +68,8 @@ export async function applyThread(
 
       return;
     case "awaiting_push":
-      if (run && busy(thread)) {
-        updateRun(ctx.db, run.id, { gate: "open" });
-        transition(ctx, key, { from: ["awaiting_push"], to: "running" });
+      if (run) {
+        await onAwaitingPush(ctx, job, run, thread);
       }
 
       return;
@@ -121,8 +121,26 @@ function settled(run: Run, thread: ThreadState): boolean {
   );
 }
 
+function hasNewerTurn(run: Run, thread: ThreadState): boolean {
+  return thread.latestRunId !== null && thread.latestRunId !== run.t3RunId;
+}
+
+function syncRunId(ctx: MillContext, run: Run, thread: ThreadState): Run {
+  if (thread.latestRunId === null || thread.latestRunId === run.t3RunId) {
+    return run;
+  }
+
+  updateRun(ctx.db, run.id, { t3RunId: thread.latestRunId });
+
+  return { ...run, t3RunId: thread.latestRunId };
+}
+
 async function onRunning(ctx: MillContext, job: Job, run: Run, thread: ThreadState): Promise<void> {
   if (thread.pendingRequestCount > 0) {
+    if (thread.activeRunId !== null && thread.activeRunId !== run.t3RunId) {
+      updateRun(ctx.db, run.id, { t3RunId: thread.activeRunId });
+    }
+
     waitForInput(ctx, job, run, WAITING_REASON);
 
     return;
@@ -132,6 +150,10 @@ async function onRunning(ctx: MillContext, job: Job, run: Run, thread: ThreadSta
     return;
   }
 
+  await finishRun(ctx, job, syncRunId(ctx, run, thread), thread);
+}
+
+async function finishRun(ctx: MillContext, job: Job, run: Run, thread: ThreadState): Promise<void> {
   if (thread.error || FAILED_STATUSES.includes(thread.status)) {
     fail(ctx, job.key, run, thread.error ?? `the T3 Code thread ${thread.status}`);
 
@@ -175,6 +197,30 @@ async function onRunning(ctx: MillContext, job: Job, run: Run, thread: ThreadSta
   }
 }
 
+async function onAwaitingPush(
+  ctx: MillContext,
+  job: Job,
+  run: Run,
+  thread: ThreadState,
+): Promise<void> {
+  if (!busy(thread) && !hasNewerTurn(run, thread)) {
+    return;
+  }
+
+  const t3RunId = thread.activeRunId ?? thread.latestRunId ?? run.t3RunId;
+  const updated: Run = { ...run, gate: "open", t3RunId };
+
+  updateRun(ctx.db, run.id, { gate: "open", t3RunId });
+
+  if (!transition(ctx, job.key, { from: ["awaiting_push"], to: "running" })) {
+    return;
+  }
+
+  if (!busy(thread) && thread.pendingBackgroundTasks === 0) {
+    await finishRun(ctx, { ...job, state: "running" }, updated, thread);
+  }
+}
+
 async function onNeedsInput(
   ctx: MillContext,
   job: Job,
@@ -198,11 +244,35 @@ async function onNeedsInput(
   }
 
   if (busy(thread)) {
-    if (run && !inEditTurn(job, run)) {
-      updateRun(ctx.db, run.id, { result: null });
+    if (run) {
+      const t3RunId = thread.activeRunId ?? thread.latestRunId;
+      const fields: Partial<NewRun> = {
+        ...(!inEditTurn(job, run) ? { result: null } : {}),
+        ...(t3RunId ? { t3RunId } : {}),
+      };
+
+      if (Object.keys(fields).length > 0) {
+        updateRun(ctx.db, run.id, fields);
+      }
     }
 
     transition(ctx, job.key, { from: ["needs_input"], to: "running" });
+
+    return;
+  }
+
+  if (run && hasNewerTurn(run, thread) && thread.pendingBackgroundTasks === 0) {
+    const fields: Partial<NewRun> = {
+      ...(!inEditTurn(job, run) ? { result: null } : {}),
+      t3RunId: thread.latestRunId,
+    };
+    const updated: Run = { ...run, ...fields };
+
+    updateRun(ctx.db, run.id, fields);
+
+    if (transition(ctx, job.key, { from: ["needs_input"], to: "running" })) {
+      await finishRun(ctx, { ...job, state: "running" }, updated, thread);
+    }
 
     return;
   }

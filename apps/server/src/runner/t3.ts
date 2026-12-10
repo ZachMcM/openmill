@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { isRecord } from "@openmill/core";
 import { exec, type ExecOptions } from "../exec.ts";
 import type { Runner, StartThreadInput, StartThreadResult, ThreadState } from "./types.ts";
 
@@ -52,7 +53,7 @@ export function startArgs(input: StartThreadInput): string[] {
 type Raw = Record<string, unknown>;
 
 function record(value: unknown): Raw {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Raw) : {};
+  return isRecord(value) ? value : {};
 }
 
 function text(value: unknown): string | null {
@@ -104,7 +105,7 @@ export function parseThread(value: unknown, error: unknown = null): ThreadState 
   };
 }
 
-export function parseStart(value: unknown): Omit<StartThreadResult, "threadId"> & {
+function parseStart(value: unknown): Omit<StartThreadResult, "threadId"> & {
   threadId: string | null;
 } {
   const payload = record(value);

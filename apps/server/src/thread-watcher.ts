@@ -2,14 +2,9 @@ import type { JobState } from "@openmill/core";
 import type { Job } from "@openmill/db";
 import type { Runner, ThreadState } from "./runner/types.ts";
 
-export const THREAD_POLL_MS = 2_500;
+const THREAD_POLL_MS = 2_500;
 
-export const THREAD_STATES: readonly JobState[] = [
-  "running",
-  "needs_input",
-  "awaiting_push",
-  "done",
-];
+const THREAD_STATES: readonly JobState[] = ["running", "needs_input", "awaiting_push", "done"];
 
 // thread list leaves out pendingRequestCount and activeRunId, so these states read the full thread.
 const SHOWN_STATES: readonly JobState[] = ["running", "needs_input"];
@@ -21,7 +16,6 @@ export interface ThreadWatcherOptions {
   jobs: () => TrackedJob[];
   onThread: (job: TrackedJob, thread: ThreadState) => Promise<void>;
   log: (message: string) => void;
-  intervalMs?: number;
 }
 
 export function isTracked(job: Job): job is TrackedJob {
@@ -40,7 +34,7 @@ export class ThreadWatcher {
   }
 
   wake(): void {
-    if (this.closed || this.polling) {
+    if (this.closed || this.polling || this.options.jobs().length === 0) {
       return;
     }
 
@@ -71,7 +65,7 @@ export class ThreadWatcher {
 
   private scheduleNext(): void {
     if (!this.closed && this.options.jobs().length > 0) {
-      this.timer = setTimeout(() => void this.poll(), this.options.intervalMs ?? THREAD_POLL_MS);
+      this.timer = setTimeout(() => void this.poll(), THREAD_POLL_MS);
     }
   }
 

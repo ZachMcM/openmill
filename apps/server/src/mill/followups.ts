@@ -451,7 +451,10 @@ async function sessionBusy(ctx: MillContext, job: Job): Promise<boolean> {
 
   const thread = await ctx.runner.show(job.threadId).catch(() => undefined);
 
-  return thread !== undefined && (thread.status === "running" || thread.pendingRequestCount > 0);
+  return (
+    thread !== undefined &&
+    (thread.status === "running" || thread.activeRunId !== null || thread.pendingRequestCount > 0)
+  );
 }
 
 async function cleanUpMerged(ctx: MillContext, job: Job): Promise<void> {
