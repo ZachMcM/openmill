@@ -107,6 +107,12 @@ describe("parsePrUrl", () => {
       name: "openmill",
       number: 2,
     });
+    expect(parsePrUrl("https://acme.ghe.com/acme/app/pull/7")).toEqual({
+      host: "acme.ghe.com",
+      owner: "acme",
+      name: "app",
+      number: 7,
+    });
     expect(parsePrUrl("https://github.com/ZachMcM/openmill/issues/2")).toBeUndefined();
   });
 });
