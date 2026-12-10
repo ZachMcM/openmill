@@ -10,15 +10,20 @@ Notion APIs. Instead, `openmill add` embeds the target path, URL, or inline prom
 non-configurable prompt preamble and launches a T3 Code thread. The agent reads local files from
 disk and fetches tickets through the MCP servers configured in T3 Code.
 
-| Target type    | Example                                                              | Derived ID | `--id` required |
-| -------------- | -------------------------------------------------------------------- | ---------- | --------------- |
-| Linear issue   | `openmill add https://linear.app/acme/issue/ENG-142/oauth-login`     | `eng-142`  | No              |
-| Jira issue     | `openmill add https://acme.atlassian.net/browse/PLAT-889`            | `plat-889` | No              |
-| Local markdown | `openmill add docs/auth.md`                                          | `auth`     | No              |
-| Notion page    | `openmill add https://www.notion.so/acme/Auth-Spec-abc123 --id auth` | none       | Yes             |
-| Inline prompt  | `openmill add -p "Add rate limiting to POST /login" --id rate-limit` | none       | Yes             |
+| Target type    | Example                                                                              | Derived ID                 |
+| -------------- | ------------------------------------------------------------------------------------ | -------------------------- |
+| Linear issue   | `openmill add https://linear.app/acme/issue/ENG-142/oauth-login`                     | `eng-142`                  |
+| Jira issue     | `openmill add https://acme.atlassian.net/browse/PLAT-889`                            | `plat-889`                 |
+| Local markdown | `openmill add docs/auth.md`                                                          | `auth`                     |
+| Notion page    | `openmill add https://www.notion.so/acme/Auth-Spec-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d` | `auth-spec`                |
+| Inline prompt  | `openmill add -p "Add rate limiting to the upload API"`                              | `add-rate-limiting-upload` |
+| Bare session   | `openmill add --interactive`                                                         | `session-<4 chars>`        |
 
-Pass `--id <name>` on any target to override the derived ID.
+Pass `--id <name>` on any target to override the derived ID. When a derived slug for a prompt,
+Notion page, or different local file collides with an existing job or local `openmill/<id>` branch,
+openmill appends `-2`, `-3`, and so on automatically. Explicit `--id` values and Linear or Jira keys
+keep the existing collision behavior: unstarted jobs update in place, and started jobs fail unless
+you pass `--force`.
 
 You can override defaults for a single job with `--base`, `--provider`, `--model`, and `--effort`.
 A job keeps the settings it was queued with, so later config edits do not alter queued or running
@@ -45,9 +50,9 @@ restacking details.
 
 ## Interactive mode
 
-Pass `--interactive` when you want to drive the T3 Code session yourself. It derives `--id`
-automatically when paired with a Linear URL, Jira URL, or local file, and requires `--id`
-otherwise:
+Pass `--interactive` when you want to drive the T3 Code session yourself. It derives an ID from any
+paired target, or generates `session-<4 chars>` when run with no target (pass `--id <name>` to pick
+your own):
 
 ```sh
 openmill add --interactive --id billing-migration --deps eng-141

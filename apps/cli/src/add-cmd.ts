@@ -1,11 +1,17 @@
+import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import * as p from "@clack/prompts";
 import {
+  FINISHED_STATES,
+  fallbackIdPrefix,
+  nextAvailableId,
   parseEffort,
   parseModel,
   parseProvider,
   parseTarget,
   validateJobId,
+  type IdSource,
+  type JobState,
   type ParsedValue,
 } from "@openmill/core";
 import type { Client } from "@openmill/server/client";
@@ -30,7 +36,7 @@ interface AddOptions {
   force: boolean;
 }
 
-type JobSummary = Awaited<ReturnType<typeof fetchActiveJobs>>[number];
+type JobSummary = Awaited<ReturnType<typeof fetchRepoJobs>>[number];
 type TargetKind = "target" | "prompt" | "session";
 
 const JOB_DEFAULT = { label: "Default", hint: "use the configured value" };
@@ -51,8 +57,8 @@ function option<T>(parse: (value: string) => ParsedValue<T>) {
   };
 }
 
-async function fetchActiveJobs(client: Client, repo: string) {
-  const { jobs } = await unwrap(client.jobs.$get({ query: { repo: resolve(repo) } }));
+async function fetchRepoJobs(client: Client, repo: string) {
+  const { jobs } = await unwrap(client.jobs.$get({ query: { repo: resolve(repo), all: "true" } }));
 
   return jobs;
 }
@@ -67,14 +73,45 @@ function targetError(value: string): string | undefined {
   }
 }
 
-function derivedId(target: string | undefined): string | undefined {
-  if (target === undefined) {
+function generateFallbackId(prefix: string, taken: ReadonlySet<string>): string {
+  for (let attempt = 0; attempt < 32; attempt += 1) {
+    const candidate = `${prefix}-${randomBytes(2).toString("hex")}`;
+
+    if (!taken.has(candidate)) {
+      return candidate;
+    }
+  }
+
+  return nextAvailableId(prefix, taken);
+}
+
+function suggestedId(input: {
+  target?: string;
+  prompt?: string;
+  interactive: boolean;
+  takenIds: ReadonlySet<string>;
+}): string | undefined {
+  const parsed = parseTarget({
+    target: input.target,
+    prompt: input.prompt,
+    interactive: input.interactive,
+  });
+
+  if (!parsed.ok) {
     return undefined;
   }
 
-  const parsed = parseTarget({ target });
+  const { id, target } = parsed.value;
 
-  return parsed.ok ? parsed.value.id : undefined;
+  if (id === undefined) {
+    return generateFallbackId(fallbackIdPrefix(target.kind), input.takenIds);
+  }
+
+  if (target.kind === "linear" || target.kind === "jira") {
+    return id;
+  }
+
+  return nextAvailableId(id, input.takenIds);
 }
 
 async function promptTarget(optional: boolean): Promise<string | undefined> {
@@ -191,8 +228,18 @@ async function promptAdd(
     target = await promptTarget(kind === "session");
   }
 
-  const id = options.id ?? (await promptId(derivedId(target)));
-  const deps = options.deps.length > 0 ? options.deps : await promptDeps(jobs, id);
+  const takenIds = new Set(jobs.map((job) => job.id));
+  const activeJobs = jobs.filter((job) => !FINISHED_STATES.includes(job.state as JobState));
+  const suggested =
+    options.id === undefined
+      ? suggestedId({ target, prompt, interactive: kind === "session", takenIds })
+      : undefined;
+  const id = options.id ?? (await promptId(suggested));
+  const idSource: IdSource =
+    options.id === undefined && suggested !== undefined && id === suggested
+      ? "derived"
+      : "explicit";
+  const deps = options.deps.length > 0 ? options.deps : await promptDeps(activeJobs, id);
   const hasOverride = [options.base, options.provider, options.model, options.effort].some(
     (value) => value !== undefined,
   );
@@ -205,7 +252,10 @@ async function promptAdd(
     interactive: kind === "session",
   };
 
-  return { resolved: resolveTargetInput(target, merged, process.cwd()), options: merged };
+  return {
+    resolved: { ...resolveTargetInput(target, merged, process.cwd()), idSource },
+    options: merged,
+  };
 }
 
 function submit(client: Client, resolved: ResolvedTargetInput, options: AddOptions) {
@@ -213,6 +263,7 @@ function submit(client: Client, resolved: ResolvedTargetInput, options: AddOptio
     json: {
       repo: options.repo ?? process.cwd(),
       id: resolved.id,
+      idSource: resolved.idSource,
       target: resolved.target,
       dependsOn: resolved.dependsOn,
       interactive: resolved.interactive,
@@ -226,7 +277,8 @@ function submit(client: Client, resolved: ResolvedTargetInput, options: AddOptio
 }
 
 async function queue(client: Client, resolved: ResolvedTargetInput, options: AddOptions) {
-  const res = await spin(`queuing ${resolved.id}`, () => submit(client, resolved, options));
+  const label = resolved.id ?? fallbackIdPrefix(resolved.target.kind);
+  const res = await spin(`queuing ${label}`, () => submit(client, resolved, options));
 
   if (res.status !== 409 || options.force) {
     return unwrap(res);
@@ -234,20 +286,20 @@ async function queue(client: Client, resolved: ResolvedTargetInput, options: Add
 
   const { error } = (await res.json()) as { error?: unknown };
 
-  p.log.warn(typeof error === "string" ? error : `${resolved.id} already exists`);
+  p.log.warn(typeof error === "string" ? error : `${label} already exists`);
 
-  if (!answer(await p.confirm({ message: `Re-queue ${resolved.id}?` }))) {
+  if (!answer(await p.confirm({ message: `Re-queue ${label}?` }))) {
     throw new Cancelled();
   }
 
-  return spin(`re-queuing ${resolved.id}`, () =>
+  return spin(`re-queuing ${label}`, () =>
     unwrap(submit(client, resolved, { ...options, force: true })),
   );
 }
 
 async function addInteractively(options: AddOptions): Promise<void> {
   const client = await connect();
-  const jobs = await fetchActiveJobs(client, options.repo ?? process.cwd());
+  const jobs = await fetchRepoJobs(client, options.repo ?? process.cwd());
 
   p.intro(pc.inverse(" openmill add "));
 
@@ -263,14 +315,14 @@ export function addCommand(): Command {
       "queue a Linear/Jira/Notion URL, local file, inline prompt, or interactive session",
     )
     .argument("[target]", "Linear, Jira, or Notion URL, or a local file path")
-    .option("--id <id>", "job ID (auto-derived for Linear, Jira, and local files)")
+    .option("--id <id>", "job ID (auto-derived if omitted)")
     .option(
       "--deps <ids>",
       "dependency job IDs to stack on top of (comma-separated or repeated)",
       collectOption,
       [],
     )
-    .option("-p, --prompt <text>", "inline prompt target (requires --id)")
+    .option("-p, --prompt <text>", "inline prompt target")
     .option(
       "--interactive",
       "create a stacked worktree and T3 Code thread without the autonomous PR loop",
@@ -296,9 +348,8 @@ export function addCommand(): Command {
 
       const resolved = resolveTargetInput(target, options, process.cwd());
       const client = await connect();
-      const job = await spin(`queuing ${resolved.id}`, () =>
-        unwrap(submit(client, resolved, options)),
-      );
+      const label = resolved.id ?? fallbackIdPrefix(resolved.target.kind);
+      const job = await spin(`queuing ${label}`, () => unwrap(submit(client, resolved, options)));
 
       console.log(`${pc.green(job.action)} ${pc.bold(job.id)}`);
     });

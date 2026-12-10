@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { iconPath } from "@openmill/assets";
 import {
   HAND_OFF_STATES,
@@ -6,8 +7,10 @@ import {
   UPDATABLE_STATES,
   canTransition,
   checkGraph,
+  fallbackIdPrefix,
   filterJobs,
   jobsToStart,
+  nextAvailableId,
   resolvePrompt,
   resolveRepoConfig,
   validateJobId,
@@ -48,7 +51,7 @@ import type {
 import { writeConfigValue, writePromptOverride, writeRepoConfigValue } from "./config-store.ts";
 import { ApiError } from "./errors.ts";
 import { createEventBus, type EventBus, type JobList } from "./events.ts";
-import { gitRoot } from "./git.ts";
+import { gitRoot, listJobBranchIds } from "./git.ts";
 import type { GitHub } from "./github.ts";
 import type { MillContext } from "./mill/context.ts";
 import { applyMergeable, applyPrEvents, followUp } from "./mill/followups.ts";
@@ -120,10 +123,16 @@ export class Mill {
 
   async add(request: AddRequest): Promise<{ id: string; action: AddAction }> {
     const { db, paths } = this.ctx;
-    const validId = validateJobId(request.id);
+    let requestedId: string | undefined;
 
-    if (!validId.ok) {
-      throw new ApiError(400, validId.error);
+    if (request.id !== undefined) {
+      const validId = validateJobId(request.id);
+
+      if (!validId.ok) {
+        throw new ApiError(400, validId.error);
+      }
+
+      requestedId = validId.value;
     }
 
     if (request.target.kind === "none" && !request.interactive) {
@@ -142,13 +151,13 @@ export class Mill {
       throw new ApiError(400, `${request.repo} is not inside a git repository; pass --repo`);
     }
 
-    const id = validId.value;
     const dependsOn = [...new Set(request.dependsOn)];
     const existing = new Map(
       listJobs(db)
         .filter((job) => job.repoPath === repoPath)
         .map((job) => [job.id, job]),
     );
+    const id = await resolveAddId(request, requestedId, existing, repoPath);
     const job = existing.get(id);
     let action: AddAction;
 
@@ -604,6 +613,67 @@ export class Mill {
 
     return moved;
   }
+}
+
+const GENERATED_ID_SUFFIX = /^[0-9a-f]{4}$/;
+
+function generateFallbackId(prefix: string, taken: ReadonlySet<string>): string {
+  for (let attempt = 0; attempt < 32; attempt += 1) {
+    const candidate = `${prefix}-${randomBytes(2).toString("hex")}`;
+
+    if (!taken.has(candidate)) {
+      return candidate;
+    }
+  }
+
+  return nextAvailableId(prefix, taken);
+}
+
+function isGeneratedId(id: string, prefix: string): boolean {
+  return id.startsWith(`${prefix}-`) && GENERATED_ID_SUFFIX.test(id.slice(prefix.length + 1));
+}
+
+async function resolveAddId(
+  request: AddRequest,
+  requestedId: string | undefined,
+  existing: ReadonlyMap<string, Job>,
+  repoPath: string,
+): Promise<string> {
+  const prefix = fallbackIdPrefix(request.target.kind);
+
+  if (requestedId === undefined) {
+    const taken = new Set([...existing.keys(), ...(await listJobBranchIds(repoPath))]);
+
+    return generateFallbackId(prefix, taken);
+  }
+
+  if (request.idSource === "explicit") {
+    return requestedId;
+  }
+
+  if (request.target.kind === "linear" || request.target.kind === "jira") {
+    return requestedId;
+  }
+
+  if (request.target.kind === "file") {
+    const match = existing.get(requestedId);
+
+    if (match && match.targetKind === "file" && match.targetRef === request.target.path) {
+      return requestedId;
+    }
+  }
+
+  const taken = new Set([...existing.keys(), ...(await listJobBranchIds(repoPath))]);
+
+  if (!taken.has(requestedId)) {
+    return requestedId;
+  }
+
+  if (isGeneratedId(requestedId, prefix)) {
+    return generateFallbackId(prefix, taken);
+  }
+
+  return nextAvailableId(requestedId, taken);
 }
 
 function countRunning(jobs: Job[]): number {

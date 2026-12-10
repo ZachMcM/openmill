@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseTarget, validateJobId, type JobTarget } from "@openmill/core";
+import { parseTarget, validateJobId, type IdSource, type JobTarget } from "@openmill/core";
 
 export interface TargetInputOptions {
   id?: string;
@@ -10,7 +10,8 @@ export interface TargetInputOptions {
 }
 
 export interface ResolvedTargetInput {
-  id: string;
+  id: string | undefined;
+  idSource: IdSource;
   target: JobTarget;
   dependsOn: string[];
   interactive: boolean;
@@ -85,6 +86,7 @@ export function resolveTargetInput(
 
   return {
     id: parsed.value.id,
+    idSource: parsed.value.idSource,
     target: resolvedTarget,
     dependsOn: parseDeps(options.deps),
     interactive,
