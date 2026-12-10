@@ -3,7 +3,7 @@ import type { Job } from "@openmill/db";
 import type { Runner, ThreadState } from "./types.ts";
 
 const THREAD_POLL_MS = 2_500;
-const IDLE_POLL_MS = 60_000;
+const IDLE_POLL_MS = 15_000;
 
 const THREAD_STATES: readonly JobState[] = [
   "running",
@@ -13,7 +13,7 @@ const THREAD_STATES: readonly JobState[] = [
   "failed",
 ];
 
-const ACTIVE_STATES: readonly JobState[] = ["running", "needs_input", "awaiting_push"];
+const ACTIVE_STATES: readonly JobState[] = ["running", "needs_input", "awaiting_push", "failed"];
 
 // thread list leaves out pendingRequestCount and activeRunId, so these states read the full thread.
 const SHOWN_STATES: readonly JobState[] = ["running", "needs_input"];
@@ -31,7 +31,7 @@ export function isTracked(job: Job): job is TrackedJob {
   return job.threadId !== null && THREAD_STATES.includes(job.state as JobState);
 }
 
-// done and failed jobs only change when someone picks the thread up by hand, so they poll slowly.
+// done jobs only change when someone picks the thread up by hand, so they poll slowly.
 function isActive(job: Job): boolean {
   return ACTIVE_STATES.includes(job.state as JobState);
 }

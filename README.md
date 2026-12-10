@@ -12,11 +12,6 @@ PR needs your eyes.
 Everything runs on your machine. There is no hosted service, no repo-level config file, and no
 `.gitignore` churn.
 
-> **Early release (v0.1).** openmill is new. Expect rough edges, breaking changes between minor
-> versions, and the occasional job that needs a nudge. It only ever opens draft PRs and never
-> merges, so you stay the last step before anything lands. Please
-> [file an issue](https://github.com/ZachMcM/openmill/issues/new/choose) when something breaks.
-
 ## What is T3 Code?
 
 [T3 Code](https://t3.codes) is a desktop app and CLI (`t3`) for running coding agents such as

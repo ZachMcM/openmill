@@ -105,23 +105,6 @@ With `--prerelease`, openmill picks the highest semver tag across both stable re
 Run `openmill doctor` after installing or updating to check your setup. See
 [CLI reference](./cli.md#openmill-doctor).
 
-### Upgrading from earlier versions
-
-v0.1.0 is a rewrite built on T3 Code, and it restarts the version numbers. Earlier releases (v0.2
-through v0.8) installed from npm, and their `openmill update` can't upgrade to v0.1.0. Stop the old
-server, back up your job history, remove the npm package, and install with `install.sh`:
-
-```sh
-openmill server stop
-cp ~/.openmill/openmill.db ~/.openmill/openmill.db.bak
-npm uninstall -g openmill
-curl -fsSL https://raw.githubusercontent.com/ZachMcM/openmill/main/install.sh | sh
-```
-
-The new server migrates the database on its first start. It moves any job left in `running`
-without a T3 Code thread ID, such as a job started by an older build, to `failed`. Run
-`openmill requeue <id>` to start one again in a new T3 Code thread.
-
 ## Uninstalling
 
 ```sh

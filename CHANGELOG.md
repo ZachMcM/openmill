@@ -2,8 +2,7 @@
 
 ## v0.1.0
 
-A rewrite built on T3 Code that restarts the version numbers. Earlier releases shipped on npm. See
-[Upgrading from earlier versions](docs/installation.md#upgrading-from-earlier-versions).
+Initial public release built on T3 Code.
 
 ### Added
 
