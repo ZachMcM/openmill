@@ -15,7 +15,14 @@
       { "blankLine": "any", "prev": ["const", "let", "var"], "next": ["const", "let", "var"] },
       { "blankLine": "always", "prev": "*", "next": ["if", "for", "while", "switch", "try"] },
       { "blankLine": "always", "prev": ["if", "for", "while", "switch", "try"], "next": "*" }
-    ]
+    ],
+    "max-lines": ["error", { "max": 500 }]
   },
+  "overrides": [
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx"],
+      "rules": { "max-lines": "off" }
+    }
+  ],
   "ignorePatterns": ["**/dist/**", "**/drizzle/**"]
 }
