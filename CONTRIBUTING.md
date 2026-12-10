@@ -15,38 +15,28 @@ pnpm build
 
 | Path              | Package            | Purpose                                                              |
 | ----------------- | ------------------ | -------------------------------------------------------------------- |
-| `apps/cli`        | `openmill`         | The published CLI                                                    |
-| `apps/server`     | `@openmill/server` | The background daemon                                                |
-| `packages/core`   | `@openmill/core`   | Design doc parsing, the dependency graph, and the task state machine |
-| `packages/db`     | `@openmill/db`     | SQLite schema and queries                                            |
-| `packages/assets` | `@openmill/assets` | The workflow skills and verifier agents that sessions run            |
+| `apps/cli`        | `openmill`         | The standalone CLI bundle (`dist/bin/openmill.mjs`)                  |
+| `apps/server`     | `@openmill/server` | The background daemon, T3 Code runner, thread poller, and PR watcher |
+| `packages/core`   | `@openmill/core`   | Pure logic: targets, DAG, state machine, scheduling, config, prompts |
+| `packages/db`     | `@openmill/db`     | `node:sqlite` (`DatabaseSync`) schema, migrations, and queries       |
+| `packages/assets` | `@openmill/assets` | Bundled `verify` skill (`skills/verify/SKILL.md`) and app icon       |
 
 ## Releasing
 
-The `openmill` package is published from `apps/cli`. The build bundles the workspace packages and
-copies the plugin files and migrations into `dist/`.
+Releases are published as GitHub Releases from `apps/cli`. The `tsdown` build bundles the workspace
+packages and runtime dependencies into `apps/cli/dist/bin/openmill.mjs` and copies the `verify`
+skill and notification icon into `apps/cli/dist/`.
 
-To cut a release:
-
-```sh
-cd apps/cli && npm version 0.2.0 --no-git-tag-version && cd ../..
-git commit -am "chore: release 0.2.0"
-git tag v0.2.0
-git push origin main v0.2.0
-```
-
-The tag runs `.github/workflows/release.yml`, which checks that the tag matches the package
-version, runs `pnpm check`, and publishes with npm trusted publishing. No npm token is stored.
-
-The first release has to be published by hand, because npm only lets you set up a trusted
-publisher for a package that exists:
+To cut a release (or prerelease using `-rc.<n>`):
 
 ```sh
-pnpm build
-cd apps/cli
-pnpm pack
-npm publish openmill-0.1.0.tgz --access public
+cd apps/cli && npm version 0.9.0-rc.1 --no-git-tag-version && cd ../..
+git commit -am "chore: release 0.9.0-rc.1"
+git tag v0.9.0-rc.1
+git push origin main v0.9.0-rc.1
 ```
 
-Then, on npmjs.com, open the package settings and add a trusted publisher. Use the GitHub
-repository `ZachMcM/openmill` and the workflow file `release.yml`.
+Pushing a `v*` tag triggers `.github/workflows/release.yml`, which validates the tag against
+`apps/cli/package.json`, runs `pnpm check` and `pnpm build`, packages `openmill-<version>.tar.gz`
+and `SHA256SUMS`, and publishes the GitHub Release alongside `install.sh`. Tags matching
+`vX.Y.Z-rc.<n>` are marked as prereleases automatically.
