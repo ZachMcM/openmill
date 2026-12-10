@@ -25,14 +25,15 @@ afterEach(() => {
   db.close();
 });
 
-function addJob(id: string) {
+function addJob(id: string, overrides: Partial<Parameters<typeof insertJob>[1]> = {}) {
   return insertJob(db, {
     id,
     repoPath: "/repo",
-    docPath: `${id}.md`,
-    docSnapshot: `# ${id}`,
+    targetKind: "file",
+    targetRef: `${id}.md`,
     branchName: `openmill/${id}`,
     worktreePath: `/worktrees/${id}`,
+    ...overrides,
   });
 }
 
@@ -40,8 +41,36 @@ test("round-trips jobs with defaults and JSON columns", () => {
   const job = addJob("a");
 
   expect(job.state).toBe("queued");
+  expect(job.targetKind).toBe("file");
+  expect(job.targetRef).toBe("a.md");
+  expect(job.interactive).toBe(false);
   expect(job.nextRun).toBeNull();
   expect(job.createdAt).toBeInstanceOf(Date);
+
+  const interactiveJob = addJob("b", {
+    targetKind: "none",
+    targetRef: null,
+    interactive: true,
+  });
+
+  expect(getJob(db, interactiveJob.key)).toMatchObject({
+    id: "b",
+    targetKind: "none",
+    targetRef: null,
+    interactive: true,
+  });
+
+  const linearJob = addJob("eng-142", {
+    targetKind: "linear",
+    targetRef: "https://linear.app/acme/issue/ENG-142",
+  });
+
+  expect(getJob(db, linearJob.key)).toMatchObject({
+    id: "eng-142",
+    targetKind: "linear",
+    targetRef: "https://linear.app/acme/issue/ENG-142",
+    interactive: false,
+  });
 
   const nextRun = {
     kind: "followup" as const,

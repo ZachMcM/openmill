@@ -1,9 +1,7 @@
 export * from "./config.ts";
 export * from "./conflict.ts";
-export * from "./design-doc.ts";
 export * from "./fast-lane.ts";
 export * from "./followups.ts";
-export * from "./frontmatter.ts";
 export * from "./graph.ts";
 export * from "./job-filter.ts";
 export * from "./notifications.ts";
@@ -12,3 +10,4 @@ export * from "./prompts.ts";
 export * from "./scheduling.ts";
 export * from "./since.ts";
 export * from "./states.ts";
+export * from "./targets.ts";

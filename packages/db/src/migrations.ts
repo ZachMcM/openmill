@@ -91,4 +91,13 @@ export const migrations: readonly string[] = [
   ALTER TABLE runs DROP COLUMN busy;
   ALTER TABLE runs DROP COLUMN waitingSince;
   `,
+  `
+  ALTER TABLE jobs ADD COLUMN targetKind text NOT NULL DEFAULT 'file';
+  ALTER TABLE jobs ADD COLUMN targetRef text;
+  ALTER TABLE jobs ADD COLUMN interactive integer NOT NULL DEFAULT 0;
+  UPDATE jobs SET targetRef = docPath WHERE targetRef IS NULL;
+  ALTER TABLE jobs DROP COLUMN docPath;
+  ALTER TABLE jobs DROP COLUMN docSnapshot;
+  ALTER TABLE jobs DROP COLUMN projectSnapshot;
+  `,
 ];

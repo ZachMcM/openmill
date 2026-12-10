@@ -5,6 +5,8 @@ export interface ChecksRecord {
 
 export type RunKindRecord = "feature" | "followup" | "restack";
 
+export type TargetKindRecord = "file" | "linear" | "jira" | "notion" | "prompt" | "none";
+
 export type GateRecord = "closed" | "open";
 
 export interface TriggerRecord {
@@ -39,9 +41,9 @@ export interface Job {
   key: number;
   id: string;
   repoPath: string;
-  docPath: string;
-  docSnapshot: string;
-  projectSnapshot: string | null;
+  targetKind: TargetKindRecord;
+  targetRef: string | null;
+  interactive: boolean;
   baseBranch: string | null;
   prBaseBranch: string | null;
   requestedBase: string | null;
@@ -62,7 +64,7 @@ export interface Job {
 }
 
 export type NewJob = Partial<Job> &
-  Pick<Job, "id" | "repoPath" | "docPath" | "docSnapshot" | "branchName" | "worktreePath">;
+  Pick<Job, "id" | "repoPath" | "targetKind" | "branchName" | "worktreePath">;
 
 export interface Run {
   id: number;

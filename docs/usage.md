@@ -45,7 +45,9 @@ restacking details.
 
 ## Interactive mode
 
-Pass `--interactive` (which requires `--id`) when you want to drive the T3 Code session yourself:
+Pass `--interactive` when you want to drive the T3 Code session yourself. It derives `--id`
+automatically when paired with a Linear URL, Jira URL, or local file, and requires `--id`
+otherwise:
 
 ```sh
 openmill add --interactive --id billing-migration --deps eng-141

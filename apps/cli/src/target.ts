@@ -1,0 +1,92 @@
+import { statSync } from "node:fs";
+import { resolve } from "node:path";
+import { parseTarget, validateJobId, type JobTarget } from "@openmill/core";
+
+export interface TargetInputOptions {
+  id?: string;
+  prompt?: string;
+  deps?: string[];
+  interactive?: boolean;
+}
+
+export interface ResolvedTargetInput {
+  id: string;
+  target: JobTarget;
+  dependsOn: string[];
+  interactive: boolean;
+}
+
+function parseDeps(raw: string[] | undefined): string[] {
+  if (!raw) {
+    return [];
+  }
+
+  const deps = new Set<string>();
+
+  for (const entry of raw) {
+    for (const part of entry.split(",")) {
+      const trimmed = part.trim();
+
+      if (trimmed === "") {
+        throw new Error("--deps must not contain empty job IDs");
+      }
+
+      const valid = validateJobId(trimmed);
+
+      if (!valid.ok) {
+        throw new Error(`invalid dependency: ${valid.error}`);
+      }
+
+      deps.add(valid.value);
+    }
+  }
+
+  return [...deps];
+}
+
+function resolveFileTarget(filePath: string, cwd: string): { kind: "file"; path: string } {
+  const absPath = resolve(cwd, filePath);
+  let stats;
+
+  try {
+    stats = statSync(absPath);
+  } catch {
+    throw new Error(`file not found: ${absPath}`);
+  }
+
+  if (!stats.isFile()) {
+    throw new Error(`not a file: ${absPath}`);
+  }
+
+  return { kind: "file", path: absPath };
+}
+
+export function resolveTargetInput(
+  target: string | undefined,
+  options: TargetInputOptions,
+  cwd: string,
+): ResolvedTargetInput {
+  const interactive = Boolean(options.interactive);
+  const parsed = parseTarget({
+    target,
+    prompt: options.prompt,
+    id: options.id,
+    interactive,
+  });
+
+  if (!parsed.ok) {
+    throw new Error(parsed.error);
+  }
+
+  const resolvedTarget =
+    parsed.value.target.kind === "file"
+      ? resolveFileTarget(parsed.value.target.path, cwd)
+      : parsed.value.target;
+
+  return {
+    id: parsed.value.id,
+    target: resolvedTarget,
+    dependsOn: parseDeps(options.deps),
+    interactive,
+  };
+}

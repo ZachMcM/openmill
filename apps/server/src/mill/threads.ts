@@ -35,6 +35,7 @@ export const SETTLE_GRACE_MS = 15_000;
 export const REGISTERED_GRACE_MS = 3_000;
 
 export const WAITING_REASON = "waiting for input in T3 Code";
+export const INTERACTIVE_READY_REASON = "interactive session ready in T3 Code";
 export const NO_DRAFT_REASON = "the agent stopped without opening a draft PR";
 const UNPUSHED_REASON = "the agent stopped without pushing its changes";
 const EDIT_UNPUSHED_REASON = "the agent stopped with uncommitted or unpushed edits";
@@ -154,6 +155,8 @@ async function onRunning(ctx: MillContext, job: Job, run: Run, thread: ThreadSta
     if (prUrl) {
       endRun(ctx, run, { status: "done" });
       finish(ctx, job.key, prUrl);
+    } else if (job.interactive) {
+      pauseForInput(ctx, job, run, INTERACTIVE_READY_REASON);
     } else {
       waitForInput(ctx, job, run, NO_DRAFT_REASON);
     }
@@ -220,18 +223,26 @@ async function onNeedsInput(
   }
 }
 
-function waitForInput(ctx: MillContext, job: Job, run: Run, reason: string): void {
+function pauseForInput(ctx: MillContext, job: Job, run: Run, reason: string): boolean {
   if (
-    transition(ctx, job.key, {
+    !transition(ctx, job.key, {
       from: ["running"],
       to: "needs_input",
       fields: { blockedReason: null },
     })
   ) {
-    if (!run.endedAt) {
-      updateRun(ctx.db, run.id, { result: { status: "needs_input", reason } });
-    }
+    return false;
+  }
 
+  if (!run.endedAt) {
+    updateRun(ctx.db, run.id, { result: { status: "needs_input", reason } });
+  }
+
+  return true;
+}
+
+function waitForInput(ctx: MillContext, job: Job, run: Run, reason: string): void {
+  if (pauseForInput(ctx, job, run, reason)) {
     notify(ctx, job.key, "running", "needs_input", reason);
   }
 }

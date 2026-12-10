@@ -1,30 +1,31 @@
-import { JOB_STATES, PROMPT_KINDS, type JobState } from "@openmill/core";
+import { JOB_STATES, PROMPT_KINDS, type JobState, type TargetKind } from "@openmill/core";
 import { z } from "zod";
+
+export const jobTargetSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("file"), path: z.string().min(1) }),
+  z.object({ kind: z.literal("linear"), url: z.string().url() }),
+  z.object({ kind: z.literal("jira"), url: z.string().url() }),
+  z.object({ kind: z.literal("notion"), url: z.string().url() }),
+  z.object({ kind: z.literal("prompt"), text: z.string().min(1) }),
+  z.object({ kind: z.literal("none") }),
+]);
 
 export const addRequestSchema = z.object({
   repo: z.string().min(1),
+  id: z.string().min(1),
+  target: jobTargetSchema,
+  dependsOn: z.array(z.string().min(1)).default([]),
+  interactive: z.boolean().default(false),
   base: z.string().min(1).optional(),
   provider: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
   effort: z.string().min(1).optional(),
   force: z.boolean().default(false),
-  docs: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        path: z.string().min(1),
-        content: z.string(),
-        project: z.object({ path: z.string(), content: z.string() }).optional(),
-        dependsOn: z.array(z.string()),
-        explicit: z.boolean(),
-      }),
-    )
-    .min(1),
 });
 
 export type AddRequest = z.infer<typeof addRequestSchema>;
 
-export type AddAction = "added" | "updated" | "requeued" | "unchanged";
+export type AddAction = "added" | "updated" | "requeued";
 
 export interface JobSummary {
   id: string;
@@ -38,6 +39,10 @@ export interface JobSummary {
 }
 
 export interface JobDetail extends JobSummary {
+  targetKind: TargetKind;
+  targetRef: string | null;
+  interactive: boolean;
+  dependsOn: string[];
   branch: string;
   worktree: string;
   prBaseBranch: string | null;

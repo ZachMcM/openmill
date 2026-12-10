@@ -40,7 +40,7 @@ export interface FeaturePromptInput {
 }
 
 export interface FollowupPromptInput {
-  target: PromptTarget;
+  target?: PromptTarget;
   prUrl: string;
   branch: string;
   threads: string[];
@@ -58,7 +58,7 @@ export interface RestackPromptInput {
 }
 
 export interface InteractivePromptInput {
-  target: PromptTarget;
+  target?: PromptTarget;
   branch: string;
   prBaseBranch: string;
 }
@@ -76,7 +76,11 @@ function inWorktree(branch: string): string {
   return `Branch: \`${branch}\`. You are already in its worktree, so don't create another branch or worktree.`;
 }
 
-function context(target: PromptTarget, facts: Array<string | undefined>): string {
+function context(target: PromptTarget | undefined, facts: Array<string | undefined>): string {
+  if (!target) {
+    return bullets(facts);
+  }
+
   if (target.kind === "prompt") {
     return `${bullets(facts)}\n\nTask:\n\n${target.text.trim()}`;
   }
@@ -159,11 +163,12 @@ export function buildInteractivePrompt({
   branch,
   prBaseBranch,
 }: InteractivePromptInput): string {
+  const instructions = target
+    ? "Read the repository's guidance and the spec, then wait for the user to tell you what to do. The user drives this session."
+    : "Read the repository's guidance, then wait for the user to tell you what to do. The user drives this session.";
+
   return compose([
     ["Context", context(target, [inWorktree(branch), `PR base: \`${prBaseBranch}\``])],
-    [
-      "Instructions",
-      "Read the repository's guidance and the spec, then wait for the user to tell you what to do. The user drives this session.",
-    ],
+    ["Instructions", instructions],
   ]);
 }
