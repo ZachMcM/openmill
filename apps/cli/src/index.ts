@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import * as p from "@clack/prompts";
 import {
   CONFIG_KEYS,
   JOB_STATES,
@@ -22,7 +23,8 @@ import { update } from "./update.ts";
 import { promptCommand, repoQuery } from "./prompt-cmd.ts";
 import { table, unwrap } from "./output.ts";
 import { resolveTargetInput } from "./target.ts";
-import { fail, spin, state } from "./ui.ts";
+import { answer, Cancelled, fail, spin, state } from "./ui.ts";
+import { resolveJob } from "./job-picker.ts";
 import { formatJobs, listQuery } from "./jobs.ts";
 import { watch } from "./watch.ts";
 
@@ -147,10 +149,17 @@ listCommand("watch", "list jobs and keep the list updated as they change").actio
 program
   .command("show")
   .description("show a job and its T3 Code thread")
-  .argument("<id>")
-  .action(async (id: string) => {
+  .argument("[id]")
+  .action(async (id: string | undefined) => {
+    const resolved = await resolveJob(id, "show");
+
+    if (!resolved) {
+      return;
+    }
+
+    const { client, job: ref } = resolved;
     const job = await unwrap(
-      (await connect()).jobs[":id"].$get({ param: { id }, query: { repo: process.cwd() } }),
+      client.jobs[":id"].$get({ param: { id: ref.id }, query: { repo: ref.repo } }),
     );
     const targetLabel =
       job.targetKind === "none" ? "interactive" : `${job.targetKind}: ${job.targetRef ?? ""}`;
@@ -181,23 +190,54 @@ program
 program
   .command("open")
   .description("open a job's T3 Code thread")
-  .argument("<id>")
-  .action(async (id: string) => {
+  .argument("[id]")
+  .action(async (id: string | undefined) => {
+    const resolved = await resolveJob(id, "open");
+
+    if (!resolved) {
+      return;
+    }
+
+    const { client, job } = resolved;
+
     await unwrap(
-      (await connect()).jobs[":id"].open.$post({ param: { id }, query: { repo: process.cwd() } }),
+      client.jobs[":id"].open.$post({ param: { id: job.id }, query: { repo: job.repo } }),
     );
   });
 
 program
   .command("cancel")
   .description("cancel a job")
-  .argument("<id>")
-  .action(async (id: string) => {
+  .argument("[id]")
+  .action(async (id: string | undefined) => {
+    const resolved = await resolveJob(id, "cancel");
+
+    if (!resolved) {
+      return;
+    }
+
+    const { client, job } = resolved;
+
+    if (job.state === "running") {
+      const ok = answer(
+        await p.confirm({
+          message: `${job.id} is currently running. Cancel it?`,
+          initialValue: false,
+        }),
+      );
+
+      if (!ok) {
+        p.cancel("Cancelled");
+
+        return;
+      }
+    }
+
     const result = await unwrap(
-      (await connect()).jobs[":id"].cancel.$post({ param: { id }, query: { repo: process.cwd() } }),
+      client.jobs[":id"].cancel.$post({ param: { id: job.id }, query: { repo: job.repo } }),
     );
 
-    console.log(`${pc.bold(id)} is ${state(result.state)}`);
+    console.log(`${pc.bold(job.id)} is ${state(result.state)}`);
 
     if (result.stillRunning) {
       console.log(
@@ -213,16 +253,20 @@ program
   .description(
     "resume a failed job's thread, approve an awaiting_push job's changes, or retry a needs_input job's follow-ups",
   )
-  .argument("<id>")
-  .action(async (id: string) => {
+  .argument("[id]")
+  .action(async (id: string | undefined) => {
+    const resolved = await resolveJob(id, "requeue");
+
+    if (!resolved) {
+      return;
+    }
+
+    const { client, job } = resolved;
     const result = await unwrap(
-      (await connect()).jobs[":id"].requeue.$post({
-        param: { id },
-        query: { repo: process.cwd() },
-      }),
+      client.jobs[":id"].requeue.$post({ param: { id: job.id }, query: { repo: job.repo } }),
     );
 
-    console.log(`${pc.bold(id)} is ${state(result.state)}`);
+    console.log(`${pc.bold(job.id)} is ${state(result.state)}`);
   });
 
 const config = program.command("config").description("read and write config.json");
@@ -379,6 +423,11 @@ program
 try {
   await program.parseAsync();
 } catch (error) {
-  fail((error as Error).message);
+  if (error instanceof Cancelled) {
+    p.cancel("Cancelled");
+  } else {
+    fail((error as Error).message);
+  }
+
   process.exitCode = 1;
 }

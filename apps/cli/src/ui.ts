@@ -58,3 +58,7 @@ export function answer<T>(value: T): Exclude<T, symbol> {
 
   return value as Exclude<T, symbol>;
 }
+
+export function isInteractive(): boolean {
+  return Boolean(process.stdin.isTTY && process.stdout.isTTY);
+}
