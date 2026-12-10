@@ -1,7 +1,7 @@
 import { fastLaneInterval } from "@openmill/core";
 import type { Job } from "@openmill/db";
 import { z } from "zod";
-import { classifyResponse, ssoMessage } from "./github-limits.ts";
+import { classifyResponse, ssoMessage, type GitHubPause } from "./github-limits.ts";
 import type { PrRef } from "./pr-query.ts";
 
 const REQUEST_TIMEOUT = 5_000;
@@ -20,6 +20,7 @@ export interface FastLaneOptions {
   targets: () => LaneTarget[];
   check: (job: Job, mergeable?: boolean | null) => void;
   token: (host: string) => Promise<string>;
+  pause: GitHubPause;
   log: (message: string) => void;
   debug: (message: string) => void;
 }
@@ -43,7 +44,6 @@ export class FastLane {
   private timer: NodeJS.Timeout | undefined;
   private ticking: Promise<void> | undefined;
   private closed = false;
-  private pausedUntil = 0;
   private readonly etags = new Map<string, string>();
   private readonly heads = new Map<number, string>();
   private readonly tokens = new Map<string, Promise<string>>();
@@ -74,7 +74,7 @@ export class FastLane {
 
       const delay = Math.max(
         fastLaneInterval(requests.length) * 1000,
-        this.pausedUntil - Date.now(),
+        this.options.pause.until - Date.now(),
       );
 
       this.timer = setTimeout(() => {
@@ -128,7 +128,7 @@ export class FastLane {
 
     await Promise.all(
       Array.from({ length: Math.min(CONCURRENCY, queue.length) }, async () => {
-        while (Date.now() >= this.pausedUntil) {
+        while (!this.options.pause.active()) {
           const next = queue.shift();
 
           if (!next) {
@@ -211,23 +211,14 @@ export class FastLane {
         break;
       case "primary":
       case "secondary":
-        this.pause(limit.until, `GitHub ${limit.kind} rate limit (${status})`);
+        this.options.pause.extend(
+          limit.until,
+          `GitHub ${limit.kind} rate limit (${status} from REST)`,
+        );
         break;
       case "forbidden":
         this.options.debug(`PR fast lane got ${status} from ${url}`);
         break;
-    }
-  }
-
-  private pause(until: number, why: string): void {
-    const running = Date.now() >= this.pausedUntil;
-
-    this.pausedUntil = Math.max(this.pausedUntil, until);
-
-    if (running) {
-      this.options.log(
-        `PR fast lane paused until ${new Date(this.pausedUntil).toISOString()}: ${why}`,
-      );
     }
   }
 

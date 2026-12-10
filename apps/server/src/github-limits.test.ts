@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { DEFAULT_PAUSE, classifyError, classifyResponse } from "./github-limits.ts";
+import { describe, expect, it, vi } from "vitest";
+import { DEFAULT_PAUSE, GitHubPause, classifyError, classifyResponse } from "./github-limits.ts";
 
 const NOW = Date.parse("2026-12-09T12:00:00Z");
 
@@ -120,5 +120,32 @@ describe("classifyError", () => {
         "gh api graphql failed: GraphQL: Could not resolve to a PullRequest with the number of 429.",
       ),
     ).toBeUndefined();
+  });
+});
+
+describe("GitHubPause", () => {
+  it("keeps the latest deadline and logs once per pause", () => {
+    const log = vi.fn<(message: string) => void>();
+    const pause = new GitHubPause(log);
+    const now = Date.now();
+
+    pause.extend(now + 60_000, "secondary");
+    pause.extend(now + 30_000, "shorter");
+    pause.extend(now + 3_600_000, "primary");
+
+    expect(pause.until).toBe(now + 3_600_000);
+    expect(pause.active(now + 3_599_999)).toBe(true);
+    expect(pause.active(now + 3_600_000)).toBe(false);
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a deadline that has already passed", () => {
+    const log = vi.fn<(message: string) => void>();
+    const pause = new GitHubPause(log);
+
+    pause.extend(Date.now() - 1_000, "stale reset");
+
+    expect(pause.active()).toBe(false);
+    expect(log).not.toHaveBeenCalled();
   });
 });

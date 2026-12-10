@@ -22,7 +22,7 @@ import {
   type Job,
 } from "@openmill/db";
 import { FastLane, type LaneTarget } from "./fast-lane.ts";
-import { DEFAULT_PAUSE, classifyError, ssoMessage } from "./github-limits.ts";
+import { DEFAULT_PAUSE, GitHubPause, classifyError, ssoMessage } from "./github-limits.ts";
 import type { GitHub } from "./github.ts";
 import {
   appendPage,
@@ -36,6 +36,8 @@ import {
 const LOW_BUDGET = 0.1;
 const SAFETY_NET_INTERVAL = 120_000;
 const CHECK_WINDOW = 2_000;
+
+class PausedError extends Error {}
 
 interface Target {
   job: Job;
@@ -55,20 +57,22 @@ export interface WatcherOptions {
 export class PrWatcher {
   private timer: NodeJS.Timeout | undefined;
   private polling: Promise<void> | undefined;
-  private waitUntil = 0;
   private closed = false;
   private readonly fetchedAt = new Map<number, number>();
   private readonly trailing = new Map<number, NodeJS.Timeout>();
   private readonly fetching = new Set<Promise<void>>();
   private readonly lane: FastLane;
+  private readonly pause: GitHubPause;
   private readonly options: WatcherOptions;
 
   constructor(options: WatcherOptions) {
     this.options = options;
+    this.pause = new GitHubPause(options.log);
     this.lane = new FastLane({
       targets: () => this.laneTargets(),
       check: (job, mergeable) => this.check(job, mergeable),
       token: (host) => options.github.token(host),
+      pause: this.pause,
       log: options.log,
       debug: options.debug,
     });
@@ -96,7 +100,7 @@ export class PrWatcher {
       return;
     }
 
-    const delay = Math.max(SAFETY_NET_INTERVAL, this.waitUntil - Date.now());
+    const delay = Math.max(SAFETY_NET_INTERVAL, this.pause.until - Date.now());
 
     this.timer = setTimeout(() => this.poll(), delay);
   }
@@ -147,7 +151,7 @@ export class PrWatcher {
   private fetch(job: Job): void {
     const ref = job.prUrl ? parsePrUrl(job.prUrl) : undefined;
 
-    if (!ref || Date.now() < this.waitUntil) {
+    if (!ref || this.pause.active()) {
       return;
     }
 
@@ -210,12 +214,11 @@ export class PrWatcher {
   }
 
   private async pollRepo(targets: Target[]): Promise<Map<number, PrObservation>> {
-    const { github } = this.options;
     const [first] = targets as [Target, ...Target[]];
     const { host, owner, name } = first.ref;
     const cwd = first.job.repoPath;
     const response = parseWatchResponse(
-      await github.graphql(cwd, host, watchQuery(targets.map(({ ref }) => ref.number)), {
+      await this.graphql(cwd, host, watchQuery(targets.map(({ ref }) => ref.number)), {
         owner,
         name,
       }),
@@ -223,7 +226,7 @@ export class PrWatcher {
     const { limit, remaining, resetAt } = response.rateLimit;
 
     if (remaining < limit * LOW_BUDGET) {
-      this.waitFor(resetAt, `${remaining} of ${limit} GitHub GraphQL points left`);
+      this.pause.extend(resetAt.getTime(), `${remaining} of ${limit} GitHub GraphQL points left`);
     }
 
     const observations = new Map<number, PrObservation>();
@@ -239,7 +242,7 @@ export class PrWatcher {
       const pages = [...pr.more];
 
       for (let page = pages.shift(); page; page = pages.shift()) {
-        const json = await github.graphql(cwd, host, pageQuery(page.connection), {
+        const json = await this.graphql(cwd, host, pageQuery(page.connection), {
           owner,
           name,
           number: ref.number,
@@ -259,8 +262,30 @@ export class PrWatcher {
     return observations;
   }
 
+  private graphql(
+    cwd: string,
+    host: string,
+    query: string,
+    variables: Record<string, string | number>,
+  ): Promise<unknown> {
+    if (this.pause.active()) {
+      const until = new Date(this.pause.until).toISOString();
+
+      return Promise.reject(new PausedError(`GitHub requests are paused until ${until}`));
+    }
+
+    return this.options.github.graphql(cwd, host, query, variables);
+  }
+
   private async repoFailed(repo: string, targets: Target[], error: unknown): Promise<void> {
     const { job, ref } = targets[0] as Target;
+
+    if (error instanceof PausedError) {
+      this.options.debug(`PR watcher skipped ${repo}: ${error.message}`);
+
+      return;
+    }
+
     const limit = classifyError(String(error));
 
     if (limit?.kind === "sso") {
@@ -276,7 +301,7 @@ export class PrWatcher {
     }
 
     if (limit.kind === "secondary") {
-      this.waitFor(new Date(Date.now() + DEFAULT_PAUSE), "GitHub secondary rate limit");
+      this.pause.extend(Date.now() + DEFAULT_PAUSE, "GitHub secondary rate limit");
 
       return;
     }
@@ -285,12 +310,7 @@ export class PrWatcher {
       .graphqlResetAt(job.repoPath, ref.host)
       .catch(() => new Date(Date.now() + 60 * 60 * 1000));
 
-    this.waitFor(resetAt, "GitHub rate limited the watcher");
-  }
-
-  private waitFor(resetAt: Date, why: string): void {
-    this.waitUntil = Math.max(this.waitUntil, resetAt.getTime());
-    this.options.log(`PR watcher waiting until ${resetAt.toISOString()}: ${why}`);
+    this.pause.extend(resetAt.getTime(), "GitHub rate limited the watcher");
   }
 
   private record(job: Job, snapshot: PrSnapshot): PrObservation | undefined {
