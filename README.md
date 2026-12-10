@@ -18,13 +18,13 @@ Requires macOS or Linux, Node 24 or later, `git`, the GitHub CLI (`gh`) signed i
 `gh auth login`, and T3 Code (`t3`).
 
 ```sh
-curl -fsSL https://github.com/ZachMcM/openmill/releases/latest/download/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ZachMcM/openmill/main/install.sh | sh
 ```
 
 To track prereleases (`-rc.<n>`), pass `--prerelease`:
 
 ```sh
-curl -fsSL https://github.com/ZachMcM/openmill/releases/latest/download/install.sh | sh -s -- --prerelease
+curl -fsSL https://raw.githubusercontent.com/ZachMcM/openmill/main/install.sh | sh -s -- --prerelease
 ```
 
 The first install runs `openmill install`, a setup wizard that picks your default T3 Code provider,
