@@ -125,8 +125,11 @@ function detectToken() {
   }
 }
 
-async function fetchJson(url, headers) {
+async function fetchJson(url, headers, notFoundMessage) {
   const res = await fetch(url, { headers });
+  if (res.status === 404 && notFoundMessage) {
+    throw new Error(notFoundMessage);
+  }
   if (!res.ok) {
     const detail = res.status === 403 ? " (rate limited? set GITHUB_TOKEN or run `gh auth login`)" : "";
     throw new Error(`GitHub API request failed (${res.status}) for ${url}${detail}`);
@@ -171,6 +174,7 @@ async function main() {
     release = await fetchJson(
       `https://api.github.com/repos/${repo}/releases/latest`,
       apiHeaders,
+      `${repo} has no stable release published yet. Rerun with --prerelease to install the latest release candidate, or --version <tag> to install a specific release.`,
     );
   }
 
@@ -252,33 +256,47 @@ main().catch((err) => {
 });
 '
 
+setup_complete() {
+  OPENMILL_CONFIG="$OPENMILL_HOME/config.json" node -e '
+try {
+  const config = JSON.parse(require("node:fs").readFileSync(process.env.OPENMILL_CONFIG, "utf8"));
+  process.exit(config.setupComplete === true ? 0 : 1);
+} catch {
+  process.exit(1);
+}
+'
+}
+
 if [ -f "$TMPDIR_WORK/already_installed" ]; then
-  exit 0
-fi
+  if setup_complete; then
+    exit 0
+  fi
+  printf 'Setup did not finish last time. Resuming openmill install.\n'
+else
+  VERSION="$(cat "$TMPDIR_WORK/version")"
+  mkdir -p "$OPENMILL_HOME/versions" "$OPENMILL_HOME/bin"
 
-VERSION="$(cat "$TMPDIR_WORK/version")"
-mkdir -p "$OPENMILL_HOME/versions" "$OPENMILL_HOME/bin"
+  STAGING_DIR="$OPENMILL_HOME/versions/.tmp-$VERSION-$$"
+  mkdir -p "$STAGING_DIR"
+  tar -xzf "$TMPDIR_WORK/openmill.tar.gz" -C "$STAGING_DIR"
+  chmod +x "$STAGING_DIR/dist/bin/openmill.mjs"
 
-STAGING_DIR="$OPENMILL_HOME/versions/.tmp-$VERSION-$$"
-mkdir -p "$STAGING_DIR"
-tar -xzf "$TMPDIR_WORK/openmill.tar.gz" -C "$STAGING_DIR"
-chmod +x "$STAGING_DIR/dist/bin/openmill.mjs"
+  rm -rf "$OPENMILL_HOME/versions/$VERSION"
+  mv "$STAGING_DIR" "$OPENMILL_HOME/versions/$VERSION"
+  STAGING_DIR=""
 
-rm -rf "$OPENMILL_HOME/versions/$VERSION"
-mv "$STAGING_DIR" "$OPENMILL_HOME/versions/$VERSION"
-STAGING_DIR=""
+  ln -sfn "$OPENMILL_HOME/versions/$VERSION" "$OPENMILL_HOME/current"
+  ln -sfn "$OPENMILL_HOME/current/dist/bin/openmill.mjs" "$OPENMILL_HOME/bin/openmill"
 
-ln -sfn "$OPENMILL_HOME/versions/$VERSION" "$OPENMILL_HOME/current"
-ln -sfn "$OPENMILL_HOME/current/dist/bin/openmill.mjs" "$OPENMILL_HOME/bin/openmill"
+  LOCAL_BIN="$HOME/.local/bin"
+  if [ -d "$LOCAL_BIN" ] || case ":$PATH:" in *":$LOCAL_BIN:"*) true ;; *) false ;; esac; then
+    mkdir -p "$LOCAL_BIN"
+    ln -sfn "$OPENMILL_HOME/bin/openmill" "$LOCAL_BIN/openmill"
+  fi
 
-LOCAL_BIN="$HOME/.local/bin"
-if [ -d "$LOCAL_BIN" ] || case ":$PATH:" in *":$LOCAL_BIN:"*) true ;; *) false ;; esac; then
-  mkdir -p "$LOCAL_BIN"
-  ln -sfn "$OPENMILL_HOME/bin/openmill" "$LOCAL_BIN/openmill"
-fi
-
-if ! command -v openmill >/dev/null 2>&1; then
-  printf '\nAdd openmill to your PATH:\n  export PATH="%s/bin:$PATH"\n\n' "$OPENMILL_HOME"
+  if ! command -v openmill >/dev/null 2>&1; then
+    printf '\nAdd openmill to your PATH:\n  export PATH="%s/bin:$PATH"\n\n' "$OPENMILL_HOME"
+  fi
 fi
 
 if [ "$YES" = "1" ]; then

@@ -73,7 +73,7 @@ async function checkPrerequisites(): Promise<void> {
 
 async function promptConfig(path: string, current: Config): Promise<SkillInstallConfig> {
   const provider = await promptProvider(current.provider);
-  const model = await promptModel(current.model, provider);
+  const model = await promptModel(current.model, { required: provider !== undefined });
   const effort = await promptEffort(current.effort);
   const concurrency = answer(
     await p.text({

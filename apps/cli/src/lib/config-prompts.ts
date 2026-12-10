@@ -101,18 +101,22 @@ export async function promptProvider(
   ).trim();
 }
 
+export const MODEL_REQUIRED =
+  "t3 thread start only passes the provider and effort along with a model, so a provider needs a model.";
+
 export async function promptModel(
   current?: string,
-  provider?: string,
-  { blank = "uses the T3 Code project default" }: { blank?: string } = {},
+  {
+    required = false,
+    blank = "uses the T3 Code project default",
+  }: { required?: boolean; blank?: string } = {},
 ): Promise<string | undefined> {
   const model = answer(
     await p.text({
       message: "Default model",
-      placeholder: provider
-        ? `required by t3 thread start for provider and effort flags (blank ${blank})`
-        : `blank ${blank}`,
+      placeholder: required ? "required with a provider" : `blank ${blank}`,
       initialValue: current ?? "",
+      validate: (input = "") => (required && input.trim() === "" ? MODEL_REQUIRED : undefined),
     }),
   ).trim();
 

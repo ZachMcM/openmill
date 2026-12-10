@@ -1,0 +1,201 @@
+import { existsSync } from "node:fs";
+import { resolvePaths, type Config, type Paths } from "@openmill/core";
+import { readConfig } from "@openmill/server/config";
+import { Command } from "commander";
+import pc from "picocolors";
+import { localClient, serverStatus } from "../lib/connect.ts";
+import { targetSkillDir } from "../lib/skills.ts";
+import { hasCommand, run } from "../lib/system.ts";
+import { meetsNodeVersion, MIN_NODE_MAJOR } from "../lib/versions.ts";
+
+type Level = "pass" | "info" | "warn" | "fail";
+
+interface Check {
+  level: Level;
+  label: string;
+  detail?: string;
+}
+
+const MARKS: Record<Level, string> = {
+  pass: pc.green("✓"),
+  info: pc.dim("·"),
+  warn: pc.yellow("!"),
+  fail: pc.red("✗"),
+};
+
+function checkNode(): Check[] {
+  const version = process.versions.node;
+
+  return [
+    meetsNodeVersion(version)
+      ? { level: "pass", label: "Node.js", detail: `v${version}` }
+      : {
+          level: "fail",
+          label: "Node.js",
+          detail: `v${version}, needs ${MIN_NODE_MAJOR} or later`,
+        },
+  ];
+}
+
+async function checkGit(): Promise<Check[]> {
+  if (!(await hasCommand("git"))) {
+    return [{ level: "fail", label: "git", detail: "not found on PATH" }];
+  }
+
+  const checks: Check[] = [{ level: "pass", label: "git" }];
+
+  if ((await run("git", ["rev-parse", "--show-toplevel"])).ok) {
+    const origin = await run("git", ["remote", "get-url", "origin"]);
+
+    checks.push(
+      origin.ok
+        ? { level: "pass", label: "git origin", detail: origin.stdout.trim() }
+        : {
+            level: "warn",
+            label: "git origin",
+            detail: "this repo has no origin remote, so openmill can't push its branches",
+          },
+    );
+  }
+
+  return checks;
+}
+
+async function checkGh(): Promise<Check[]> {
+  if (!(await hasCommand("gh"))) {
+    return [{ level: "fail", label: "gh", detail: "not found on PATH" }];
+  }
+
+  return [
+    (await run("gh", ["auth", "status"])).ok
+      ? { level: "pass", label: "gh", detail: "signed in" }
+      : { level: "fail", label: "gh", detail: "not signed in, run gh auth login" },
+  ];
+}
+
+async function checkT3(): Promise<Check[]> {
+  const result = await run("t3", ["--version"]);
+
+  return [
+    result.ok
+      ? { level: "pass", label: "t3", detail: result.stdout.trim() }
+      : { level: "fail", label: "t3", detail: "not found on PATH or not responding to --version" },
+  ];
+}
+
+async function loadConfig(paths: Paths): Promise<{ config?: Config; checks: Check[] }> {
+  let config: Config;
+
+  try {
+    config = await readConfig(paths.config);
+  } catch (error) {
+    return {
+      checks: [
+        { level: "fail", label: "config", detail: `${paths.config}: ${(error as Error).message}` },
+      ],
+    };
+  }
+
+  const checks: Check[] = [
+    config.setupComplete
+      ? { level: "pass", label: "config", detail: paths.config }
+      : { level: "warn", label: "config", detail: "setup isn't complete, run openmill install" },
+  ];
+
+  if (config.provider !== undefined && config.model === undefined) {
+    checks.push({
+      level: "warn",
+      label: "provider",
+      detail: `${config.provider} has no model, so jobs use the T3 Code project default; set model`,
+    });
+  }
+
+  return { config, checks };
+}
+
+function checkSkill(config: Config | undefined): Check[] {
+  const targets = config?.skills?.targets ?? [];
+
+  if (targets.length === 0) {
+    return [
+      { level: "warn", label: "openmill-verify skill", detail: "not installed for any agent" },
+    ];
+  }
+
+  const missing = targets.filter((target) => !existsSync(targetSkillDir(target)));
+
+  return [
+    missing.length === 0
+      ? { level: "pass", label: "openmill-verify skill", detail: targets.join(", ") }
+      : {
+          level: "warn",
+          label: "openmill-verify skill",
+          detail: `missing for ${missing.join(", ")}, run openmill install`,
+        },
+  ];
+}
+
+async function checkMacosNotifier(paths: Paths): Promise<Check[]> {
+  if (process.platform !== "darwin") {
+    return [];
+  }
+
+  if (existsSync(paths.notifierApp)) {
+    return [{ level: "pass", label: "Openmill.app", detail: paths.notifierApp }];
+  }
+
+  return [
+    {
+      level: "warn",
+      label: "Openmill.app",
+      detail: (await hasCommand("swiftc"))
+        ? "not built, run openmill install"
+        : "not built, install Xcode Command Line Tools (xcode-select --install)",
+    },
+  ];
+}
+
+async function checkServer(paths: Paths): Promise<Check[]> {
+  const status = await serverStatus(localClient());
+  const server: Check = status
+    ? { level: "pass", label: "server", detail: `running ${status.version} (pid ${status.pid})` }
+    : { level: "info", label: "server", detail: "not running, starts on the next command" };
+
+  return [
+    server,
+    { level: "info", label: "socket", detail: paths.socket },
+    { level: "info", label: "log", detail: paths.log },
+  ];
+}
+
+function print({ level, label, detail }: Check): void {
+  console.log(`${MARKS[level]} ${label}${detail ? pc.dim(` ${detail}`) : ""}`);
+}
+
+async function doctor(): Promise<void> {
+  const paths = resolvePaths();
+  const { config, checks: configChecks } = await loadConfig(paths);
+  const groups = await Promise.all([
+    checkNode(),
+    checkGit(),
+    checkGh(),
+    checkT3(),
+    configChecks,
+    checkSkill(config),
+    checkMacosNotifier(paths),
+    checkServer(paths),
+  ]);
+  const checks = groups.flat();
+
+  checks.forEach(print);
+
+  if (checks.some((check) => check.level === "fail")) {
+    process.exitCode = 1;
+  }
+}
+
+export function doctorCommand(): Command {
+  return new Command("doctor")
+    .description("check prerequisites, config, and server status")
+    .action(doctor);
+}

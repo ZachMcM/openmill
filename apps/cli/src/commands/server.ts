@@ -1,3 +1,4 @@
+import { resolvePaths } from "@openmill/core";
 import { runServerForeground } from "@openmill/server";
 import type { Client } from "@openmill/server/client";
 import { Command } from "commander";
@@ -33,6 +34,7 @@ export function serverCommand(): Command {
     console.log(
       `${pc.green("running")} ${status.version} (pid ${status.pid}), ${status.running} running jobs, ${status.queued} queued`,
     );
+    console.log(pc.dim(`socket ${resolvePaths().socket}`));
   });
 
   server.command("stop").action(async () => {

@@ -16,6 +16,7 @@ const CLEAR_SCREEN = "\x1b[H\x1b[2J";
 const REFRESH_MS = 30_000;
 const MIN_BACKOFF_MS = 500;
 const MAX_BACKOFF_MS = 5_000;
+const QUIT_KEYS = new Set(["q", "\x03"]);
 
 function isConnectionError(error: unknown): boolean {
   return error instanceof Error && "code" in error;
@@ -26,7 +27,13 @@ async function watch(options: ListOptions): Promise<void> {
   const controller = new AbortController();
   const { signal } = controller;
   const stop = () => controller.abort();
+  const onKey = (key: Buffer) => {
+    if (QUIT_KEYS.has(key.toString())) {
+      stop();
+    }
+  };
   const tty = process.stdout.isTTY;
+  const rawInput = process.stdin.isTTY;
   let latest: JobList | undefined;
   let status = "";
 
@@ -35,7 +42,7 @@ async function watch(options: ListOptions): Promise<void> {
       return;
     }
 
-    const footer = pc.dim(status || "watching for changes, ctrl-c to exit");
+    const footer = pc.dim(status || "watching for changes, q or ctrl-c to exit");
 
     process.stdout.write(`${tty ? CLEAR_SCREEN : ""}${formatJobs(latest)}\n${tty ? footer : ""}\n`);
   };
@@ -43,6 +50,12 @@ async function watch(options: ListOptions): Promise<void> {
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
   process.stdout.on("resize", render);
+
+  if (rawInput) {
+    process.stdin.setRawMode(true);
+    process.stdin.on("data", onKey);
+    process.stdin.resume();
+  }
 
   const refresh = tty ? setInterval(render, REFRESH_MS) : undefined;
   let backoff = MIN_BACKOFF_MS;
@@ -84,6 +97,12 @@ async function watch(options: ListOptions): Promise<void> {
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
     process.stdout.off("resize", render);
+
+    if (rawInput) {
+      process.stdin.off("data", onKey);
+      process.stdin.setRawMode(false);
+      process.stdin.pause();
+    }
   }
 }
 

@@ -15,6 +15,7 @@ import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import {
   configValidator,
+  MODEL_REQUIRED,
   pickScope,
   promptEffort,
   promptModel,
@@ -156,11 +157,10 @@ async function promptValue(snapshot: Snapshot, key: Key): Promise<string | undef
         inRepo ? { reset: { label: `Inherit global (${globalLabel})` } } : {},
       );
     case "model":
-      return promptModel(
-        text(explicit),
-        text(keyState(snapshot, "provider").value),
-        inRepo ? { blank: `inherits global (${globalLabel})` } : {},
-      );
+      return promptModel(text(explicit), {
+        required: keyState(snapshot, "provider").value !== undefined && inherited === undefined,
+        ...(inRepo ? { blank: `inherits global (${globalLabel})` } : {}),
+      });
     case "effort":
       return promptEffort(text(value), { reset });
     case "review_push":
@@ -214,7 +214,38 @@ async function saveKey(
 
   p.log.success(`${key}: ${currentValue(snapshot, key)}`);
 
+  if (hasProviderWithoutModel(snapshot)) {
+    p.log.warn(`${MODEL_REQUIRED} Jobs use the T3 Code project default until you set one.`);
+  }
+
   return snapshot;
+}
+
+function hasProviderWithoutModel(snapshot: Snapshot): boolean {
+  return (
+    keyState(snapshot, "provider").value !== undefined &&
+    keyState(snapshot, "model").value === undefined
+  );
+}
+
+async function saveEdit(
+  client: Client,
+  scope: Scope,
+  snapshot: Snapshot,
+  key: Key,
+): Promise<Snapshot> {
+  const value = await promptValue(snapshot, key);
+
+  if (
+    key === "provider" &&
+    value !== undefined &&
+    keyState(snapshot, "model").value === undefined
+  ) {
+    p.log.info(MODEL_REQUIRED);
+    await saveKey(client, scope, "model", await promptModel(undefined, { required: true }));
+  }
+
+  return saveKey(client, scope, key, value);
 }
 
 function scopedKey(scope: Scope, key: string): Key {
@@ -246,7 +277,7 @@ export async function editKeys(client: Client, scope: Scope): Promise<void> {
       break;
     }
 
-    snapshot = await saveKey(client, scope, key, await promptValue(snapshot, key));
+    snapshot = await saveEdit(client, scope, snapshot, key);
     last = key;
   }
 
@@ -257,7 +288,7 @@ export async function editKey(client: Client, scope: Scope, key: string): Promis
   const configKey = scopedKey(scope, key);
   const snapshot = await fetchConfig(client, scope);
 
-  await saveKey(client, scope, configKey, await promptValue(snapshot, configKey));
+  await saveEdit(client, scope, snapshot, configKey);
   p.outro("Saved");
 }
 
