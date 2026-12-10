@@ -139,7 +139,11 @@ function tildify(path: string): string {
   return path.startsWith(home) ? `~${path.slice(home.length)}` : path;
 }
 
-export async function pickScope(repoFlag?: string): Promise<Scope> {
+export function scopeQuery(scope: Scope): { repo?: string } {
+  return scope.scope === "repo" ? { repo: scope.repo } : {};
+}
+
+export async function pickScope(repoFlag?: string, message = "Which config?"): Promise<Scope> {
   if (repoFlag !== undefined) {
     return { scope: "repo", repo: resolve(repoFlag) };
   }
@@ -154,7 +158,7 @@ export async function pickScope(repoFlag?: string): Promise<Scope> {
 
   return answer(
     await p.select<Scope>({
-      message: "Which config?",
+      message,
       options: [
         { value: { scope: "global" }, label: `Global (${tildify(resolvePaths().config)})` },
         { value: { scope: "repo", repo }, label: `This repo (${basename(repo)})`, hint: repo },
