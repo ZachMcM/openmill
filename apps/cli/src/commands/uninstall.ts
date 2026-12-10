@@ -47,9 +47,16 @@ async function uninstall(options: UninstallOptions): Promise<void> {
 
     const { skills } = await readConfig(paths.config);
 
-    await step("Removing the verify skill", async () => {
-      await uninstallVerifySkill({ targets: skills?.targets ?? SKILL_TARGETS });
+    let conflicts: string[] = [];
+
+    await step("Removing the openmill-verify skill", async () => {
+      conflicts = await uninstallVerifySkill({ targets: skills?.targets ?? SKILL_TARGETS });
     });
+
+    for (const path of conflicts) {
+      p.log.warn(`Kept ${path}: openmill didn't create it.`);
+    }
+
     await rm(paths.notifierApp, { recursive: true, force: true });
     await rm(paths.notifierAppHash, { force: true });
     await step("Removing the openmill launcher", async () => {
@@ -84,7 +91,7 @@ async function uninstall(options: UninstallOptions): Promise<void> {
 
 export function uninstallCommand(): Command {
   return new Command("uninstall")
-    .description("remove the verify skill, the notifier app, and the openmill launcher")
+    .description("remove the openmill-verify skill, the notifier app, and the openmill launcher")
     .option("--purge", "also delete the openmill home directory", false)
     .option("-y, --yes", "don't ask before deleting", false)
     .action(uninstall);

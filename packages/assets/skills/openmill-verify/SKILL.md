@@ -1,5 +1,5 @@
 ---
-name: verify
+name: openmill-verify
 description: Verify a diff before committing by running two independent read-only subagents in parallel, one strictly checking correctness and regressions and one strictly checking simplicity, readability, and anti-patterns.
 ---
 

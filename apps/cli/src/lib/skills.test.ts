@@ -13,7 +13,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  MANAGED_MARKER,
   canonicalSkillsDir,
+  detectSkillTargets,
   installVerifySkill,
   targetSkillDir,
   uninstallVerifySkill,
@@ -41,14 +43,15 @@ function skillText(dir: string): string {
 
 describe("installVerifySkill", () => {
   it("copies the skill to ~/.agents/skills and links each target to it", async () => {
-    const result = await installVerifySkill({
+    const { targets: result } = await installVerifySkill({
       method: "symlink",
       targets: ALL,
       homeDir: home,
       sourceDir: source,
     });
-    const canonical = join(canonicalSkillsDir(home), "verify");
+    const canonical = join(canonicalSkillsDir(home), "openmill-verify");
 
+    expect(existsSync(join(canonical, MANAGED_MARKER))).toBe(true);
     expect(result).toEqual({ claude: "installed", codex: "installed", antigravity: "installed" });
     expect(skillText(canonical)).toBe("# verify\n");
 
@@ -60,7 +63,7 @@ describe("installVerifySkill", () => {
     }
 
     expect(targetSkillDir("antigravity", home)).toBe(
-      join(home, ".gemini", "config", "skills", "verify"),
+      join(home, ".gemini", "config", "skills", "openmill-verify"),
     );
   });
 
@@ -77,6 +80,7 @@ describe("installVerifySkill", () => {
 
       expect(lstatSync(path).isDirectory()).toBe(true);
       expect(skillText(path)).toBe("# verify\n");
+      expect(existsSync(join(path, MANAGED_MARKER))).toBe(true);
     }
 
     expect(existsSync(canonicalSkillsDir(home))).toBe(false);
@@ -109,13 +113,13 @@ describe("installVerifySkill", () => {
     mkdirSync(join(home, ".gemini", "config"), { recursive: true });
     symlinkSync(agents, join(home, ".gemini", "config", "skills"), "dir");
 
-    const result = await installVerifySkill({
+    const { targets: result } = await installVerifySkill({
       method: "symlink",
       targets: ALL,
       homeDir: home,
       sourceDir: source,
     });
-    const canonical = join(agents, "verify");
+    const canonical = join(agents, "openmill-verify");
 
     expect(result.antigravity).toBe("shared");
     expect(lstatSync(canonical).isDirectory()).toBe(true);
@@ -127,7 +131,7 @@ describe("installVerifySkill", () => {
     mkdirSync(join(home, ".codex"), { recursive: true });
     symlinkSync(join(home, ".claude", "skills"), join(home, ".codex", "skills"), "dir");
 
-    const result = await installVerifySkill({
+    const { targets: result } = await installVerifySkill({
       method: "copy",
       targets: ["claude", "codex"],
       homeDir: home,
@@ -139,7 +143,92 @@ describe("installVerifySkill", () => {
   });
 });
 
+describe("installVerifySkill ownership", () => {
+  function userSkill(path: string): void {
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, "SKILL.md"), "# mine\n");
+  }
+
+  it("refuses to overwrite a skill folder the user created", async () => {
+    const claude = targetSkillDir("claude", home);
+
+    userSkill(claude);
+
+    const report = await installVerifySkill({
+      method: "copy",
+      targets: ["claude", "codex"],
+      homeDir: home,
+      sourceDir: source,
+    });
+
+    expect(report).toEqual({
+      targets: { claude: "conflict", codex: "installed" },
+      conflicts: [claude],
+    });
+    expect(skillText(claude)).toBe("# mine\n");
+  });
+
+  it("refuses to replace a link that points somewhere else", async () => {
+    const claude = targetSkillDir("claude", home);
+    const elsewhere = join(home, "mine");
+
+    userSkill(elsewhere);
+    mkdirSync(join(home, ".claude", "skills"), { recursive: true });
+    symlinkSync(elsewhere, claude, "dir");
+
+    const report = await installVerifySkill({
+      method: "symlink",
+      targets: ["claude"],
+      homeDir: home,
+      sourceDir: source,
+    });
+
+    expect(report.targets.claude).toBe("conflict");
+    expect(realpathSync(claude)).toBe(realpathSync(elsewhere));
+  });
+
+  it("leaves every target alone when the shared copy belongs to the user", async () => {
+    const canonical = join(canonicalSkillsDir(home), "openmill-verify");
+
+    userSkill(canonical);
+
+    const report = await installVerifySkill({
+      method: "symlink",
+      targets: ["claude"],
+      homeDir: home,
+      sourceDir: source,
+    });
+
+    expect(report).toEqual({ targets: { claude: "conflict" }, conflicts: [canonical] });
+    expect(skillText(canonical)).toBe("# mine\n");
+    expect(existsSync(targetSkillDir("claude", home))).toBe(false);
+  });
+});
+
+describe("detectSkillTargets", () => {
+  it("returns only agents whose config folder exists", () => {
+    expect(detectSkillTargets(home)).toEqual([]);
+
+    mkdirSync(join(home, ".codex"));
+    mkdirSync(join(home, ".gemini"));
+
+    expect(detectSkillTargets(home)).toEqual(["codex", "antigravity"]);
+  });
+});
+
 describe("uninstallVerifySkill", () => {
+  it("keeps a skill folder the user created", async () => {
+    const claude = targetSkillDir("claude", home);
+
+    mkdirSync(claude, { recursive: true });
+    writeFileSync(join(claude, "SKILL.md"), "# mine\n");
+
+    const conflicts = await uninstallVerifySkill({ targets: ["claude", "codex"], homeDir: home });
+
+    expect(conflicts).toEqual([claude]);
+    expect(skillText(claude)).toBe("# mine\n");
+  });
+
   it("removes links, copies, and the shared copy", async () => {
     await installVerifySkill({
       method: "symlink",
@@ -159,21 +248,22 @@ describe("uninstallVerifySkill", () => {
       expect(existsSync(targetSkillDir(target, home))).toBe(false);
     }
 
-    expect(existsSync(join(canonicalSkillsDir(home), "verify"))).toBe(false);
+    expect(existsSync(join(canonicalSkillsDir(home), "openmill-verify"))).toBe(false);
   });
 
-  it("leaves a verify link that points somewhere else and a shared copy it didn't link", async () => {
+  it("leaves a link that points somewhere else and a shared copy it didn't link", async () => {
     const elsewhere = join(home, "mine");
     const claude = targetSkillDir("claude", home);
 
     mkdirSync(elsewhere);
     mkdirSync(join(home, ".claude", "skills"), { recursive: true });
     symlinkSync(elsewhere, claude, "dir");
-    mkdirSync(join(canonicalSkillsDir(home), "verify"), { recursive: true });
+    mkdirSync(join(canonicalSkillsDir(home), "openmill-verify"), { recursive: true });
 
-    await uninstallVerifySkill({ targets: ["claude"], homeDir: home });
+    const conflicts = await uninstallVerifySkill({ targets: ["claude"], homeDir: home });
 
+    expect(conflicts).toEqual([claude]);
     expect(lstatSync(claude).isSymbolicLink()).toBe(true);
-    expect(existsSync(join(canonicalSkillsDir(home), "verify"))).toBe(true);
+    expect(existsSync(join(canonicalSkillsDir(home), "openmill-verify"))).toBe(true);
   });
 });
