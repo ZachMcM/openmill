@@ -40,5 +40,10 @@ Use `pnpm` across the workspace.
 - **Packaging.** Workspace packages export TypeScript source directly. Only `apps/cli` is bundled
   with `tsdown` into a standalone `dist/bin/openmill.mjs` for GitHub Releases (`install.sh`);
   static assets loaded via `import.meta.url` are copied in `apps/cli/tsdown.config.ts`.
-- **Tests and CI.** Co-locate Vitest unit tests (`*.test.ts`) beside pure modules. CI runs on
-  Ubuntu, so build paths with `node:path` and `os.tmpdir()`.
+- **Tests and CI.** Keep Vitest tests co-located (`*.test.ts`) and cross-platform (`node:path`,
+  `os.tmpdir()`, since CI runs on Ubuntu). Write tests only for pure logic with non-obvious edge
+  cases (`packages/core`, `versions.ts`, `pr-query.ts`), real SQLite migrations and round-trips
+  (`packages/db`), filesystem safety guards (`skills.ts`), and regressions for real bugs hit in
+  practice. Do not write mock-heavy unit tests for CLI wiring, thin process or shell wrappers, or
+  orchestration glue that mirror the implementation or assert mock calls; rely on the `verify`
+  skill and smoke tests for those.
