@@ -3,7 +3,7 @@ import * as p from "@clack/prompts";
 import { JOB_STATES, type JobState } from "@openmill/core";
 import { Command } from "commander";
 import pkg from "../package.json" with { type: "json" };
-import { startServer } from "@openmill/server";
+import { runServerForeground } from "@openmill/server";
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import { connect, isRunning, localClient, stopServer } from "./connect.ts";
@@ -12,7 +12,6 @@ import { install, uninstall } from "./install.ts";
 import { update } from "./update.ts";
 import { configCommand } from "./config-cmd.ts";
 import { promptCommand } from "./prompt-cmd.ts";
-import { unwrap } from "./output.ts";
 import { answer, Cancelled, fail, spin, state } from "./ui.ts";
 import { resolveJob } from "./job-picker.ts";
 import { formatJobs, listQuery } from "./jobs.ts";
@@ -65,7 +64,7 @@ function listOptions(options: { since?: string; state?: string[]; repo?: string;
 listCommand("ls", "list jobs").action(async (options) => {
   const query = listQuery(listOptions(options));
 
-  console.log(formatJobs(await unwrap((await connect()).jobs.$get({ query }))));
+  console.log(formatJobs(await (await connect()).jobs.list(query)));
 });
 
 listCommand("watch", "list jobs and keep the list updated as they change").action(
@@ -86,9 +85,7 @@ program
     }
 
     const { client, job: ref } = resolved;
-    const job = await unwrap(
-      client.jobs[":id"].$get({ param: { id: ref.id }, query: { repo: ref.repo } }),
-    );
+    const job = await client.jobs.get(ref.id, ref.repo);
     const targetLabel =
       job.targetKind === "none" ? "interactive" : `${job.targetKind}: ${job.targetRef ?? ""}`;
     const mode: Array<[string, string]> = job.interactive ? [["mode", "interactive"]] : [];
@@ -128,9 +125,7 @@ program
 
     const { client, job } = resolved;
 
-    await unwrap(
-      client.jobs[":id"].open.$post({ param: { id: job.id }, query: { repo: job.repo } }),
-    );
+    await client.jobs.open(job.id, job.repo);
   });
 
 program
@@ -161,9 +156,7 @@ program
       }
     }
 
-    const result = await unwrap(
-      client.jobs[":id"].cancel.$post({ param: { id: job.id }, query: { repo: job.repo } }),
-    );
+    const result = await client.jobs.cancel(job.id, job.repo);
 
     console.log(`${pc.bold(job.id)} is ${state(result.state)}`);
 
@@ -190,9 +183,7 @@ program
     }
 
     const { client, job } = resolved;
-    const result = await unwrap(
-      client.jobs[":id"].requeue.$post({ param: { id: job.id }, query: { repo: job.repo } }),
-    );
+    const result = await client.jobs.requeue(job.id, job.repo);
 
     console.log(`${pc.bold(job.id)} is ${state(result.state)}`);
   });
@@ -209,7 +200,7 @@ server.command("status").action(async () => {
     return;
   }
 
-  const status = await unwrap(client.status.$get());
+  const status = await client.status();
 
   console.log(
     `${pc.green("running")} ${status.version} (pid ${status.pid}), ${status.running} running jobs, ${status.queued} queued`,
@@ -231,16 +222,10 @@ server
   .command("run", { hidden: true })
   .description("run the server in the foreground")
   .action(async () => {
-    const running = await startServer({
+    await runServerForeground({
       version: pkg.version,
       log: (message) => console.error(message),
     });
-
-    for (const signal of ["SIGINT", "SIGTERM"] as const) {
-      process.on(signal, () => void running.close());
-    }
-
-    await running.closed;
   });
 
 program

@@ -1,1 +1,6 @@
-export { startServer, type RunningServer, type ServerOptions } from "./server.ts";
+export {
+  runServerForeground,
+  startServer,
+  type RunningServer,
+  type ServerOptions,
+} from "./daemon.ts";

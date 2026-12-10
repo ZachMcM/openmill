@@ -9,12 +9,11 @@ import {
   type IdSource,
   type ParsedValue,
 } from "@openmill/core";
-import type { Client } from "@openmill/server/client";
+import { ApiClientError, type Client } from "@openmill/server/client";
 import { Command, InvalidArgumentError } from "commander";
 import pc from "picocolors";
 import { configValidator, promptEffort, promptModel, promptProvider } from "./config-prompts.ts";
 import { connect } from "./connect.ts";
-import { unwrap } from "./output.ts";
 import { resolveTargetInput, type ResolvedTargetInput } from "./target.ts";
 import { answer, Cancelled, isInteractive, spin, state } from "./ui.ts";
 
@@ -53,7 +52,7 @@ function option<T>(parse: (value: string) => ParsedValue<T>) {
 }
 
 async function fetchActiveJobs(client: Client, repo: string) {
-  const { jobs } = await unwrap(client.jobs.$get({ query: { repo: resolve(repo) } }));
+  const { jobs } = await client.jobs.list({ repo: resolve(repo) });
 
   return jobs;
 }
@@ -188,11 +187,10 @@ async function promptAdd(
 
   if (options.id === undefined) {
     const resolved = resolveTargetInput(target, { prompt, interactive }, process.cwd());
-    const suggestion = await unwrap(
-      client.jobs["suggest-id"].$post({
-        json: { repo: options.repo ?? process.cwd(), target: resolved.target },
-      }),
-    );
+    const suggestion = await client.jobs.suggestId({
+      repo: options.repo ?? process.cwd(),
+      target: resolved.target,
+    });
 
     suggested = suggestion.id;
   }
@@ -219,42 +217,39 @@ async function promptAdd(
 }
 
 function submit(client: Client, resolved: ResolvedTargetInput, options: AddOptions) {
-  return client.jobs.$post({
-    json: {
-      repo: options.repo ?? process.cwd(),
-      id: resolved.id,
-      idSource: resolved.idSource,
-      target: resolved.target,
-      dependsOn: resolved.dependsOn,
-      interactive: resolved.interactive,
-      base: options.base,
-      provider: options.provider,
-      model: options.model,
-      effort: options.effort,
-      force: options.force,
-    },
+  return client.jobs.add({
+    repo: options.repo ?? process.cwd(),
+    id: resolved.id,
+    idSource: resolved.idSource,
+    target: resolved.target,
+    dependsOn: resolved.dependsOn,
+    interactive: resolved.interactive,
+    base: options.base,
+    provider: options.provider,
+    model: options.model,
+    effort: options.effort,
+    force: options.force,
   });
 }
 
 async function queue(client: Client, resolved: ResolvedTargetInput, options: AddOptions) {
   const label = resolved.id ?? fallbackIdPrefix(resolved.target.kind);
-  const res = await spin(`queuing ${label}`, () => submit(client, resolved, options));
 
-  if (res.status !== 409 || options.force) {
-    return unwrap(res);
+  try {
+    return await spin(`queuing ${label}`, () => submit(client, resolved, options));
+  } catch (error) {
+    if (!(error instanceof ApiClientError) || error.status !== 409 || options.force) {
+      throw error;
+    }
+
+    p.log.warn(error.message);
   }
-
-  const { error } = (await res.json()) as { error?: unknown };
-
-  p.log.warn(typeof error === "string" ? error : `${label} already exists`);
 
   if (!answer(await p.confirm({ message: `Re-queue ${label}?` }))) {
     throw new Cancelled();
   }
 
-  return spin(`re-queuing ${label}`, () =>
-    unwrap(submit(client, resolved, { ...options, force: true })),
-  );
+  return spin(`re-queuing ${label}`, () => submit(client, resolved, { ...options, force: true }));
 }
 
 async function addInteractively(options: AddOptions): Promise<void> {
@@ -309,7 +304,7 @@ export function addCommand(): Command {
       const resolved = resolveTargetInput(target, options, process.cwd());
       const client = await connect();
       const label = resolved.id ?? fallbackIdPrefix(resolved.target.kind);
-      const job = await spin(`queuing ${label}`, () => unwrap(submit(client, resolved, options)));
+      const job = await spin(`queuing ${label}`, () => submit(client, resolved, options));
 
       console.log(`${pc.green(job.action)} ${pc.bold(job.id)}`);
     });

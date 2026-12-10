@@ -1,19 +1,15 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
 import { resolvePaths } from "@openmill/core";
-import { createClient, type Client } from "@openmill/server/client";
+import { createClient, type Client, type ServerStatus } from "@openmill/server/client";
 import pkg from "../package.json" with { type: "json" };
 import { spin } from "./ui.ts";
 
 const TIMEOUT_MS = 10_000;
 
-type Status = Awaited<ReturnType<Awaited<ReturnType<Client["status"]["$get"]>>["json"]>>;
-
-export async function serverStatus(client: Client): Promise<Partial<Status> | undefined> {
+export async function serverStatus(client: Client): Promise<Partial<ServerStatus> | undefined> {
   try {
-    const res = await client.status.$get();
-
-    return res.ok ? await res.json() : undefined;
+    return await client.status();
   } catch {
     return undefined;
   }
@@ -38,7 +34,7 @@ async function waitFor(condition: () => Promise<boolean>, isDone = () => false):
 }
 
 export async function stopServer(client: Client): Promise<void> {
-  await client.shutdown.$post();
+  await client.shutdown();
 
   if (!(await waitFor(async () => !(await isRunning(client))))) {
     throw new Error("the openmill server didn't stop");

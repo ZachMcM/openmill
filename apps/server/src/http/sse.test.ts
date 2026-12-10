@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createSseParser, type SseMessage } from "./events.ts";
+import { createSseParser, type SseMessage } from "./sse.ts";
 
 function parseAll(chunks: string[]): SseMessage[] {
   const messages: SseMessage[] = [];

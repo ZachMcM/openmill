@@ -5,7 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./client": "./src/client.ts",
+    "./client": "./src/http/client.ts",
     "./config": "./src/config-store.ts"
   },
   "scripts": {

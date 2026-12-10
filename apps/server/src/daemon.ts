@@ -4,7 +4,7 @@ import type { Server } from "node:net";
 import { createAdaptorServer } from "@hono/node-server";
 import { resolvePaths } from "@openmill/core";
 import { openDb } from "@openmill/db";
-import { createApp } from "./app.ts";
+import { createApp } from "./http/app.ts";
 import { readConfig } from "./config-store.ts";
 import { ghCli } from "./github.ts";
 import { Mill } from "./mill.ts";
@@ -74,6 +74,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   mill.reconcile();
 
   return { closed: closed.promise, close };
+}
+
+export async function runServerForeground(options: ServerOptions): Promise<void> {
+  const server = await startServer(options);
+
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.on(signal, () => void server.close());
+  }
+
+  await server.closed;
 }
 
 async function listen(server: Server, socket: string): Promise<void> {
