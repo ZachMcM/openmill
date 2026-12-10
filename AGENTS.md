@@ -14,6 +14,19 @@ thread to a draft PR.
 | `apps/server`     | `@openmill/server` | Hono + SSE unix socket daemon, scheduler, T3 Code runner, `git`/`gh`, PR watcher, notifier |
 | `apps/cli`        | `openmill`         | Commander CLI, typed server client, SSE watch view, `install`, `update`, `uninstall`       |
 
+`apps/server/src` is split by domain: `http/` (Hono app, routes, SSE, typed client), `mill/`
+(scheduler and job lifecycle), `github/` (PR watcher and GitHub API), `runner/` (T3 Code threads),
+`notifier/` (desktop notifications), and `sys/` (process exec, `git`, events, config store), with
+`daemon.ts` wiring them together. Package exports:
+
+- `@openmill/server`: `startServer` and `runServerForeground`.
+- `@openmill/server/client`: the typed domain client (`client.<resource>.<action>`) and
+  `ApiClientError`.
+- `@openmill/server/config`: config persistence.
+
+`apps/cli/src/index.ts` only registers commands. Each command lives in `src/commands/`, and shared
+helpers live in `src/lib/`.
+
 ## Commands
 
 Use `pnpm` across the workspace.
@@ -29,9 +42,11 @@ Use `pnpm` across the workspace.
 ## Architecture notes
 
 - **Dependency direction.** `core`, `db`, and `assets` have no workspace dependencies. `core` stays
-  pure with no I/O. Only `server` opens SQLite; `cli` talks to `server` through the typed Hono
-  client (`@openmill/server/client`). Request/response schemas, SSE payload types, and path
-  helpers shared by both live in `core`.
+  pure with no disk or network I/O. Only `server` opens SQLite; `cli` talks to `server` through the
+  typed domain client (`@openmill/server/client`). Shared request/response Zod schemas, response
+  and SSE payload types (`api.ts`), and path resolution (`paths.ts`) live in `core`.
+- **File size.** `oxlint` enforces a 500-line ceiling (`max-lines`) on source files; tests are
+  exempt. Split a file by responsibility before it reaches the limit.
 - **Runtime and transport.** Node 24+ ESM. State lives under `~/.openmill` (overridden by
   `OPENMILL_HOME`, resolved via `resolvePaths()`). The daemon listens on a `0600` unix socket
   serving JSON routes and `GET /events` SSE, never TCP.
