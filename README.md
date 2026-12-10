@@ -43,13 +43,12 @@ Queue work from any supported target:
 openmill add https://linear.app/acme/issue/ENG-142/oauth-login
 openmill add https://acme.atlassian.net/browse/PLAT-889 --deps eng-142
 openmill add docs/auth.md
-openmill add -p "Add rate limiting to POST /login" --id rate-limit
+openmill add -p "Add rate limiting to POST /login"
 ```
 
-Linear URLs, Jira URLs, and local markdown files derive their job ID automatically. Notion URLs
-and inline prompts take `--id`. Pass `--interactive` (with `--id <name>` when not paired with a
-Linear URL, Jira URL, or local file) when you want to drive the T3 Code thread yourself, then let
-openmill take over PR watching and downstream jobs once you open a draft PR.
+Every target type derives a job ID automatically (pass `--id <name>` to override it). Pass
+`--interactive` when you want to drive the T3 Code thread yourself, then let openmill take over PR
+watching and downstream jobs once you open a draft PR.
 
 Watch jobs from the terminal:
 

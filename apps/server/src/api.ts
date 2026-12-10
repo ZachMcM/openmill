@@ -1,4 +1,10 @@
-import { JOB_STATES, PROMPT_KINDS, type JobState, type TargetKind } from "@openmill/core";
+import {
+  ID_SOURCES,
+  JOB_STATES,
+  PROMPT_KINDS,
+  type JobState,
+  type TargetKind,
+} from "@openmill/core";
 import { z } from "zod";
 
 export const jobTargetSchema = z.discriminatedUnion("kind", [
@@ -10,10 +16,14 @@ export const jobTargetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("none") }),
 ]);
 
-export const addRequestSchema = z.object({
+export const suggestIdSchema = z.object({
   repo: z.string().min(1),
-  id: z.string().min(1),
   target: jobTargetSchema,
+});
+
+export const addRequestSchema = suggestIdSchema.extend({
+  id: z.string().min(1).optional(),
+  idSource: z.enum(ID_SOURCES).default("explicit"),
   dependsOn: z.array(z.string().min(1)).default([]),
   interactive: z.boolean().default(false),
   base: z.string().min(1).optional(),

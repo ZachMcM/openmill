@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { iconPath } from "@openmill/assets";
 import {
   HAND_OFF_STATES,
@@ -6,10 +7,15 @@ import {
   UPDATABLE_STATES,
   canTransition,
   checkGraph,
+  deriveFileId,
+  fallbackIdPrefix,
   filterJobs,
   jobsToStart,
+  nextAvailableId,
+  parseTarget,
   resolvePrompt,
   resolveRepoConfig,
+  slugify,
   validateJobId,
   waitingUpdates,
   type Config,
@@ -48,7 +54,7 @@ import type {
 import { writeConfigValue, writePromptOverride, writeRepoConfigValue } from "./config-store.ts";
 import { ApiError } from "./errors.ts";
 import { createEventBus, type EventBus, type JobList } from "./events.ts";
-import { gitRoot } from "./git.ts";
+import { gitRoot, listJobBranchIds } from "./git.ts";
 import type { GitHub } from "./github.ts";
 import type { MillContext } from "./mill/context.ts";
 import { applyMergeable, applyPrEvents, followUp } from "./mill/followups.ts";
@@ -118,12 +124,33 @@ export class Mill {
     });
   }
 
+  async suggestId({ repo, target }: Pick<AddRequest, "repo" | "target">): Promise<string> {
+    const repoPath = await this.repoRoot(repo);
+    const branchIds = await listJobBranchIds(repoPath);
+
+    return resolveDerivedId(target, undefined, this.jobsById(repoPath), branchIds);
+  }
+
+  private jobsById(repoPath: string): Map<string, Job> {
+    return new Map(
+      listJobs(this.ctx.db)
+        .filter((job) => job.repoPath === repoPath)
+        .map((job) => [job.id, job]),
+    );
+  }
+
   async add(request: AddRequest): Promise<{ id: string; action: AddAction }> {
     const { db, paths } = this.ctx;
-    const validId = validateJobId(request.id);
+    let requestedId: string | undefined;
 
-    if (!validId.ok) {
-      throw new ApiError(400, validId.error);
+    if (request.id !== undefined) {
+      const validId = validateJobId(request.id);
+
+      if (!validId.ok) {
+        throw new ApiError(400, validId.error);
+      }
+
+      requestedId = validId.value;
     }
 
     if (request.target.kind === "none" && !request.interactive) {
@@ -142,13 +169,11 @@ export class Mill {
       throw new ApiError(400, `${request.repo} is not inside a git repository; pass --repo`);
     }
 
-    const id = validId.value;
     const dependsOn = [...new Set(request.dependsOn)];
-    const existing = new Map(
-      listJobs(db)
-        .filter((job) => job.repoPath === repoPath)
-        .map((job) => [job.id, job]),
-    );
+    const explicitId = request.idSource === "explicit" ? requestedId : undefined;
+    const branchIds = explicitId === undefined ? await listJobBranchIds(repoPath) : [];
+    const existing = this.jobsById(repoPath);
+    const id = explicitId ?? resolveDerivedId(request.target, requestedId, existing, branchIds);
     const job = existing.get(id);
     let action: AddAction;
 
@@ -604,6 +629,118 @@ export class Mill {
 
     return moved;
   }
+}
+
+function derivedBase(target: AddRequest["target"]): string | undefined {
+  switch (target.kind) {
+    case "none":
+      return undefined;
+    case "prompt":
+      return slugify(target.text);
+    case "file":
+      return deriveFileId(target.path);
+    case "linear":
+    case "jira":
+    case "notion": {
+      const parsed = parseTarget({ target: target.url });
+
+      return parsed.ok ? parsed.value.id : undefined;
+    }
+  }
+}
+
+function matchingJobId(
+  target: AddRequest["target"],
+  base: string | undefined,
+  existing: ReadonlyMap<string, Job>,
+): string | undefined {
+  if (target.kind !== "file" && target.kind !== "linear" && target.kind !== "jira") {
+    return undefined;
+  }
+
+  const prefix = base ?? fallbackIdPrefix(target.kind);
+
+  for (const job of existing.values()) {
+    if (job.targetKind !== target.kind || job.targetRef === null) {
+      continue;
+    }
+
+    const suffix = job.id.startsWith(`${prefix}-`) ? job.id.slice(prefix.length + 1) : "";
+    const matchesId =
+      job.id === prefix ||
+      /^(?:[2-9]|[1-9]\d+)$/.test(suffix) ||
+      (base === undefined && /^[0-9a-f]{4}$/.test(suffix));
+
+    if (!matchesId) {
+      continue;
+    }
+
+    if (
+      target.kind === "file"
+        ? job.targetRef === target.path
+        : sameIssue(job.targetRef, target, base)
+    ) {
+      return job.id;
+    }
+  }
+
+  return undefined;
+}
+
+function sameIssue(
+  current: string,
+  target: { kind: "linear" | "jira"; url: string },
+  base: string | undefined,
+): boolean {
+  const parsed = parseTarget({ target: current });
+  const currentUrl = URL.parse(current);
+  const requestedUrl = URL.parse(target.url);
+
+  if (!base || !parsed.ok || parsed.value.id !== base || !currentUrl || !requestedUrl) {
+    return false;
+  }
+
+  if (target.kind === "linear") {
+    return currentUrl.pathname.split("/issue/")[0] === requestedUrl.pathname.split("/issue/")[0];
+  }
+
+  return currentUrl.host === requestedUrl.host;
+}
+
+function resolveDerivedId(
+  target: AddRequest["target"],
+  requestedId: string | undefined,
+  existing: ReadonlyMap<string, Job>,
+  branchIds: string[],
+): string {
+  const base = derivedBase(target);
+  const match = matchingJobId(target, base, existing);
+
+  if (match !== undefined) {
+    return match;
+  }
+
+  const taken = new Set([...existing.keys(), ...branchIds]);
+
+  if (requestedId !== undefined && !taken.has(requestedId)) {
+    return requestedId;
+  }
+
+  if (base !== undefined) {
+    return nextAvailableId(base, taken);
+  }
+
+  const prefix = fallbackIdPrefix(target.kind);
+
+  for (let attempt = 0; attempt < 32; attempt += 1) {
+    const candidate = `${prefix}-${randomBytes(2).toString("hex")}`;
+
+    if (!taken.has(candidate)) {
+      return candidate;
+    }
+  }
+
+  return nextAvailableId(prefix, taken);
 }
 
 function countRunning(jobs: Job[]): number {

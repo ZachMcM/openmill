@@ -5,6 +5,10 @@ export const TARGET_KINDS = ["file", "linear", "jira", "notion", "prompt", "none
 
 export type TargetKind = (typeof TARGET_KINDS)[number];
 
+export const ID_SOURCES = ["explicit", "derived"] as const;
+
+export type IdSource = (typeof ID_SOURCES)[number];
+
 export type JobTarget =
   | { kind: "linear"; url: string }
   | { kind: "jira"; url: string }
@@ -21,14 +25,63 @@ export interface ParseTargetInput {
 }
 
 export interface ParsedTarget {
-  id: string;
+  id: string | undefined;
+  idSource: IdSource;
   target: JobTarget;
+}
+
+export interface SlugifyOptions {
+  maxWords?: number;
+  maxLength?: number;
+  dropStopWords?: boolean;
 }
 
 // Job IDs become git branch names in `openmill/<id>`, so reject invalid ref-name components.
 const JOB_ID_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
 const ISSUE_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
 const HTTP_URL_PREFIX = /^https?:\/\//i;
+const NOTION_HEX_ID = /^[0-9a-f]{32}$/i;
+const NOTION_TRAILING_HEX_ID = /-[0-9a-f]{32}$/i;
+
+const STOP_WORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "are",
+  "as",
+  "at",
+  "be",
+  "by",
+  "can",
+  "could",
+  "do",
+  "for",
+  "from",
+  "i",
+  "in",
+  "into",
+  "is",
+  "it",
+  "me",
+  "my",
+  "of",
+  "on",
+  "or",
+  "please",
+  "should",
+  "that",
+  "the",
+  "this",
+  "to",
+  "we",
+  "with",
+  "would",
+  "you",
+]);
+
+const DEFAULT_SLUG_MAX_WORDS = 4;
+const DEFAULT_SLUG_MAX_LENGTH = 40;
+const FILE_SLUG_MAX_LENGTH = 48;
 
 export function validateJobId(id: string): ParsedValue<string> {
   const trimmed = id.trim();
@@ -52,24 +105,125 @@ export function validateJobId(id: string): ParsedValue<string> {
   return { ok: true, value: trimmed };
 }
 
+export function slugify(text: string, options: SlugifyOptions = {}): string | undefined {
+  const {
+    maxWords = DEFAULT_SLUG_MAX_WORDS,
+    maxLength = DEFAULT_SLUG_MAX_LENGTH,
+    dropStopWords = true,
+  } = options;
+  const firstLine = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line !== "");
+
+  if (!firstLine) {
+    return undefined;
+  }
+
+  const cleaned = firstLine.replace(/^[#>*\-\s]+/, "");
+  const allTokens = cleaned.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+
+  if (allTokens.length === 0) {
+    return undefined;
+  }
+
+  const filtered = dropStopWords ? allTokens.filter((token) => !STOP_WORDS.has(token)) : allTokens;
+  const tokens = (filtered.length > 0 ? filtered : allTokens).slice(0, maxWords);
+  const parts: string[] = [];
+  let length = 0;
+
+  for (const token of tokens) {
+    const nextLength = parts.length === 0 ? token.length : length + 1 + token.length;
+
+    if (nextLength <= maxLength) {
+      parts.push(token);
+      length = nextLength;
+    } else if (parts.length === 0) {
+      parts.push(token.slice(0, maxLength));
+      break;
+    } else {
+      break;
+    }
+  }
+
+  const candidate = parts.join("-");
+  const valid = validateJobId(candidate);
+
+  return valid.ok ? valid.value : undefined;
+}
+
+export function nextAvailableId(base: string, taken: ReadonlySet<string>): string {
+  if (!taken.has(base)) {
+    return base;
+  }
+
+  let suffix = 2;
+
+  while (taken.has(`${base}-${suffix}`)) {
+    suffix += 1;
+  }
+
+  return `${base}-${suffix}`;
+}
+
+export function fallbackIdPrefix(kind: TargetKind): string {
+  switch (kind) {
+    case "none":
+      return "session";
+    case "prompt":
+      return "prompt";
+    case "notion":
+      return "notion";
+    case "file":
+      return "file";
+    case "linear":
+    case "jira":
+      return "job";
+  }
+}
+
 export function targetToPromptTarget(target: JobTarget): PromptTarget | undefined {
   return target.kind === "none" ? undefined : target;
 }
 
-function resolveId(
+function buildParsedTarget(
+  target: JobTarget,
   explicitId: string | undefined,
   derivedId: string | undefined,
-  missingError: string,
-): ParsedValue<string> {
+): ParsedValue<ParsedTarget> {
   if (explicitId !== undefined) {
-    return validateJobId(explicitId);
+    const valid = validateJobId(explicitId);
+
+    return valid.ok
+      ? { ok: true, value: { id: valid.value, idSource: "explicit", target } }
+      : valid;
   }
 
-  if (!derivedId) {
-    return { ok: false, error: missingError };
+  return { ok: true, value: { id: derivedId, idSource: "derived", target } };
+}
+
+function deriveNotionId(segments: string[]): string | undefined {
+  const last = segments.at(-1);
+
+  if (!last) {
+    return undefined;
   }
 
-  return validateJobId(derivedId);
+  let decoded = last;
+
+  try {
+    decoded = decodeURIComponent(last);
+  } catch {
+    // Keep raw segment if percent-encoding is malformed.
+  }
+
+  if (NOTION_HEX_ID.test(decoded)) {
+    return undefined;
+  }
+
+  const title = decoded.replace(NOTION_TRAILING_HEX_ID, "");
+
+  return slugify(title);
 }
 
 function parseUrlTarget(raw: string, explicitId: string | undefined): ParsedValue<ParsedTarget> {
@@ -93,9 +247,7 @@ function parseUrlTarget(raw: string, explicitId: string | undefined): ParsedValu
       };
     }
 
-    const id = validateJobId(explicitId ?? key.toLowerCase());
-
-    return id.ok ? { ok: true, value: { id: id.value, target: { kind: "linear", url: raw } } } : id;
+    return buildParsedTarget({ kind: "linear", url: raw }, explicitId, key.toLowerCase());
   }
 
   if (
@@ -103,9 +255,7 @@ function parseUrlTarget(raw: string, explicitId: string | undefined): ParsedValu
     host === "www.notion.so" ||
     (host.endsWith(".notion.site") && !host.startsWith("."))
   ) {
-    const id = resolveId(explicitId, undefined, "Notion URLs require --id");
-
-    return id.ok ? { ok: true, value: { id: id.value, target: { kind: "notion", url: raw } } } : id;
+    return buildParsedTarget({ kind: "notion", url: raw }, explicitId, deriveNotionId(segments));
   }
 
   const selectedIssue = url.searchParams.get("selectedIssue");
@@ -118,9 +268,7 @@ function parseUrlTarget(raw: string, explicitId: string | undefined): ParsedValu
   );
 
   if (jiraKey) {
-    const id = validateJobId(explicitId ?? jiraKey.toLowerCase());
-
-    return id.ok ? { ok: true, value: { id: id.value, target: { kind: "jira", url: raw } } } : id;
+    return buildParsedTarget({ kind: "jira", url: raw }, explicitId, jiraKey.toLowerCase());
   }
 
   return {
@@ -129,15 +277,16 @@ function parseUrlTarget(raw: string, explicitId: string | undefined): ParsedValu
   };
 }
 
-function deriveFileId(filePath: string): string {
+export function deriveFileId(filePath: string): string | undefined {
   const base = filePath.split(/[/\\]/).at(-1) ?? "";
   const dot = base.lastIndexOf(".");
   const stem = dot > 0 ? base.slice(0, dot) : base;
 
-  return stem
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+  return slugify(stem, {
+    dropStopWords: false,
+    maxWords: Number.POSITIVE_INFINITY,
+    maxLength: FILE_SLUG_MAX_LENGTH,
+  });
 }
 
 export function parseTarget({
@@ -157,11 +306,7 @@ export function parseTarget({
       return { ok: false, error: "prompt must not be empty" };
     }
 
-    const validId = resolveId(id, undefined, "--prompt requires --id");
-
-    return validId.ok
-      ? { ok: true, value: { id: validId.value, target: { kind: "prompt", text } } }
-      : validId;
+    return buildParsedTarget({ kind: "prompt", text }, id, slugify(text));
   }
 
   if (target === undefined) {
@@ -173,11 +318,7 @@ export function parseTarget({
       };
     }
 
-    const validId = resolveId(id, undefined, "--interactive without a target requires --id");
-
-    return validId.ok
-      ? { ok: true, value: { id: validId.value, target: { kind: "none" } } }
-      : validId;
+    return buildParsedTarget({ kind: "none" }, id, undefined);
   }
 
   const trimmed = target.trim();
@@ -190,13 +331,5 @@ export function parseTarget({
     return parseUrlTarget(trimmed, id);
   }
 
-  const validId = resolveId(
-    id,
-    deriveFileId(trimmed),
-    `cannot derive a job id from ${JSON.stringify(trimmed)}; pass --id`,
-  );
-
-  return validId.ok
-    ? { ok: true, value: { id: validId.value, target: { kind: "file", path: trimmed } } }
-    : validId;
+  return buildParsedTarget({ kind: "file", path: trimmed }, id, deriveFileId(trimmed));
 }
