@@ -60,12 +60,18 @@ export function launch(ctx: MillContext, key: number): void {
   const resumed = job.threadId !== null && (next === null || next.resume);
   const message = next?.message ?? (resumed ? RESUMED_MESSAGE : undefined);
 
-  void startRun(ctx, job, run, message).catch((error: unknown) => {
-    if (latestRun(ctx.db, key)?.id === run.id) {
-      fail(ctx, key, getRun(ctx.db, run.id), (error as Error).message ?? String(error));
-      ctx.schedule();
-    }
-  });
+  const pending = startRun(ctx, job, run, message)
+    .catch((error: unknown) => {
+      if (latestRun(ctx.db, key)?.id === run.id) {
+        fail(ctx, key, getRun(ctx.db, run.id), (error as Error).message ?? String(error));
+        ctx.schedule();
+      }
+    })
+    .finally(() => {
+      ctx.launches.delete(pending);
+    });
+
+  ctx.launches.add(pending);
 }
 
 async function startRun(
@@ -133,16 +139,26 @@ async function startRun(
       effort: run.effort,
     });
 
-    if (!isCurrentRun()) {
-      return;
+    updateRun(ctx.db, run.id, { threadId: started.threadId, t3RunId: started.runId });
+
+    const current = getJob(ctx.db, job.key);
+    const ownsJob = current !== undefined && latestRun(ctx.db, job.key)?.id === run.id;
+
+    if (ownsJob && current.threadId === null) {
+      updateJob(ctx.db, job.key, {
+        threadId: started.threadId,
+        threadLink: started.link,
+        ...(started.worktreePath ? { worktreePath: started.worktreePath } : {}),
+      });
     }
 
-    updateJob(ctx.db, job.key, {
-      threadId: started.threadId,
-      threadLink: started.link,
-      ...(started.worktreePath ? { worktreePath: started.worktreePath } : {}),
-    });
-    updateRun(ctx.db, run.id, { threadId: started.threadId, t3RunId: started.runId });
+    if (!ownsJob || current.state !== "running") {
+      if (ownsJob && current.threadId === null) {
+        ctx.emitChange();
+      }
+
+      return;
+    }
 
     if (job.interactive && run.kind === "feature") {
       send(ctx, "needs_input", job.key, INTERACTIVE_READY_REASON);

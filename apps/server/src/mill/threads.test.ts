@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DEFAULT_CONFIG, resolvePaths } from "@openmill/core";
 import { getJob, insertJob, insertRun, latestRun, listRuns, openDb, type Db } from "@openmill/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -10,6 +14,7 @@ import type { MillContext } from "./context.ts";
 import { applyThread } from "./threads.ts";
 
 let db: Db;
+const tempDirs: string[] = [];
 
 beforeEach(() => {
   db = openDb(":memory:");
@@ -17,6 +22,10 @@ beforeEach(() => {
 
 afterEach(() => {
   db.close();
+
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop() as string, { recursive: true, force: true });
+  }
 });
 
 const PR_URL = "https://github.com/org/repo/pull/42";
@@ -58,6 +67,7 @@ function makeContext(pr?: DiscoveredPr, notified: NotificationPayload[] = []): M
     notifier: (payload) => notified.push(payload),
     config: DEFAULT_CONFIG,
     preparing: new Set(),
+    launches: new Set(),
     staleHeads: new Map(),
     schedule: () => {},
     emitChange: () => {},
@@ -312,5 +322,144 @@ describe("PR discovery", () => {
     expect(getJob(db, job.key)).toMatchObject({ state: "merged", prUrl: PR_URL });
     expect(latestRun(db, job.key)?.result).toEqual({ status: "done" });
     expect(notified).toEqual([]);
+  });
+});
+
+function createRepoWithUnpushedCommit(): { worktreePath: string; startSha: string } {
+  const dir = mkdtempSync(join(tmpdir(), "openmill-threads-"));
+  const remote = join(dir, "origin.git");
+  const worktreePath = join(dir, "worktree");
+
+  tempDirs.push(dir);
+  execFileSync("git", ["init", "--bare", remote]);
+  execFileSync("git", ["init", "-b", "openmill/job-1", worktreePath]);
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: worktreePath });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: worktreePath });
+  execFileSync("git", ["remote", "add", "origin", remote], { cwd: worktreePath });
+
+  writeFileSync(join(worktreePath, "file.txt"), "base\n");
+  execFileSync("git", ["add", "file.txt"], { cwd: worktreePath });
+  execFileSync("git", ["commit", "-m", "base"], { cwd: worktreePath });
+  execFileSync("git", ["push", "-u", "origin", "openmill/job-1"], { cwd: worktreePath });
+
+  const startSha = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: worktreePath,
+    encoding: "utf8",
+  }).trim();
+
+  writeFileSync(join(worktreePath, "file.txt"), "followup\n");
+  execFileSync("git", ["add", "file.txt"], { cwd: worktreePath });
+  execFileSync("git", ["commit", "-m", "followup"], { cwd: worktreePath });
+
+  return { worktreePath, startSha };
+}
+
+function addAwaitingPushJob(worktreePath: string, startSha: string) {
+  const job = insertJob(db, {
+    id: "job-1",
+    repoPath: "/repo",
+    targetKind: "prompt",
+    targetRef: "fix the bug",
+    branchName: "openmill/job-1",
+    worktreePath,
+    state: "awaiting_push",
+    threadId: "t-1",
+    prUrl: PR_URL,
+  });
+
+  insertRun(db, {
+    jobKey: job.key,
+    effort: "medium",
+    kind: "followup",
+    gate: "closed",
+    startSha,
+    threadId: "t-1",
+    t3RunId: "run:1",
+    startedAt: new Date(1_765_000_000_000),
+  });
+
+  return job;
+}
+
+describe("awaiting_push approval", () => {
+  it("stays awaiting_push with a closed gate when a user sends a message in T3 Code", async () => {
+    const { worktreePath, startSha } = createRepoWithUnpushedCommit();
+    const job = addAwaitingPushJob(worktreePath, startSha);
+
+    await applyThread(
+      makeContext(),
+      job.key,
+      makeThread({
+        status: "running",
+        activeRunId: "run:2",
+        latestRunId: "run:2",
+        worktreePath,
+        error: null,
+      }),
+    );
+
+    expect(getJob(db, job.key)?.state).toBe("awaiting_push");
+    expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null });
+
+    await applyThread(
+      makeContext(),
+      job.key,
+      makeThread({
+        status: "completed",
+        activeRunId: null,
+        latestRunId: "run:2",
+        worktreePath,
+        error: null,
+      }),
+    );
+
+    expect(getJob(db, job.key)?.state).toBe("awaiting_push");
+    expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null });
+  });
+
+  it("stays awaiting_push when commits are pushed but the worktree is still dirty", async () => {
+    const { worktreePath, startSha } = createRepoWithUnpushedCommit();
+    const job = addAwaitingPushJob(worktreePath, startSha);
+
+    execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
+    writeFileSync(join(worktreePath, "file.txt"), "uncommitted\n");
+
+    await applyThread(makeContext(), job.key, makeThread({ ...idleThread, worktreePath }));
+
+    expect(getJob(db, job.key)?.state).toBe("awaiting_push");
+    expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null });
+  });
+
+  it("completes the follow-up when the branch is pushed from T3 Code and the thread settles", async () => {
+    const { worktreePath, startSha } = createRepoWithUnpushedCommit();
+    const job = addAwaitingPushJob(worktreePath, startSha);
+
+    execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
+
+    await applyThread(
+      makeContext(),
+      job.key,
+      makeThread({ status: "completed", latestRunId: "run:2", worktreePath, error: null }),
+    );
+
+    expect(getJob(db, job.key)?.state).toBe("done");
+    expect(latestRun(db, job.key)).toMatchObject({
+      t3RunId: "run:2",
+      result: { status: "done" },
+    });
+    expect(latestRun(db, job.key)?.endedAt).not.toBeNull();
+  });
+
+  it("completes the follow-up when the branch is pushed manually from the terminal", async () => {
+    const { worktreePath, startSha } = createRepoWithUnpushedCommit();
+    const job = addAwaitingPushJob(worktreePath, startSha);
+
+    execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
+
+    await applyThread(makeContext(), job.key, makeThread({ ...idleThread, worktreePath }));
+
+    expect(getJob(db, job.key)?.state).toBe("done");
+    expect(latestRun(db, job.key)?.result).toEqual({ status: "done" });
+    expect(latestRun(db, job.key)?.endedAt).not.toBeNull();
   });
 });

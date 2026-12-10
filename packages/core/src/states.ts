@@ -28,7 +28,7 @@ const TRANSITIONS: Record<JobState, readonly JobState[]> = {
     "closed",
   ],
   needs_input: ["running", "done", "failed", "queued", "cancelled", "merged", "closed"],
-  awaiting_push: ["running", "queued", "merged", "closed", "cancelled"],
+  awaiting_push: ["done", "queued", "merged", "closed", "cancelled"],
   failed: ["queued", "running", "done", "cancelled", "merged", "closed"],
   done: ["queued", "running", "needs_input", "cancelled", "merged", "closed"],
   blocked: ["queued", "blocked", "cancelled"],

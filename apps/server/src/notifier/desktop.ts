@@ -74,7 +74,7 @@ function desktopCommand(
       `openmill-${payload.job}`,
     ];
 
-    const url = payload.pr_url ?? payload.thread_link;
+    const url = notificationUrl(payload);
 
     if (url) {
       args.push("--url", url);
@@ -92,4 +92,22 @@ function desktopCommand(
   args.push("--", title, body);
 
   return { command: "notify-send", args };
+}
+
+function notificationUrl(payload: NotificationPayload): string | null | undefined {
+  switch (payload.event) {
+    case "pr_opened":
+    case "ready_for_review":
+      return payload.pr_url ?? payload.thread_link;
+    case "needs_input":
+    case "followup_ready":
+    case "failed":
+    case "followups_exhausted":
+      return payload.thread_link ?? payload.pr_url;
+    default: {
+      const exhaustive: never = payload.event;
+
+      return exhaustive;
+    }
+  }
 }

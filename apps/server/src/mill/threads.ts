@@ -212,22 +212,33 @@ async function onAwaitingPush(
   run: Run,
   thread: ThreadState,
 ): Promise<void> {
-  if (!busy(thread) && !hasNewerTurn(run, thread)) {
+  if (busy(thread) || thread.pendingBackgroundTasks > 0) {
     return;
   }
 
-  const t3RunId = thread.activeRunId ?? thread.latestRunId ?? run.t3RunId;
-  const updated: Run = { ...run, gate: "open", t3RunId };
+  const branch = await branchState(job.worktreePath, job.branchName, run.startSha).catch(
+    (error: unknown) => {
+      ctx.log(`reading the branch of ${job.id} failed: ${String(error)}`);
 
-  updateRun(ctx.db, run.id, { gate: "open", t3RunId });
+      return undefined;
+    },
+  );
 
-  if (!transition(ctx, job.key, { from: ["awaiting_push"], to: "running" })) {
+  if (!branch || branch.unpushed || branch.dirty) {
     return;
   }
 
-  if (!busy(thread) && thread.pendingBackgroundTasks === 0) {
-    await finishRun(ctx, { ...job, state: "running" }, updated, thread);
+  if (
+    getJob(ctx.db, job.key)?.state !== "awaiting_push" ||
+    latestRun(ctx.db, job.key)?.id !== run.id
+  ) {
+    return;
   }
+
+  const updated = syncRunId(ctx, run, thread);
+
+  endRun(ctx, updated, { status: "done" });
+  await completeFollowup(ctx, job.key, updated);
 }
 
 async function onFailed(

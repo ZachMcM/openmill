@@ -96,7 +96,11 @@ export class ThreadWatcher {
 
         const seen = `${job.state} ${JSON.stringify(thread)}`;
 
-        if (job.state !== "running" && this.seen.get(job.key) === seen) {
+        if (
+          job.state !== "running" &&
+          job.state !== "awaiting_push" &&
+          this.seen.get(job.key) === seen
+        ) {
           continue;
         }
 

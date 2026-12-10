@@ -77,6 +77,7 @@ export class Mill {
       debug,
       notifier: createNotify({ log, notifierApp: options.paths.notifierApp, iconPath }),
       preparing: new Set(),
+      launches: new Set(),
       staleHeads: new Map(),
       schedule: () => this.schedule(),
       emitChange: () => this.events.emit(),
@@ -186,6 +187,8 @@ export class Mill {
 
     this.ctx.config = await writeRepoConfigValue(this.ctx.paths.config, path, key, value);
 
+    this.schedule();
+
     return { config: this.ctx.config };
   }
 
@@ -292,7 +295,11 @@ export class Mill {
 
   async close(): Promise<void> {
     this.closed = true;
-    await Promise.all([this.watcher.close(), this.threads.close()]);
+    await Promise.all([
+      this.watcher.close(),
+      this.threads.close(),
+      Promise.allSettled(this.ctx.launches),
+    ]);
   }
 }
 
