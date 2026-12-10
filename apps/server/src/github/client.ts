@@ -1,8 +1,9 @@
 import { homedir } from "node:os";
 import { exec } from "../sys/exec.ts";
+import { pickDiscoveredPr, type DiscoveredPr, type ListedPr } from "./discover.ts";
 
 export interface GitHub {
-  findOpenDraft(repo: string, branch: string): Promise<string | undefined>;
+  findPr(repo: string, branch: string, since: Date): Promise<DiscoveredPr | undefined>;
   graphql(
     repo: string,
     host: string,
@@ -15,15 +16,23 @@ export interface GitHub {
 }
 
 export const ghCli: GitHub = {
-  async findOpenDraft(repo, branch) {
+  async findPr(repo, branch, since) {
     const stdout = await exec(
       "gh",
-      ["pr", "list", "--head", branch, "--state", "open", "--json", "url,isDraft"],
+      [
+        "pr",
+        "list",
+        "--head",
+        branch,
+        "--state",
+        "all",
+        "--json",
+        "url,state,isDraft,headRefOid,updatedAt",
+      ],
       repo,
     );
-    const prs = JSON.parse(stdout) as Array<{ url: string; isDraft: boolean }>;
 
-    return prs.find((pr) => pr.isDraft)?.url;
+    return pickDiscoveredPr(JSON.parse(stdout) as ListedPr[], since);
   },
 
   async graphql(repo, host, query, variables) {

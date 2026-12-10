@@ -10,9 +10,10 @@ import {
   type PrObservation,
 } from "@openmill/core";
 import { getJob, latestRun, listJobs, updateJob, type Job, type RestackRecord } from "@openmill/db";
+import type { DiscoveredPr } from "../github/discover.ts";
 import { removeWorktree, withRepoLock } from "../sys/git.ts";
 import type { MillContext } from "./context.ts";
-import { endRun, transition } from "./lifecycle.ts";
+import { endRun, finish, transition } from "./lifecycle.ts";
 
 const PR_STATE_EVENTS: ReadonlyArray<[PrEvent, JobState]> = [
   ["merged", "merged"],
@@ -41,7 +42,7 @@ export function applyPrEvents(
   const next = PR_STATE_EVENTS.find(([event]) => events.includes(event))?.[1];
 
   if (next && transition(ctx, key, { to: next, fields: { nextRun: null } }) && next !== "done") {
-    void prEnded(ctx, job, next, observation);
+    void prEnded(ctx, job, next, observation.headSha);
   }
 }
 
@@ -95,11 +96,38 @@ function parentRestacking(ctx: MillContext, job: Job): boolean {
   );
 }
 
+export async function adoptPr(ctx: MillContext, job: Job, pr: DiscoveredPr): Promise<boolean> {
+  if (pr.state === "OPEN") {
+    const run = latestRun(ctx.db, job.key);
+
+    if (run && !run.endedAt) {
+      endRun(ctx, run, { status: "done" });
+    }
+
+    return finish(ctx, job.key, pr.url);
+  }
+
+  const state = pr.state === "MERGED" ? "merged" : "closed";
+
+  if (
+    !transition(ctx, job.key, {
+      to: state,
+      fields: { prUrl: pr.url, blockedReason: null, nextRun: null },
+    })
+  ) {
+    return false;
+  }
+
+  await prEnded(ctx, job, state, pr.headSha);
+
+  return true;
+}
+
 async function prEnded(
   ctx: MillContext,
   job: Job,
   state: JobState,
-  observation: PrObservation,
+  headSha: string | undefined,
 ): Promise<void> {
   const run = latestRun(ctx.db, job.key);
   const live = SESSION_STATES.includes(job.state as JobState) && run !== undefined && !run.endedAt;
@@ -109,8 +137,8 @@ async function prEnded(
   }
 
   if (state === "merged") {
-    if (job.prBaseBranch) {
-      markDependents(ctx, job, { base: job.prBaseBranch, cut: observation.headSha });
+    if (job.prBaseBranch && headSha) {
+      markDependents(ctx, job, { base: job.prBaseBranch, cut: headSha });
     }
 
     await cleanUpMerged(ctx, job);

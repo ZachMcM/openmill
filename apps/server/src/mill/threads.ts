@@ -18,16 +18,17 @@ import {
   type Run,
 } from "@openmill/db";
 import { branchState, git, withRepoLock } from "../sys/git.ts";
+import type { DiscoveredPr } from "../github/discover.ts";
 import type { ThreadState } from "../runner/types.ts";
 import type { MillContext } from "./context.ts";
 import { completeFollowup } from "./followups.ts";
+import { adoptPr } from "./pr-events.ts";
 import {
   SESSION_OPEN_REASON,
   awaitPush,
   endRun,
   fail,
-  findDraft,
-  finish,
+  findPr,
   inEditTurn,
   inSession,
   notify,
@@ -178,12 +179,11 @@ async function finishRun(ctx: MillContext, job: Job, run: Run, thread: ThreadSta
   }
 
   if (run.kind === "feature") {
-    const prUrl = thread.linkedPullRequestUrl ?? (await findDraft(ctx, job));
+    if (await adoptThreadPr(ctx, job, thread)) {
+      return;
+    }
 
-    if (prUrl) {
-      endRun(ctx, run, { status: "done" });
-      finish(ctx, job.key, prUrl);
-    } else if (job.interactive) {
+    if (job.interactive) {
       pauseForInput(ctx, job, run, INTERACTIVE_READY_REASON);
     } else {
       waitForInput(ctx, job, run, NO_DRAFT_REASON);
@@ -238,11 +238,7 @@ async function onFailed(
 ): Promise<void> {
   if (!busy(thread) && !(run && hasNewerTurn(run, thread))) {
     if (!job.prUrl) {
-      const prUrl = thread.linkedPullRequestUrl ?? (await findDraft(ctx, job));
-
-      if (prUrl) {
-        finish(ctx, job.key, prUrl);
-      }
+      await adoptThreadPr(ctx, job, thread);
     }
 
     return;
@@ -345,17 +341,17 @@ async function onNeedsInput(
     return;
   }
 
-  const prUrl = job.prUrl
-    ? undefined
-    : (thread.linkedPullRequestUrl ?? (await findDraft(ctx, job)));
-
-  if (prUrl) {
-    if (run && !run.endedAt) {
-      endRun(ctx, run, { status: "done" });
-    }
-
-    finish(ctx, job.key, prUrl);
+  if (!job.prUrl) {
+    await adoptThreadPr(ctx, job, thread);
   }
+}
+
+async function adoptThreadPr(ctx: MillContext, job: Job, thread: ThreadState): Promise<boolean> {
+  const pr: DiscoveredPr | undefined = thread.linkedPullRequestUrl
+    ? { url: thread.linkedPullRequestUrl, state: "OPEN" }
+    : await findPr(ctx, job);
+
+  return pr !== undefined && (await adoptPr(ctx, job, pr));
 }
 
 function pauseForInput(ctx: MillContext, job: Job, run: Run, reason: string): boolean {

@@ -24,7 +24,8 @@ import {
 import { ApiError } from "../http/validate.ts";
 import { gitRoot } from "../sys/git.ts";
 import type { MillContext } from "./context.ts";
-import { endRun, findDraft, send, transition } from "./lifecycle.ts";
+import { endRun, findPr, transition } from "./lifecycle.ts";
+import { adoptPr } from "./pr-events.ts";
 import { APPROVED_MESSAGE } from "./session.ts";
 
 export async function listJobsView(
@@ -145,7 +146,7 @@ export async function requeueJob(ctx: MillContext, job: Job): Promise<JobState> 
   if ((await detectHandFinished(ctx, [job])).has(job.key)) {
     ctx.schedule();
 
-    return "done";
+    return getJob(db, job.key)?.state as JobState;
   }
 
   const current = getJob(db, job.key);
@@ -197,30 +198,22 @@ export async function detectHandFinished(ctx: MillContext, jobs: Job[]): Promise
   const candidates = jobs.filter(
     (job) => job.prUrl === null && HAND_OFF_STATES.includes(job.state as JobState),
   );
-  const found = await Promise.all(candidates.map((job) => findDraft(ctx, job)));
+  const found = await Promise.all(candidates.map((job) => findPr(ctx, job)));
   const moved = new Set<number>();
 
-  candidates.forEach((job, index) => {
-    const prUrl = found[index];
+  for (const [index, job] of candidates.entries()) {
+    const pr = found[index];
+    const current = getJob(ctx.db, job.key);
 
     if (
-      prUrl &&
-      transition(ctx, job.key, {
-        from: HAND_OFF_STATES,
-        to: "done",
-        fields: { prUrl, blockedReason: null },
-      })
+      pr &&
+      current &&
+      HAND_OFF_STATES.includes(current.state as JobState) &&
+      (await adoptPr(ctx, current, pr))
     ) {
-      const run = latestRun(ctx.db, job.key);
-
-      if (run && !run.endedAt) {
-        endRun(ctx, run, { status: "done" });
-      }
-
       moved.add(job.key);
-      send(ctx, "pr_opened", job.key, null);
     }
-  });
+  }
 
   return moved;
 }

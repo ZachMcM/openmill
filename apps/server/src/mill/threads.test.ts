@@ -2,6 +2,8 @@ import { DEFAULT_CONFIG, resolvePaths } from "@openmill/core";
 import { getJob, insertJob, insertRun, latestRun, listRuns, openDb, type Db } from "@openmill/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GitHub } from "../github/client.ts";
+import type { DiscoveredPr } from "../github/discover.ts";
+import type { NotificationPayload } from "../notifier/types.ts";
 import type { Runner, ThreadState } from "../runner/types.ts";
 import { isTracked } from "../runner/thread-watcher.ts";
 import type { MillContext } from "./context.ts";
@@ -17,9 +19,11 @@ afterEach(() => {
   db.close();
 });
 
-function makeContext(): MillContext {
+const PR_URL = "https://github.com/org/repo/pull/42";
+
+function makeContext(pr?: DiscoveredPr, notified: NotificationPayload[] = []): MillContext {
   const github: GitHub = {
-    findOpenDraft: async () => undefined,
+    findPr: async () => pr,
     graphql: async () => {
       throw new Error("unexpected graphql");
     },
@@ -51,7 +55,7 @@ function makeContext(): MillContext {
     github,
     log: () => {},
     debug: () => {},
-    notifier: () => {},
+    notifier: (payload) => notified.push(payload),
     config: DEFAULT_CONFIG,
     preparing: new Set(),
     staleHeads: new Map(),
@@ -220,5 +224,93 @@ describe("failed thread recovery", () => {
       status: "failed",
       reason: "t3 thread send failed",
     });
+  });
+});
+
+function addSessionJob(state: "running" | "needs_input") {
+  const job = insertJob(db, {
+    id: "job-1",
+    repoPath: "/repo",
+    targetKind: "prompt",
+    targetRef: "fix the bug",
+    branchName: "openmill/job-1",
+    worktreePath: "/worktrees/job-1",
+    state,
+    interactive: true,
+    threadId: "t-1",
+    prUrl: null,
+  });
+
+  insertRun(db, {
+    jobKey: job.key,
+    effort: "medium",
+    kind: "feature",
+    threadId: "t-1",
+    t3RunId: "run:1",
+    startedAt: new Date(1_765_000_000_000),
+    result: state === "needs_input" ? { status: "needs_input", reason: "ready" } : null,
+  });
+
+  return job;
+}
+
+const idleThread = makeThread({ status: "completed", error: null });
+
+describe("PR discovery", () => {
+  it("moves a failed job whose PR was already merged to merged without announcing it", async () => {
+    const job = addFailedJob();
+    const notified: NotificationPayload[] = [];
+
+    await applyThread(
+      makeContext({ url: PR_URL, state: "MERGED" }, notified),
+      job.key,
+      makeThread(),
+    );
+
+    expect(getJob(db, job.key)).toMatchObject({ state: "merged", prUrl: PR_URL });
+    expect(latestRun(db, job.key)?.endedAt).not.toBeNull();
+    expect(notified).toEqual([]);
+  });
+
+  it("finishes an interactive needs_input job whose PR is open and ready for review", async () => {
+    const job = addSessionJob("needs_input");
+    const notified: NotificationPayload[] = [];
+
+    await applyThread(makeContext({ url: PR_URL, state: "OPEN" }, notified), job.key, idleThread);
+
+    expect(getJob(db, job.key)).toMatchObject({ state: "done", prUrl: PR_URL });
+    expect(latestRun(db, job.key)?.result).toEqual({ status: "done" });
+    expect(notified.map((payload) => payload.event)).toEqual(["pr_opened"]);
+  });
+
+  it("moves a needs_input job whose PR was already merged to merged", async () => {
+    const job = addSessionJob("needs_input");
+    const notified: NotificationPayload[] = [];
+
+    await applyThread(makeContext({ url: PR_URL, state: "MERGED" }, notified), job.key, idleThread);
+
+    expect(getJob(db, job.key)).toMatchObject({ state: "merged", prUrl: PR_URL });
+    expect(latestRun(db, job.key)?.endedAt).not.toBeNull();
+    expect(notified).toEqual([]);
+  });
+
+  it("finishes a settled run whose PR is open and ready for review", async () => {
+    const job = addSessionJob("running");
+
+    await applyThread(makeContext({ url: PR_URL, state: "OPEN" }), job.key, idleThread);
+
+    expect(getJob(db, job.key)).toMatchObject({ state: "done", prUrl: PR_URL });
+    expect(latestRun(db, job.key)?.result).toEqual({ status: "done" });
+  });
+
+  it("moves a settled run whose PR was already merged to merged", async () => {
+    const job = addSessionJob("running");
+    const notified: NotificationPayload[] = [];
+
+    await applyThread(makeContext({ url: PR_URL, state: "MERGED" }, notified), job.key, idleThread);
+
+    expect(getJob(db, job.key)).toMatchObject({ state: "merged", prUrl: PR_URL });
+    expect(latestRun(db, job.key)?.result).toEqual({ status: "done" });
+    expect(notified).toEqual([]);
   });
 });

@@ -14,6 +14,7 @@ import {
   type Run,
   type RunResultRecord,
 } from "@openmill/db";
+import type { DiscoveredPr } from "../github/discover.ts";
 import { notificationPayload } from "../notifier/index.ts";
 import type { MillContext } from "./context.ts";
 
@@ -55,12 +56,14 @@ export function inEditTurn(job: Job, run: Run): boolean {
   return SESSION_STATES.includes(job.state as JobState) && run.endedAt !== null;
 }
 
-export function finish(ctx: MillContext, key: number, prUrl: string): void {
+export function finish(ctx: MillContext, key: number, prUrl: string): boolean {
   const previous = transition(ctx, key, { to: "done", fields: { prUrl, blockedReason: null } });
 
   if (previous && previous.prUrl === null) {
     send(ctx, "pr_opened", key, null);
   }
+
+  return previous !== undefined;
 }
 
 export function fail(ctx: MillContext, key: number, run: Run | undefined, reason: string): void {
@@ -103,8 +106,8 @@ export function endRun(ctx: MillContext, run: Run, result: RunResultRecord): voi
   updateRun(ctx.db, run.id, { endedAt: run.endedAt ?? new Date(), result });
 }
 
-export async function findDraft(ctx: MillContext, job: Job): Promise<string | undefined> {
-  return ctx.github.findOpenDraft(job.repoPath, job.branchName).catch((error: unknown) => {
+export async function findPr(ctx: MillContext, job: Job): Promise<DiscoveredPr | undefined> {
+  return ctx.github.findPr(job.repoPath, job.branchName, job.createdAt).catch((error: unknown) => {
     ctx.log(`gh pr list for ${job.id} failed: ${String(error)}`);
 
     return undefined;
