@@ -12,7 +12,6 @@ import {
   type RepoConfigKey,
 } from "@openmill/core";
 import type { Client } from "@openmill/server/client";
-import { Command } from "commander";
 import pc from "picocolors";
 import {
   configValidator,
@@ -23,11 +22,9 @@ import {
   scopeRepo,
   selectValue,
   type Scope,
-} from "./config-prompts.ts";
-import { connect } from "./connect.ts";
-import { table } from "./output.ts";
-import { repoPath } from "./prompt-cmd.ts";
-import { answer, isInteractive } from "./ui.ts";
+} from "../../lib/config-prompts.ts";
+import { connect } from "../../lib/connect.ts";
+import { answer } from "../../lib/ui.ts";
 
 type Key = ConfigKey | RepoConfigKey;
 type Snapshot = Awaited<ReturnType<typeof fetchConfig>>;
@@ -39,13 +36,7 @@ interface KeyState {
   overridden: boolean;
 }
 
-const REPO_HELP = "the repo whose overrides to use";
-const KEYS_HELP = `${CONFIG_KEYS.join(", ")}; with --repo: ${REPO_CONFIG_KEYS.join(", ")}`;
 const DONE = "done";
-
-interface RepoOption {
-  repo?: string;
-}
 
 const DESCRIPTIONS: Record<Key, string> = {
   base: "base branch for jobs with no dependency",
@@ -65,7 +56,7 @@ const PUSH_MODE_HINTS: Record<PushMode, string> = {
   auto: "push once checks and verify pass",
 };
 
-function display(value: unknown, fallback: string): string {
+export function display(value: unknown, fallback: string): string {
   return value === undefined ? pc.dim(fallback) : String(value);
 }
 
@@ -238,7 +229,7 @@ function scopedKey(scope: Scope, key: string): Key {
   );
 }
 
-async function editKeys(client: Client, scope: Scope): Promise<void> {
+export async function editKeys(client: Client, scope: Scope): Promise<void> {
   let snapshot = await fetchConfig(client, scope);
   let last: Key | undefined;
 
@@ -262,7 +253,7 @@ async function editKeys(client: Client, scope: Scope): Promise<void> {
   p.outro("Saved");
 }
 
-async function editKey(client: Client, scope: Scope, key: string): Promise<void> {
+export async function editKey(client: Client, scope: Scope, key: string): Promise<void> {
   const configKey = scopedKey(scope, key);
   const snapshot = await fetchConfig(client, scope);
 
@@ -270,7 +261,7 @@ async function editKey(client: Client, scope: Scope, key: string): Promise<void>
   p.outro("Saved");
 }
 
-async function unsetKey(client: Client, scope: Scope): Promise<void> {
+export async function unsetKey(client: Client, scope: Scope): Promise<void> {
   const snapshot = await fetchConfig(client, scope);
   const keys = keysFor(scope).filter((key) => keyState(snapshot, key).overridden);
 
@@ -291,7 +282,7 @@ async function unsetKey(client: Client, scope: Scope): Promise<void> {
   p.outro("Saved");
 }
 
-async function interactive(
+export async function interactive(
   repo: string | undefined,
   edit: (client: Client, scope: Scope) => Promise<void>,
 ): Promise<void> {
@@ -299,116 +290,4 @@ async function interactive(
 
   p.intro(pc.inverse(" openmill config "));
   await edit(client, await pickScope(repo));
-}
-
-export function configCommand(): Command {
-  const config = new Command("config")
-    .description("read and write config.json")
-    .option("--repo <path>", REPO_HELP)
-    .configureHelp({ showGlobalOptions: true })
-    .action(async (options: RepoOption) => {
-      if (!isInteractive()) {
-        config.help({ error: true });
-      }
-
-      await interactive(options.repo, editKeys);
-    });
-
-  config
-    .command("get")
-    .argument("<key>", KEYS_HELP)
-    .action(async (key: string, _options: unknown, command: Command) => {
-      const { config: values, repo } = await (
-        await connect()
-      ).config.get(repoPath(command.optsWithGlobals()));
-
-      if (repo && isRepoConfigKey(key)) {
-        console.log(String(repo.resolved[key] ?? ""));
-      } else if (!repo && isConfigKey(key)) {
-        console.log(String(values[key] ?? ""));
-      } else {
-        throw new Error(`unknown config key ${key}`);
-      }
-    });
-
-  config
-    .command("set")
-    .description("set a value, or pick keys and values interactively")
-    .argument("[key]", KEYS_HELP)
-    .argument("[value]")
-    .action(
-      async (
-        key: string | undefined,
-        value: string | undefined,
-        _options: unknown,
-        command: Command,
-      ) => {
-        const options = command.optsWithGlobals<RepoOption>();
-
-        if (key !== undefined && value !== undefined) {
-          await (await connect()).config.set(key, value, repoPath(options));
-
-          return;
-        }
-
-        if (!isInteractive()) {
-          throw new Error("usage: openmill config set <key> <value> [--repo <path>]");
-        }
-
-        await interactive(options.repo, (client, scope) =>
-          key === undefined ? editKeys(client, scope) : editKey(client, scope, key),
-        );
-      },
-    );
-
-  config
-    .command("unset")
-    .description("remove a value so the default applies")
-    .argument("[key]", KEYS_HELP)
-    .action(async (key: string | undefined, _options: unknown, command: Command) => {
-      const options = command.optsWithGlobals<RepoOption>();
-
-      if (key !== undefined) {
-        await (await connect()).config.unset(key, repoPath(options));
-
-        return;
-      }
-
-      if (!isInteractive()) {
-        throw new Error("usage: openmill config unset <key> [--repo <path>]");
-      }
-
-      await interactive(options.repo, unsetKey);
-    });
-
-  config.command("list").action(async (_options: unknown, command: Command) => {
-    const { config: values, repo } = await (
-      await connect()
-    ).config.get(repoPath(command.optsWithGlobals()));
-
-    if (!repo) {
-      console.log(
-        table(
-          ["KEY", "VALUE"],
-          CONFIG_KEYS.map((key) => [key, display(values[key], "(T3 Code default)")]),
-        ),
-      );
-
-      return;
-    }
-
-    console.log(pc.dim(repo.path));
-    console.log(
-      table(
-        ["KEY", "VALUE", "FROM"],
-        REPO_CONFIG_KEYS.map((key) => [
-          key,
-          display(repo.resolved[key], "(default)"),
-          key in repo.overrides ? "repo" : pc.dim("global"),
-        ]),
-      ),
-    );
-  });
-
-  return config;
 }

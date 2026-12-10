@@ -1,29 +1,26 @@
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import * as p from "@clack/prompts";
 import { PROMPT_KINDS, type PromptKind, type PromptSource } from "@openmill/core";
 import type { Client } from "@openmill/server/client";
 import { Argument, Command } from "commander";
 import pc from "picocolors";
-import { pickScope, scopeRepo, type Scope } from "./config-prompts.ts";
-import { connect } from "./connect.ts";
-import { editInEditor } from "./editor.ts";
-import { readStdin } from "./system.ts";
-import { answer, isInteractive } from "./ui.ts";
+import {
+  pickScope,
+  repoPath,
+  scopeRepo,
+  type RepoOption,
+  type Scope,
+} from "../lib/config-prompts.ts";
+import { connect } from "../lib/connect.ts";
+import { editInEditor } from "../lib/editor.ts";
+import { readStdin } from "../lib/system.ts";
+import { answer, isInteractive } from "../lib/ui.ts";
 
 const SOURCE_LABELS: Record<PromptSource, string> = {
   default: "default",
   global: "global override",
   repo: "repo override",
 };
-
-interface RepoOption {
-  repo?: string;
-}
-
-export function repoPath({ repo }: RepoOption): string | undefined {
-  return repo === undefined ? undefined : resolve(repo);
-}
 
 function kindArgument(name = "<kind>"): Argument {
   return new Argument(name).choices(PROMPT_KINDS);
