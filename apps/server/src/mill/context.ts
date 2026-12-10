@@ -14,6 +14,7 @@ export interface MillContext {
   notifier: Notify;
   config: Config;
   preparing: Set<number>;
+  launches: Set<Promise<void>>;
   staleHeads: Map<number, string>;
   schedule: () => void;
   emitChange: () => void;
