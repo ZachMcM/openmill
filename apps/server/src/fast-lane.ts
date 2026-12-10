@@ -1,11 +1,12 @@
 import { fastLaneInterval } from "@openmill/core";
 import type { Job } from "@openmill/db";
 import { z } from "zod";
+import { classifyResponse, ssoMessage } from "./github-limits.ts";
 import type { PrRef } from "./pr-query.ts";
 
 const REQUEST_TIMEOUT = 5_000;
 const CONCURRENCY = 8;
-const DEFAULT_PAUSE = 60_000;
+const SSO_RECHECK = 5 * 60_000;
 
 export interface LaneTarget {
   job: Job;
@@ -54,6 +55,7 @@ export class FastLane {
   private readonly etags = new Map<string, string>();
   private readonly heads = new Map<number, string>();
   private readonly tokens = new Map<string, Promise<string>>();
+  private readonly ssoBlocked = new Map<string, number>();
   private readonly options: FastLaneOptions;
 
   constructor(options: FastLaneOptions) {
@@ -97,8 +99,10 @@ export class FastLane {
   }
 
   private requests(): LaneRequest[] {
+    const now = Date.now();
     const requests = this.options
       .targets()
+      .filter(({ ref }) => now >= (this.ssoBlocked.get(ref.host) ?? 0))
       .toSorted((a, b) => Number(b.dependents) - Number(a.dependents))
       .flatMap((target) => {
         const { host, owner, name, number } = target.ref;
@@ -159,6 +163,12 @@ export class FastLane {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT),
     });
 
+    if (response.status === 403 || response.status === 429) {
+      await this.rejected(url, host, response);
+
+      return;
+    }
+
     if (response.status !== 200 || !pulls) {
       await response.body?.cancel();
     }
@@ -170,12 +180,6 @@ export class FastLane {
     if (response.status === 401) {
       this.tokens.delete(host);
       this.options.debug(`PR fast lane got 401 from ${url}; reading the token again`);
-
-      return;
-    }
-
-    if (response.status === 403 || response.status === 429) {
-      this.pause(response);
 
       return;
     }
@@ -200,16 +204,37 @@ export class FastLane {
     this.options.check(target.job, pr?.mergeable);
   }
 
-  private pause(response: Response): void {
-    const seconds = Number(response.headers.get("retry-after"));
-    const until = Date.now() + (seconds > 0 ? seconds * 1000 : DEFAULT_PAUSE);
+  private async rejected(url: string, host: string, response: Response): Promise<void> {
+    const { status, headers } = response;
+    const limit = classifyResponse(status, headers, await response.text(), Date.now());
+
+    switch (limit.kind) {
+      case "sso":
+        if (!this.ssoBlocked.has(host)) {
+          this.options.log(`PR fast lane stopped polling ${host}: ${ssoMessage(host, limit.url)}`);
+        }
+
+        this.ssoBlocked.set(host, Date.now() + SSO_RECHECK);
+        this.tokens.delete(host);
+        break;
+      case "primary":
+      case "secondary":
+        this.pause(limit.until, `GitHub ${limit.kind} rate limit (${status})`);
+        break;
+      case "forbidden":
+        this.options.debug(`PR fast lane got ${status} from ${url}`);
+        break;
+    }
+  }
+
+  private pause(until: number, why: string): void {
     const running = Date.now() >= this.pausedUntil;
 
     this.pausedUntil = Math.max(this.pausedUntil, until);
 
     if (running) {
       this.options.log(
-        `PR fast lane paused until ${new Date(this.pausedUntil).toISOString()}: GitHub returned ${response.status}`,
+        `PR fast lane paused until ${new Date(this.pausedUntil).toISOString()}: ${why}`,
       );
     }
   }

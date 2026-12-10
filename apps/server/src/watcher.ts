@@ -22,6 +22,7 @@ import {
   type Job,
 } from "@openmill/db";
 import { FastLane, type LaneTarget } from "./fast-lane.ts";
+import { DEFAULT_PAUSE, classifyError, ssoMessage } from "./github-limits.ts";
 import type { GitHub } from "./github.ts";
 import {
   appendPage,
@@ -259,13 +260,27 @@ export class PrWatcher {
   }
 
   private async repoFailed(repo: string, targets: Target[], error: unknown): Promise<void> {
-    this.options.log(`PR watcher failed for ${repo}: ${String(error)}`);
+    const { job, ref } = targets[0] as Target;
+    const limit = classifyError(String(error));
 
-    if (!/rate limit/i.test(String(error))) {
+    if (limit?.kind === "sso") {
+      this.options.log(`PR watcher failed for ${repo}: ${ssoMessage(ref.host, limit.url)}`);
+
       return;
     }
 
-    const { job, ref } = targets[0] as Target;
+    this.options.log(`PR watcher failed for ${repo}: ${String(error)}`);
+
+    if (!limit) {
+      return;
+    }
+
+    if (limit.kind === "secondary") {
+      this.waitFor(new Date(Date.now() + DEFAULT_PAUSE), "GitHub secondary rate limit");
+
+      return;
+    }
+
     const resetAt = await this.options.github
       .graphqlResetAt(job.repoPath, ref.host)
       .catch(() => new Date(Date.now() + 60 * 60 * 1000));
