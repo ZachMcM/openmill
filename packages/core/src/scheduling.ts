@@ -1,6 +1,12 @@
 import type { DependencyGraph } from "./graph.ts";
 import { BLOCKING_STATES, type JobState } from "./states.ts";
 
+export const FAST_LANE_BUDGET_PER_MINUTE = 600;
+
+export function fastLaneInterval(requestsPerTick: number): number {
+  return Math.max(1, (requestsPerTick * 60) / FAST_LANE_BUDGET_PER_MINUTE);
+}
+
 export interface StackedJob {
   key: number;
   repoPath: string;

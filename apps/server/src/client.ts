@@ -1,11 +1,8 @@
 import { request } from "node:http";
 import { hc } from "hono/client";
-import type { JobListQuery } from "./api.ts";
+import type { JobListQuery, JobsEvent } from "@openmill/core";
 import type { AppType } from "./app.ts";
-import { createSseParser, type JobsEvent } from "./events.ts";
-
-export type { JobListQuery } from "./api.ts";
-export type { JobList, JobsEvent } from "./events.ts";
+import { createSseParser } from "./events.ts";
 
 function socketFetch(socketPath: string): typeof fetch {
   return async (input, init) => {

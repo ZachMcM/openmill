@@ -1,15 +1,3 @@
-import type { JobSummary } from "./api.ts";
-
-export interface JobList {
-  jobs: JobSummary[];
-  hidden: number;
-}
-
-export interface JobsEvent {
-  event: "snapshot" | "update";
-  data: JobList;
-}
-
 export interface EventBus {
   emit(): void;
   subscribe(listener: () => void): () => void;

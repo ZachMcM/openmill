@@ -2,12 +2,12 @@ import { closeSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { chmod, mkdir } from "node:fs/promises";
 import type { Server } from "node:net";
 import { createAdaptorServer } from "@hono/node-server";
+import { resolvePaths } from "@openmill/core";
 import { openDb } from "@openmill/db";
 import { createApp } from "./app.ts";
 import { readConfig } from "./config-store.ts";
 import { ghCli } from "./github.ts";
 import { Mill } from "./mill.ts";
-import { resolvePaths } from "./paths.ts";
 import { createT3Runner } from "./runner/t3.ts";
 
 export interface ServerOptions {

@@ -1,11 +1,7 @@
-import {
-  ID_SOURCES,
-  JOB_STATES,
-  PROMPT_KINDS,
-  type JobState,
-  type TargetKind,
-} from "@openmill/core";
 import { z } from "zod";
+import { PROMPT_KINDS } from "./prompts.ts";
+import { JOB_STATES, type JobState } from "./states.ts";
+import { ID_SOURCES, type TargetKind } from "./targets.ts";
 
 export const jobTargetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("file"), path: z.string().min(1) }),
@@ -46,6 +42,16 @@ export interface JobSummary {
   threadLink: string | null;
   prUrl: string | null;
   updatedAt: number;
+}
+
+export interface JobList {
+  jobs: JobSummary[];
+  hidden: number;
+}
+
+export interface JobsEvent {
+  event: "snapshot" | "update";
+  data: JobList;
 }
 
 export interface JobDetail extends JobSummary {

@@ -1,6 +1,5 @@
 import { resolve } from "node:path";
-import { parseSince, type JobState } from "@openmill/core";
-import type { JobList, JobListQuery } from "@openmill/server/client";
+import { parseSince, type JobList, type JobListQuery, type JobState } from "@openmill/core";
 import pc from "picocolors";
 import { fitLastColumn, table } from "./output.ts";
 import { age, state } from "./ui.ts";

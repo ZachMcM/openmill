@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
-import { resolvePaths } from "@openmill/server";
+import { resolvePaths } from "@openmill/core";
 import { createClient, type Client } from "@openmill/server/client";
 import pkg from "../package.json" with { type: "json" };
 import { spin } from "./ui.ts";

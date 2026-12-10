@@ -1,7 +1,6 @@
 import { basename } from "node:path";
 import * as p from "@clack/prompts";
-import { REQUEUEABLE_STATES, canTransition, type JobState } from "@openmill/core";
-import type { JobSummary } from "@openmill/server";
+import { REQUEUEABLE_STATES, canTransition, type JobState, type JobSummary } from "@openmill/core";
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import { connect } from "./connect.ts";

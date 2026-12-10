@@ -8,7 +8,7 @@ thread to a draft PR.
 
 | Path              | Package            | Role                                                                                       |
 | ----------------- | ------------------ | ------------------------------------------------------------------------------------------ |
-| `packages/core`   | `@openmill/core`   | Pure logic: target parsing, DAG, state machine, scheduling, config schema, prompts         |
+| `packages/core`   | `@openmill/core`   | Pure logic: target parsing, DAG, state machine, scheduling, config, prompts, API, paths    |
 | `packages/db`     | `@openmill/db`     | `node:sqlite` (`DatabaseSync`) schema, `PRAGMA user_version` migrations, queries           |
 | `packages/assets` | `@openmill/assets` | Bundled `verify` skill (`skills/verify/SKILL.md`) and notification icon                    |
 | `apps/server`     | `@openmill/server` | Hono + SSE unix socket daemon, scheduler, T3 Code runner, `git`/`gh`, PR watcher, notifier |
@@ -30,7 +30,8 @@ Use `pnpm` across the workspace.
 
 - **Dependency direction.** `core`, `db`, and `assets` have no workspace dependencies. `core` stays
   pure with no I/O. Only `server` opens SQLite; `cli` talks to `server` through the typed Hono
-  client (`@openmill/server/client`) and shares its request/response types.
+  client (`@openmill/server/client`). Request/response schemas, SSE payload types, and path
+  helpers shared by both live in `core`.
 - **Runtime and transport.** Node 24+ ESM. State lives under `~/.openmill` (overridden by
   `OPENMILL_HOME`, resolved via `resolvePaths()`). The daemon listens on a `0600` unix socket
   serving JSON routes and `GET /events` SSE, never TCP.
