@@ -34,8 +34,16 @@ const pullSchema = z.object({
   mergeable: z.boolean().nullable(),
 });
 
-function apiBase(host: string): string {
-  return host === "github.com" ? "https://api.github.com" : `https://${host}/api/v3`;
+export function apiBase(host: string): string {
+  if (host === "github.com") {
+    return "https://api.github.com";
+  }
+
+  if (host.endsWith(".ghe.com")) {
+    return `https://api.${host}`;
+  }
+
+  return `https://${host}/api/v3`;
 }
 
 export class FastLane {
