@@ -1,45 +1,22 @@
 #!/usr/bin/env node
 import * as p from "@clack/prompts";
-import {
-  JOB_STATES,
-  parseEffort,
-  parseModel,
-  parseProvider,
-  type JobState,
-  type ParsedValue,
-} from "@openmill/core";
-import { Command, InvalidArgumentError } from "commander";
+import { JOB_STATES, type JobState } from "@openmill/core";
+import { Command } from "commander";
 import pkg from "../package.json" with { type: "json" };
 import { startServer } from "@openmill/server";
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import { connect, isRunning, localClient, stopServer } from "./connect.ts";
+import { addCommand } from "./add-cmd.ts";
 import { install, uninstall } from "./install.ts";
 import { update } from "./update.ts";
 import { configCommand } from "./config-cmd.ts";
 import { promptCommand } from "./prompt-cmd.ts";
 import { unwrap } from "./output.ts";
-import { resolveTargetInput } from "./target.ts";
 import { answer, Cancelled, fail, spin, state } from "./ui.ts";
 import { resolveJob } from "./job-picker.ts";
 import { formatJobs, listQuery } from "./jobs.ts";
 import { watch } from "./watch.ts";
-
-function collectOption(value: string, previous: string[]): string[] {
-  return [...previous, value];
-}
-
-function option<T>(parse: (value: string) => ParsedValue<T>) {
-  return (value: string): T => {
-    const parsed = parse(value);
-
-    if (!parsed.ok) {
-      throw new InvalidArgumentError(parsed.error);
-    }
-
-    return parsed.value;
-  };
-}
 
 function jobStateArg(value: string): JobState {
   if (!JOB_STATES.includes(value as JobState)) {
@@ -66,53 +43,7 @@ const program = new Command()
   .description(pkg.description)
   .version(pkg.version, "-v, --version");
 
-program
-  .command("add")
-  .description("queue a Linear/Jira/Notion URL, local file, inline prompt, or interactive session")
-  .argument("[target]", "Linear, Jira, or Notion URL, or a local file path")
-  .option("--id <id>", "job ID (auto-derived for Linear, Jira, and local files)")
-  .option(
-    "--deps <ids>",
-    "dependency job IDs to stack on top of (comma-separated or repeated)",
-    collectOption,
-    [],
-  )
-  .option("-p, --prompt <text>", "inline prompt target (requires --id)")
-  .option(
-    "--interactive",
-    "create a stacked worktree and T3 Code thread without the autonomous PR loop",
-    false,
-  )
-  .option("--repo <path>", "target repo (default: the git root of the current directory)")
-  .option("--base <branch>", "base branch for jobs with no dependency")
-  .option("--provider <name>", "T3 Code provider for this job", option(parseProvider))
-  .option("--model <name>", "model for this job", option(parseModel))
-  .option("--effort <level>", "effort for this job", option(parseEffort))
-  .option("--force", "re-queue a job that already started", false)
-  .action(async (target: string | undefined, options) => {
-    const resolved = resolveTargetInput(target, options, process.cwd());
-    const client = await connect();
-    const job = await spin(`queuing ${resolved.id}`, () =>
-      unwrap(
-        client.jobs.$post({
-          json: {
-            repo: options.repo ?? process.cwd(),
-            id: resolved.id,
-            target: resolved.target,
-            dependsOn: resolved.dependsOn,
-            interactive: resolved.interactive,
-            base: options.base,
-            provider: options.provider,
-            model: options.model,
-            effort: options.effort,
-            force: options.force,
-          },
-        }),
-      ),
-    );
-
-    console.log(`${pc.green(job.action)} ${pc.bold(job.id)}`);
-  });
+program.addCommand(addCommand());
 
 function listCommand(name: string, description: string) {
   return program

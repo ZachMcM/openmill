@@ -128,7 +128,9 @@ export async function promptEffort(
     EFFORTS.map((value) => ({ value })),
     current !== undefined && (EFFORTS as readonly string[]).includes(current)
       ? current
-      : DEFAULT_CONFIG.effort,
+      : reset
+        ? undefined
+        : DEFAULT_CONFIG.effort,
     reset,
   );
 }
