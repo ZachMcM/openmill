@@ -96,6 +96,9 @@ openmill config set effort high --repo .
 openmill config set trusted_bots "coderabbitai[bot],copilot-pull-request-reviewer[bot]" --repo .
 ```
 
+Run `openmill config` on its own to pick keys and values from a menu instead. See
+[CLI reference](./cli.md#openmill-config-action).
+
 When you pass `--repo <path>`, openmill resolves the path to the git repository root and reads or
 writes under `repos[<root>]`.
 
