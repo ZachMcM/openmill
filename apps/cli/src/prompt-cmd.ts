@@ -5,10 +5,9 @@ import { PROMPT_KINDS, type PromptKind, type PromptSource } from "@openmill/core
 import type { Client } from "@openmill/server/client";
 import { Argument, Command } from "commander";
 import pc from "picocolors";
-import { pickScope, scopeQuery, type Scope } from "./config-prompts.ts";
+import { pickScope, scopeRepo, type Scope } from "./config-prompts.ts";
 import { connect } from "./connect.ts";
 import { editInEditor } from "./editor.ts";
-import { unwrap } from "./output.ts";
 import { readStdin } from "./system.ts";
 import { answer, isInteractive } from "./ui.ts";
 
@@ -22,8 +21,8 @@ interface RepoOption {
   repo?: string;
 }
 
-export function repoQuery({ repo }: RepoOption): { repo?: string } {
-  return { repo: repo === undefined ? undefined : resolve(repo) };
+export function repoPath({ repo }: RepoOption): string | undefined {
+  return repo === undefined ? undefined : resolve(repo);
 }
 
 function kindArgument(name = "<kind>"): Argument {
@@ -47,7 +46,7 @@ async function promptText(text: string | undefined, file: string | undefined): P
 }
 
 function fetchPrompt(client: Client, kind: PromptKind, scope: Scope) {
-  return unwrap(client.prompts[":kind"].$get({ param: { kind }, query: scopeQuery(scope) }));
+  return client.prompts.get(kind, scopeRepo(scope));
 }
 
 type Prompt = Awaited<ReturnType<typeof fetchPrompt>>;
@@ -82,13 +81,7 @@ async function editPrompt(client: Client, scope: Scope, kind?: PromptKind): Prom
     return;
   }
 
-  const result = await unwrap(
-    client.prompts[":kind"].$put({
-      param: { kind: current.kind },
-      query: scopeQuery(scope),
-      json: { value },
-    }),
-  );
+  const result = await client.prompts.set(current.kind, value, scopeRepo(scope));
 
   p.outro(summary(result));
 }
@@ -105,9 +98,7 @@ async function resetPrompt(client: Client, scope: Scope): Promise<void> {
   }
 
   const { kind } = await selectPrompt("Which override should be removed?", overridden);
-  const result = await unwrap(
-    client.prompts[":kind"].$delete({ param: { kind }, query: scopeQuery(scope) }),
-  );
+  const result = await client.prompts.unset(kind, scopeRepo(scope));
 
   p.outro(summary(result));
 }
@@ -148,12 +139,7 @@ export function promptCommand(): Command {
     .description("print the prompt that applies, and whether it is overridden")
     .addArgument(kindArgument("[kind]").default("feature"))
     .action(async (kind: PromptKind, _options: unknown, command: Command) => {
-      const result = await unwrap(
-        (await connect()).prompts[":kind"].$get({
-          param: { kind },
-          query: repoQuery(command.optsWithGlobals()),
-        }),
-      );
+      const result = await (await connect()).prompts.get(kind, repoPath(command.optsWithGlobals()));
 
       report(result);
       console.log(result.text);
@@ -169,13 +155,7 @@ export function promptCommand(): Command {
       async (kind: PromptKind, text: string | undefined, _options: unknown, command: Command) => {
         const options = command.optsWithGlobals<RepoOption & { file?: string }>();
         const value = await promptText(text, options.file);
-        const result = await unwrap(
-          (await connect()).prompts[":kind"].$put({
-            param: { kind },
-            query: repoQuery(options),
-            json: { value },
-          }),
-        );
+        const result = await (await connect()).prompts.set(kind, value, repoPath(options));
 
         report(result);
       },
@@ -205,12 +185,7 @@ export function promptCommand(): Command {
       const options = command.optsWithGlobals<RepoOption>();
 
       if (kind !== undefined) {
-        const result = await unwrap(
-          (await connect()).prompts[":kind"].$delete({
-            param: { kind },
-            query: repoQuery(options),
-          }),
-        );
+        const result = await (await connect()).prompts.unset(kind, repoPath(options));
 
         report(result);
 

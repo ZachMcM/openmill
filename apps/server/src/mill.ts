@@ -54,7 +54,7 @@ import {
   type Run,
 } from "@openmill/db";
 import { writeConfigValue, writePromptOverride, writeRepoConfigValue } from "./config-store.ts";
-import { ApiError } from "./errors.ts";
+import { ApiError } from "./http/validate.ts";
 import { createEventBus, type EventBus } from "./events.ts";
 import { gitRoot, listJobBranchIds } from "./git.ts";
 import type { GitHub } from "./github.ts";

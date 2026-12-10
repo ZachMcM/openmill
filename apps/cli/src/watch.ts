@@ -1,6 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { resolvePaths, type JobList } from "@openmill/core";
-import { streamEvents } from "@openmill/server/client";
+import type { JobList } from "@openmill/core";
 import pc from "picocolors";
 import { connect } from "./connect.ts";
 import { formatJobs, listQuery, type ListOptions } from "./jobs.ts";
@@ -41,11 +40,11 @@ export async function watch(options: ListOptions): Promise<void> {
   let backoff = MIN_BACKOFF_MS;
 
   try {
-    await connect();
+    const client = await connect();
 
     while (!signal.aborted) {
       try {
-        await streamEvents(resolvePaths().socket, query, {
+        await client.events.stream(query, {
           signal,
           onEvent: ({ data }) => {
             latest = data;

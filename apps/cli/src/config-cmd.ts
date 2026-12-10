@@ -20,13 +20,13 @@ import {
   promptEffort,
   promptModel,
   promptProvider,
-  scopeQuery,
+  scopeRepo,
   selectValue,
   type Scope,
 } from "./config-prompts.ts";
 import { connect } from "./connect.ts";
-import { table, unwrap } from "./output.ts";
-import { repoQuery } from "./prompt-cmd.ts";
+import { table } from "./output.ts";
+import { repoPath } from "./prompt-cmd.ts";
 import { answer, isInteractive } from "./ui.ts";
 
 type Key = ConfigKey | RepoConfigKey;
@@ -86,7 +86,7 @@ function keysFor(scope: Scope): readonly Key[] {
 }
 
 function fetchConfig(client: Client, scope: Scope) {
-  return unwrap(client.config.$get({ query: scopeQuery(scope) }));
+  return client.config.get(scopeRepo(scope));
 }
 
 function keyState({ config, repo }: Snapshot, key: Key): KeyState {
@@ -211,12 +211,12 @@ async function saveKey(
   key: Key,
   value: string | undefined,
 ): Promise<Snapshot> {
-  const request = { param: { key }, query: scopeQuery(scope) };
+  const repo = scopeRepo(scope);
 
   if (value === undefined) {
-    await unwrap(client.config[":key"].$delete(request));
+    await client.config.unset(key, repo);
   } else {
-    await unwrap(client.config[":key"].$put({ ...request, json: { value } }));
+    await client.config.set(key, value, repo);
   }
 
   const snapshot = await fetchConfig(client, scope);
@@ -318,9 +318,9 @@ export function configCommand(): Command {
     .command("get")
     .argument("<key>", KEYS_HELP)
     .action(async (key: string, _options: unknown, command: Command) => {
-      const { config: values, repo } = await unwrap(
-        (await connect()).config.$get({ query: repoQuery(command.optsWithGlobals()) }),
-      );
+      const { config: values, repo } = await (
+        await connect()
+      ).config.get(repoPath(command.optsWithGlobals()));
 
       if (repo && isRepoConfigKey(key)) {
         console.log(String(repo.resolved[key] ?? ""));
@@ -346,13 +346,7 @@ export function configCommand(): Command {
         const options = command.optsWithGlobals<RepoOption>();
 
         if (key !== undefined && value !== undefined) {
-          await unwrap(
-            (await connect()).config[":key"].$put({
-              param: { key },
-              query: repoQuery(options),
-              json: { value },
-            }),
-          );
+          await (await connect()).config.set(key, value, repoPath(options));
 
           return;
         }
@@ -375,9 +369,7 @@ export function configCommand(): Command {
       const options = command.optsWithGlobals<RepoOption>();
 
       if (key !== undefined) {
-        await unwrap(
-          (await connect()).config[":key"].$delete({ param: { key }, query: repoQuery(options) }),
-        );
+        await (await connect()).config.unset(key, repoPath(options));
 
         return;
       }
@@ -390,9 +382,9 @@ export function configCommand(): Command {
     });
 
   config.command("list").action(async (_options: unknown, command: Command) => {
-    const { config: values, repo } = await unwrap(
-      (await connect()).config.$get({ query: repoQuery(command.optsWithGlobals()) }),
-    );
+    const { config: values, repo } = await (
+      await connect()
+    ).config.get(repoPath(command.optsWithGlobals()));
 
     if (!repo) {
       console.log(

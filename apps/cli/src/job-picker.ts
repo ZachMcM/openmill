@@ -5,7 +5,6 @@ import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import { connect } from "./connect.ts";
 import { listQuery, type ListOptions } from "./jobs.ts";
-import { unwrap } from "./output.ts";
 import { age, answer, isInteractive, state } from "./ui.ts";
 
 type PickCommand = "show" | "open" | "cancel" | "requeue";
@@ -39,7 +38,7 @@ const EMPTY_MESSAGES: Record<PickCommand, string> = {
 };
 
 async function listJobs(client: Client, options: ListOptions): Promise<JobSummary[]> {
-  const { jobs } = await unwrap(client.jobs.$get({ query: listQuery(options) }));
+  const { jobs } = await client.jobs.list(listQuery(options));
 
   return jobs;
 }

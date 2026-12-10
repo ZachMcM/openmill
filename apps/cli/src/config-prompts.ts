@@ -141,8 +141,8 @@ function tildify(path: string): string {
   return path.startsWith(home) ? `~${path.slice(home.length)}` : path;
 }
 
-export function scopeQuery(scope: Scope): { repo?: string } {
-  return scope.scope === "repo" ? { repo: scope.repo } : {};
+export function scopeRepo(scope: Scope): string | undefined {
+  return scope.scope === "repo" ? scope.repo : undefined;
 }
 
 export async function pickScope(repoFlag?: string, message = "Which config?"): Promise<Scope> {
