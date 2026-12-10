@@ -12,6 +12,21 @@ PR needs your eyes.
 Everything runs on your machine. There is no hosted service, no repo-level config file, and no
 `.gitignore` churn.
 
+> **Early release (v0.1).** openmill is new. Expect rough edges, breaking changes between minor
+> versions, and the occasional job that needs a nudge. It only ever opens draft PRs and never
+> merges, so you stay the last step before anything lands. Please
+> [file an issue](https://github.com/ZachMcM/openmill/issues/new/choose) when something breaks.
+
+## What is T3 Code?
+
+[T3 Code](https://t3.codes) is a desktop app and CLI (`t3`) for running coding agents such as
+Claude Code and Codex in threads. openmill doesn't run agents itself. It starts T3 Code threads,
+polls them, and handles the git, GitHub, and notification work around them.
+
+openmill never calls the Linear, Jira, or Notion APIs. The agent inside T3 Code reads tickets
+through MCP servers, so Linear, Jira, and Notion URLs only work once you configure the matching MCP
+server in T3 Code. Local markdown files and inline prompts (`-p`) need no MCP setup.
+
 ## Install
 
 Requires macOS or Linux, Node 24 or later, `git`, the GitHub CLI (`gh`) signed in with
@@ -36,6 +51,22 @@ notification helper (`Openmill.app`). Later installs and updates skip the wizard
 See [Installation](docs/installation.md) for details.
 
 ## Quick start
+
+This path needs no MCP servers. It uses a throwaway GitHub repo so you can watch a full run without
+touching real code.
+
+```sh
+openmill doctor                      # check node, git, gh, t3, and config
+gh repo create openmill-sandbox --private --clone --add-readme
+cd openmill-sandbox
+openmill add -p "Add a hello.py that prints 'hello from openmill' and a test for it"
+openmill watch                       # follow the job until its draft PR opens
+```
+
+openmill creates a worktree, starts a T3 Code thread, and the agent opens a draft PR on
+`openmill-sandbox`. Delete the repo with `gh repo delete openmill-sandbox` when you're done.
+
+## Queueing work
 
 Queue work from any supported target:
 
@@ -66,6 +97,25 @@ Once the draft PR is open, openmill polls GitHub with conditional ETag requests 
 GraphQL queries. When CI fails or a trusted reviewer leaves unresolved threads, openmill queues a
 follow-up turn. When a parent PR merges, openmill rebases and retargets its stacked children.
 
+## Troubleshooting
+
+- Run `openmill doctor` to check prerequisites and setup. See
+  [CLI reference](docs/cli.md#openmill-doctor).
+- Read the server log at `~/.openmill/server.log`.
+- For more detail, stop the server and start it again with debug logging:
+
+  ```sh
+  openmill server stop
+  OPENMILL_DEBUG=1 openmill ls
+  ```
+
+- Common first-run problems:
+  - `gh auth status` fails: run `gh auth login`.
+  - The repo has no `origin` remote: openmill pushes branches to `origin`, so add one with
+    `git remote add origin <url>`.
+  - `t3` is missing from `PATH`: install T3 Code and check that `t3 --version` works.
+  - A Linear, Jira, or Notion job stalls in `needs_input`: configure that MCP server in T3 Code.
+
 ## Documentation
 
 - [Installation](docs/installation.md): prerequisites, `install.sh`, the setup wizard, native
@@ -78,6 +128,8 @@ follow-up turn. When a parent PR merges, openmill rebases and retargets its stac
 - [Configuration](docs/configuration.md): `~/.openmill/config.json`, JSON Schema autocomplete,
   per-repo overrides, and prompt templates
 - [Contributing](CONTRIBUTING.md): local development setup
+- [Security](SECURITY.md): reporting vulnerabilities and the trust model
+- [Changelog](CHANGELOG.md)
 
 ## License
 

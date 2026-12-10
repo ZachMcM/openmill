@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/ZachMcM/openmill/main/install.sh | 
 Install a specific version:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ZachMcM/openmill/main/install.sh | sh -s -- --version v2.0.0
+curl -fsSL https://raw.githubusercontent.com/ZachMcM/openmill/main/install.sh | sh -s -- --version v0.1.0
 ```
 
 `install.sh` checks for Node 24 or later, downloads `openmill-<version>.tar.gz` and `SHA256SUMS`
@@ -90,7 +90,7 @@ Turn notifications off at any time with `openmill config set notify_desktop fals
 ```sh
 openmill update
 openmill update --prerelease
-openmill update --version v2.0.0-rc.1
+openmill update --version v0.1.0-rc.1
 openmill update --force
 ```
 
@@ -102,16 +102,38 @@ older version so the next command starts the new one.
 With `--prerelease`, openmill picks the highest semver tag across both stable releases and
 `-rc.<n>` prereleases.
 
+Run `openmill doctor` after installing or updating to check your setup. See
+[CLI reference](./cli.md#openmill-doctor).
+
+### Upgrading from earlier versions
+
+v0.1.0 is a rewrite built on T3 Code, and it restarts the version numbers. Earlier releases (v0.2
+through v0.8) installed from npm, and their `openmill update` can't upgrade to v0.1.0. Stop the old
+server, back up your job history, remove the npm package, and install with `install.sh`:
+
+```sh
+openmill server stop
+cp ~/.openmill/openmill.db ~/.openmill/openmill.db.bak
+npm uninstall -g openmill
+curl -fsSL https://raw.githubusercontent.com/ZachMcM/openmill/main/install.sh | sh
+```
+
+The new server migrates the database on its first start. It moves any job left in `running`
+without a T3 Code thread ID, such as a job started by an older build, to `failed`. Run
+`openmill requeue <id>` to start one again in a new T3 Code thread.
+
 ## Uninstalling
 
 ```sh
 openmill uninstall
 openmill uninstall --purge
+openmill uninstall --purge --yes
 ```
 
 `openmill uninstall` stops the background server and removes installed versions, CLI symlinks,
 `~/.openmill/Openmill.app`, and the installed `openmill-verify` skill links or copies. It keeps your config
-and database under `~/.openmill` unless you pass `--purge`.
+and database under `~/.openmill` unless you pass `--purge`. `--purge` asks before deleting
+`~/.openmill`; add `--yes` to skip the prompt (required when stdin is not a terminal).
 
 Next: [Usage](./usage.md), [CLI reference](./cli.md), [How it works](./how-it-works.md), or
 [Configuration](./configuration.md).

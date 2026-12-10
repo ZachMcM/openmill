@@ -8,7 +8,7 @@ committing, watches GitHub PRs, restacks dependent branches, and tracks job stat
 The first CLI command that needs the daemon starts it in the background. State lives under
 `~/.openmill` (or `OPENMILL_HOME` when set):
 
-- **Unix socket.** The Hono HTTP server listens on `~/.openmill/openmill.sock` with mode `0600`.
+- **Unix socket.** The Hono HTTP server listens on `~/.openmill/server.sock` with mode `0600`.
   It never binds a TCP port. `openmill watch` subscribes to `GET /events` over Server-Sent Events
   (SSE) on the same socket.
 - **SQLite.** Job records and watcher state live in `~/.openmill/openmill.db`, opened only by the
@@ -37,14 +37,18 @@ This design gives two practical guarantees:
    follow-ups and restacks until the turn finishes, and resumes watching once commits are pushed.
 
 A job is `done` when its branch has an open draft PR. If the thread finishes without opening a PR,
-openmill prompts it once to open the PR or ask its blocking question. If it stops again without a
-PR, the job moves to `needs_input` and sends a desktop notification. A `needs_input` job does not
-count against `concurrency`.
+the job moves to `needs_input` and openmill sends a desktop notification. openmill does not send
+the thread another turn on its own. Open the thread with `openmill open <id>` and answer its
+question or ask it to open the PR. Once a draft PR exists on the branch, openmill picks it up and
+the job moves to `done`. A `needs_input` job does not count against `concurrency`.
 
 ## Pre-commit verification (`openmill-verify` skill)
 
-openmill ships a single `openmill-verify` skill installed via symlink or copy into your Claude, Codex, and
-Antigravity skill directories. There are no Claude or Codex plugins and no static subagent files.
+openmill ships a single `openmill-verify` skill, installed by symlink or copy into your Claude,
+Codex, and Antigravity skill directories. There are no Claude or Codex plugins and no static
+subagent files. openmill marks every copy it writes with a `.openmill-managed` file and never
+replaces or deletes an `openmill-verify` folder it didn't create. See
+[Installation](./installation.md#first-run-wizard).
 
 Before committing, the default `feature` and `followup` prompts instruct the agent to run the
 `openmill-verify` skill. The skill spawns two fresh-context, read-only subagents in parallel:
@@ -84,8 +88,11 @@ openmill queues a follow-up turn in the job's worktree.
 Whether a follow-up pushes automatically depends on [`review_push` and `ci_push`](./configuration.md):
 
 - **`wait` (default for `review_push`).** The agent commits its fix and stops. The job moves to
-  `awaiting_push` and notifies you. Inspect the diff, then run `openmill requeue <id>` or reply in
-  the T3 Code thread to let it push and post replies.
+  `awaiting_push` and notifies you. The follow-up prompt tells the agent not to push. Inspect the
+  diff in the worktree, then approve in one of two ways:
+  - Run `openmill requeue <id>` to let the agent push and post its replies.
+  - Push the branch yourself, or reply in the T3 Code thread and have the agent push it. Once the
+    thread is idle and the branch is pushed with a clean worktree, the job moves to `done`.
 - **`auto` (default for `ci_push`).** The agent pushes as soon as checks and `openmill-verify` pass.
 
 If [`followup_attempts`](./configuration.md) runs in a row (3 by default) fail to resolve the same
@@ -103,7 +110,11 @@ force-pushes with lease, and retargets the child PR one stack level at a time.
 If a rebase conflicts, or if a follow-up push to a parent branch creates a conflict with a child
 branch, openmill runs a conflict reconciliation turn under the `review_push` gate. After
 `followup_attempts` failed conflict runs against the same base commit, the job moves to
-`needs_input`. When a job's PR merges, openmill removes its worktree and local branch.
+`needs_input`.
+
+When a job's PR merges, openmill removes its worktree and local branch. It keeps both if the T3 Code
+thread is still running a turn, the worktree has uncommitted changes, or the branch has commits that
+aren't on `origin`, and logs the reason to `~/.openmill/server.log`.
 
 ## Notifications
 
@@ -124,7 +135,7 @@ thread. On Linux, notifications use `notify-send -a openmill -i <icon>`. See
 | `awaiting_push` | A gated follow-up committed changes and is waiting for your approval to push  |
 | `done`          | The draft PR is open and the server is watching it                            |
 | `failed`        | The run hit an error; run `openmill requeue <id>` to retry                    |
-| `merged`        | The PR merged and its worktree was cleaned up                                 |
+| `merged`        | The PR merged; openmill removes the worktree unless it holds unpushed work    |
 | `closed`        | The PR closed without merging; reopening it moves the job back to `done`      |
 | `cancelled`     | You ran `openmill cancel <id>`                                                |
 

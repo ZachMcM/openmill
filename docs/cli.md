@@ -15,6 +15,7 @@ session.
 | `--deps <id...>`      | One or more dependency job IDs to stack on top of                         |
 | `-p, --prompt <text>` | Inline prompt target                                                      |
 | `--interactive`       | Create stacked worktree and T3 Code thread without the autonomous PR loop |
+| `--repo <path>`       | Target repo (defaults to the git root of the current directory)           |
 | `--base <branch>`     | Override the base branch for this job                                     |
 | `--provider <name>`   | Override the T3 Code provider for this job                                |
 | `--model <name>`      | Override the model for this job                                           |
@@ -114,6 +115,13 @@ Run the setup wizard and install the `openmill-verify` skill and macOS `Openmill
 | `--reconfigure` | Rerun the setup wizard even when `setupComplete` is true |
 | `--yes`         | Accept defaults without interactive prompts              |
 
+### `openmill doctor`
+
+Check prerequisites and setup: Node version, `git`, the current repo's `origin` remote, `gh auth
+status`, `t3 --version`, `config.json`, the `openmill-verify` skill, `Openmill.app` on macOS, and
+whether the server is running. Prints the socket and log paths. Exits with code 1 if any check
+fails.
+
 ### `openmill update`
 
 Download and install a release through `install.sh`.
@@ -121,7 +129,7 @@ Download and install a release through `install.sh`.
 | Flag              | Description                                                     |
 | ----------------- | --------------------------------------------------------------- |
 | `--prerelease`    | Pick the latest release across stable and `-rc.<n>` prereleases |
-| `--version <tag>` | Install a specific release tag (for example `v2.0.0-rc.1`)      |
+| `--version <tag>` | Install a specific release tag (for example `v0.1.0-rc.1`)      |
 | `--force`         | Reinstall even if already on the target version                 |
 
 ### `openmill uninstall`
@@ -129,9 +137,10 @@ Download and install a release through `install.sh`.
 Stop the server and remove installed versions, CLI symlinks, `Openmill.app`, and `openmill-verify` skill
 links or copies.
 
-| Flag      | Description                                        |
-| --------- | -------------------------------------------------- |
-| `--purge` | Also delete `~/.openmill` (config, database, data) |
+| Flag        | Description                                                    |
+| ----------- | -------------------------------------------------------------- |
+| `--purge`   | Also delete `~/.openmill` (config, database, data)             |
+| `-y, --yes` | With `--purge`, delete `~/.openmill` without asking to confirm |
 
 ## Environment variables
 
