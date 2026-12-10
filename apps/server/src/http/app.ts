@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import type { Mill } from "../mill.ts";
+import type { Mill } from "../mill/index.ts";
 import { configRoutes } from "./routes/config.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { jobRoutes } from "./routes/jobs.ts";

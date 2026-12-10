@@ -17,7 +17,7 @@ import {
   type NewRun,
   type Run,
 } from "@openmill/db";
-import { branchState, git, withRepoLock } from "../git.ts";
+import { branchState, git, withRepoLock } from "../sys/git.ts";
 import type { ThreadState } from "../runner/types.ts";
 import type { MillContext } from "./context.ts";
 import { completeFollowup } from "./followups.ts";

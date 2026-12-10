@@ -1,6 +1,6 @@
 import type { JobState } from "@openmill/core";
 import type { Job } from "@openmill/db";
-import type { Runner, ThreadState } from "./runner/types.ts";
+import type { Runner, ThreadState } from "./types.ts";
 
 const THREAD_POLL_MS = 2_500;
 

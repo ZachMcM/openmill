@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { isRecord } from "@openmill/core";
-import { exec, type ExecOptions } from "../exec.ts";
+import { exec, type ExecOptions } from "../sys/exec.ts";
 import type { Runner, StartThreadInput, StartThreadResult, ThreadState } from "./types.ts";
 
 export type Exec = (

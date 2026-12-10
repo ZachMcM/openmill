@@ -1,6 +1,6 @@
 import type { Config, Paths, PrObservation } from "@openmill/core";
 import type { Db, Job } from "@openmill/db";
-import type { GitHub } from "../github.ts";
+import type { GitHub } from "../github/client.ts";
 import type { Notify } from "../notifier/index.ts";
 import type { Runner } from "../runner/types.ts";
 

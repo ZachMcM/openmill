@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { exec } from "./exec.ts";
+import { exec } from "../sys/exec.ts";
 
 export interface GitHub {
   findOpenDraft(repo: string, branch: string): Promise<string | undefined>;

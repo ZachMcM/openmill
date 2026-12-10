@@ -1,0 +1,151 @@
+import {
+  SESSION_STATES,
+  WATCHED_STATES,
+  conflictReason,
+  decideConflict,
+  stackedOn,
+  type ConflictDecision,
+  type JobState,
+  type PrEvent,
+  type PrObservation,
+} from "@openmill/core";
+import { getJob, latestRun, listJobs, updateJob, type Job, type RestackRecord } from "@openmill/db";
+import { removeWorktree, withRepoLock } from "../sys/git.ts";
+import type { MillContext } from "./context.ts";
+import { endRun, transition } from "./lifecycle.ts";
+
+const PR_STATE_EVENTS: ReadonlyArray<[PrEvent, JobState]> = [
+  ["merged", "merged"],
+  ["closed", "closed"],
+  ["reopened", "done"],
+];
+
+export function applyPrEvents(
+  ctx: MillContext,
+  key: number,
+  events: PrEvent[],
+  observation: PrObservation,
+): void {
+  const job = getJob(ctx.db, key);
+
+  if (!job) {
+    return;
+  }
+
+  ctx.log(`${job.id} PR events: ${events.join(", ")}`);
+
+  if (!WATCHED_STATES.includes(job.state as JobState)) {
+    return;
+  }
+
+  const next = PR_STATE_EVENTS.find(([event]) => events.includes(event))?.[1];
+
+  if (next && transition(ctx, key, { to: next, fields: { nextRun: null } }) && next !== "done") {
+    void prEnded(ctx, job, next, observation);
+  }
+}
+
+export function applyMergeable(ctx: MillContext, key: number, mergeable: boolean | null): void {
+  const job = getJob(ctx.db, key);
+
+  if (job && conflictDecision(ctx, job, mergeable) === "clear") {
+    transition(ctx, key, { from: ["needs_input"], to: "done", fields: { blockedReason: null } });
+  }
+}
+
+export function conflictDecision(
+  ctx: MillContext,
+  job: Job,
+  mergeable: boolean | null,
+): ConflictDecision {
+  if (!job.prBaseBranch) {
+    return "none";
+  }
+
+  return decideConflict({
+    state: job.state as JobState,
+    restacking: job.restack !== null,
+    parentRestacking: parentRestacking(ctx, job),
+    blockedReason: job.blockedReason,
+    base: job.prBaseBranch,
+    mergeable,
+  });
+}
+
+const RESTACK_RUN_STATES: readonly JobState[] = [
+  "queued",
+  "running",
+  "needs_input",
+  "awaiting_push",
+];
+
+function parentRestacking(ctx: MillContext, job: Job): boolean {
+  const parent = listJobs(ctx.db).find(
+    (other) =>
+      other.repoPath === job.repoPath &&
+      other.key !== job.key &&
+      other.branchName === job.prBaseBranch,
+  );
+
+  return (
+    parent !== undefined &&
+    (parent.restack !== null ||
+      (latestRun(ctx.db, parent.key)?.kind === "restack" &&
+        RESTACK_RUN_STATES.includes(parent.state as JobState)))
+  );
+}
+
+async function prEnded(
+  ctx: MillContext,
+  job: Job,
+  state: JobState,
+  observation: PrObservation,
+): Promise<void> {
+  const run = latestRun(ctx.db, job.key);
+  const live = SESSION_STATES.includes(job.state as JobState) && run !== undefined && !run.endedAt;
+
+  if (run && live) {
+    endRun(ctx, run, { status: "done" });
+  }
+
+  if (state === "merged") {
+    if (job.prBaseBranch) {
+      markDependents(ctx, job, { base: job.prBaseBranch, cut: observation.headSha });
+    }
+
+    await cleanUpMerged(ctx, job);
+  }
+
+  if (live) {
+    ctx.schedule();
+  }
+}
+
+export function markDependents(ctx: MillContext, parent: Job, restack: RestackRecord): void {
+  for (const job of listJobs(ctx.db)) {
+    if (!stackedOn(job, parent)) {
+      continue;
+    }
+
+    updateJob(ctx.db, job.key, { restack });
+
+    // The fast lane can report the conflict a parent merge causes before the watcher sees the merge.
+    if (job.blockedReason === conflictReason(parent.branchName)) {
+      transition(ctx, job.key, {
+        from: ["needs_input"],
+        to: "done",
+        fields: { blockedReason: null },
+      });
+    }
+  }
+}
+
+async function cleanUpMerged(ctx: MillContext, job: Job): Promise<void> {
+  try {
+    await withRepoLock(job.repoPath, () =>
+      removeWorktree(job.repoPath, job.worktreePath, job.branchName),
+    );
+  } catch (error) {
+    ctx.log(`cleaning up merged job ${job.id} failed: ${String(error)}`);
+  }
+}

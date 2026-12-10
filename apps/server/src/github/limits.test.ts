@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PAUSE, classifyError, classifyResponse } from "./github-limits.ts";
+import { DEFAULT_PAUSE, classifyError, classifyResponse } from "./limits.ts";
 
 const NOW = Date.parse("2026-12-09T12:00:00Z");
 

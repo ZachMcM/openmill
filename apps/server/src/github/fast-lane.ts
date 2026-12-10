@@ -1,7 +1,7 @@
 import { fastLaneInterval } from "@openmill/core";
 import type { Job } from "@openmill/db";
 import { z } from "zod";
-import { classifyResponse, ssoMessage } from "./github-limits.ts";
+import { classifyResponse, ssoMessage } from "./limits.ts";
 import type { PrRef } from "./pr-query.ts";
 
 const REQUEST_TIMEOUT = 5_000;
