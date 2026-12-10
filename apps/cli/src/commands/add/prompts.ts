@@ -110,7 +110,7 @@ async function promptOverrides(stacked: boolean): Promise<Partial<AddOptions>> {
 
   const base = stacked ? undefined : await promptBase();
   const provider = await promptProvider(undefined, { reset: JOB_DEFAULT });
-  const model = await promptModel(undefined, provider, { blank: "uses the configured model" });
+  const model = await promptModel(undefined, { blank: "uses the configured model" });
   const effort = await promptEffort(undefined, { reset: JOB_DEFAULT });
 
   return { base, provider, model, effort };

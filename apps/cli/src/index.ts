@@ -5,6 +5,7 @@ import pkg from "../package.json" with { type: "json" };
 import { addCommand } from "./commands/add/index.ts";
 import { cancelCommand } from "./commands/cancel.ts";
 import { configCommand } from "./commands/config/index.ts";
+import { doctorCommand } from "./commands/doctor.ts";
 import { installCommand } from "./commands/install.ts";
 import { lsCommand } from "./commands/ls.ts";
 import { openCommand } from "./commands/open.ts";
@@ -32,6 +33,7 @@ const program = new Command()
   .addCommand(promptCommand())
   .addCommand(serverCommand())
   .addCommand(installCommand())
+  .addCommand(doctorCommand())
   .addCommand(updateCommand())
   .addCommand(uninstallCommand());
 
