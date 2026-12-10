@@ -152,6 +152,7 @@ test("upserts PR observations", () => {
     ...observation,
     headSha: "def",
     mergeable: true,
+    heldThreads: [],
     latestReviewId: null,
     readyNotifiedSha: "def",
   });

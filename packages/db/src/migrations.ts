@@ -100,4 +100,7 @@ export const migrations: readonly string[] = [
   ALTER TABLE jobs DROP COLUMN docSnapshot;
   ALTER TABLE jobs DROP COLUMN projectSnapshot;
   `,
+  `
+  ALTER TABLE pr_observations ADD COLUMN heldThreads text NOT NULL DEFAULT '[]';
+  `,
 ];

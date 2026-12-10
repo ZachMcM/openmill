@@ -85,6 +85,32 @@ export async function removeWorktree(repo: string, path: string, branch: string)
   }
 }
 
+// Returns why removing the worktree and branch would lose work, or undefined when it's safe.
+export async function removalRisk(
+  repo: string,
+  path: string,
+  branch: string,
+  pushedSha: string | undefined,
+): Promise<string | undefined> {
+  if (existsSync(path) && (await isDirty(path))) {
+    return "the worktree has uncommitted changes";
+  }
+
+  if (!(await branchExists(repo, branch))) {
+    return undefined;
+  }
+
+  const ref = `refs/heads/${branch}`;
+
+  if (pushedSha !== undefined && (await git(repo, ["rev-parse", ref])) === pushedSha) {
+    return undefined;
+  }
+
+  const unpushed = await git(repo, ["rev-list", "--count", ref, "--not", "--remotes=origin"]);
+
+  return unpushed === "0" ? undefined : `${branch} has ${unpushed} commits not on origin`;
+}
+
 export async function fetchBranch(job: {
   repoPath: string;
   worktreePath: string;

@@ -147,3 +147,16 @@ export function send(
     ctx.log(`notification for ${job.id} failed: ${String(error)}`);
   }
 }
+
+export async function sessionBusy(ctx: MillContext, job: Job): Promise<boolean> {
+  if (!job.threadId) {
+    return false;
+  }
+
+  const thread = await ctx.runner.show(job.threadId).catch(() => undefined);
+
+  return (
+    thread !== undefined &&
+    (thread.status === "running" || thread.activeRunId !== null || thread.pendingRequestCount > 0)
+  );
+}

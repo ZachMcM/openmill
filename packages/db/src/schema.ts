@@ -1,6 +1,7 @@
 export interface ChecksRecord {
   state: string | null;
   checks: Array<{ name: string; status: string; conclusion: string | null; kind?: "status" }>;
+  total?: number;
 }
 
 export type RunKindRecord = "feature" | "followup" | "restack";
@@ -94,6 +95,7 @@ export interface PrObservationRow {
   headSha: string;
   checks: ChecksRecord;
   unresolvedThreads: string[];
+  heldThreads: string[];
   latestReviewId: string | null;
   readyNotifiedSha: string | null;
   mergeable: boolean | null;
