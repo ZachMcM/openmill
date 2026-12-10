@@ -26,9 +26,12 @@ or Jira issue reuses its job. For reused IDs and explicit `--id` values, unstart
 place and started jobs require `--force`.
 
 You can override defaults for a single job with `--base`, `--provider`, `--model`, and `--effort`.
-A job keeps the settings it was queued with, so later config edits do not alter queued or running
-jobs. Re-adding an ID that is already running or finished fails unless you pass `--force`, which
-replaces the job from scratch.
+openmill saves the flags you pass on the job, and later config edits don't change them. Settings you
+don't pass resolve from config when the job launches, so a config edit made while a job is still
+`queued` applies to that job. Re-adding an ID that is already running or finished fails unless you
+pass `--force`, which replaces the job from scratch.
+
+Pass `--repo <path>` to queue a job for a repository other than the one you're in.
 
 ## Stacking dependent PRs
 
@@ -87,6 +90,12 @@ the server restarts.
 
 `openmill cancel <id>` cancels the job in openmill and, if a T3 Code thread is still active, prints
 the thread info so you can stop or inspect it in T3 Code.
+
+## Bot reviewers
+
+openmill ignores bot reviewers such as Copilot or CodeRabbit until you add their logins to
+[`trusted_bots`](./configuration.md#editing-config-from-the-cli). See
+[How it works](./how-it-works.md#pr-watching) for which reviewers openmill trusts.
 
 ## Customizing prompts
 
