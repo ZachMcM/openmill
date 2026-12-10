@@ -20,6 +20,7 @@ import {
   promptEffort,
   promptModel,
   promptProvider,
+  scopeQuery,
   selectValue,
   type Scope,
 } from "./config-prompts.ts";
@@ -78,10 +79,6 @@ function formatValue(value: unknown, fallback: string): string {
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
-}
-
-function scopeQuery(scope: Scope): { repo?: string } {
-  return scope.scope === "repo" ? { repo: scope.repo } : {};
 }
 
 function keysFor(scope: Scope): readonly Key[] {
