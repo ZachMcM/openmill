@@ -1,6 +1,6 @@
 import { request } from "node:http";
 import { hc } from "hono/client";
-import type { AddRequest, JobListQuery, JobsEvent, PromptKind } from "@openmill/core";
+import type { AddRequest, JobListQuery, JobsEvent, PromptKind, PruneRequest } from "@openmill/core";
 import type { AppType } from "./app.ts";
 import { createSseParser } from "./sse.ts";
 
@@ -143,6 +143,7 @@ export function createClient(socketPath: string) {
         unwrap(api.jobs[":id"].cancel.$post(jobRequest(id, repo))),
       requeue: (id: string, repo?: string) =>
         unwrap(api.jobs[":id"].requeue.$post(jobRequest(id, repo))),
+      prune: (json: PruneRequest) => unwrap(api.jobs.prune.$post({ json })),
     },
     config: {
       get: (repo?: string) => unwrap(api.config.$get({ query: { repo } })),

@@ -154,6 +154,14 @@ export function updateJob(db: Queryable, key: number, patch: Partial<NewJob>): v
   update(db, jobs, { ...patch, updatedAt: new Date() }, `"key" = ?`, key);
 }
 
+export function deleteJobs(db: Queryable, keys: number[]): void {
+  if (keys.length > 0) {
+    db.$client
+      .prepare(`DELETE FROM jobs WHERE "key" IN (${placeholders(keys.length)})`)
+      .run(...keys);
+  }
+}
+
 export function listDependencies(db: Queryable): Array<[number, number]> {
   return db.$client
     .prepare("SELECT jobKey, dependsOnKey FROM job_dependencies")

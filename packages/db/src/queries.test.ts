@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { openDb, type Db } from "./client.ts";
 import {
+  deleteJobs,
   getJob,
   getObservation,
   getRun,
@@ -129,6 +130,31 @@ test("replaces dependencies and cascades deletes", () => {
   expect(listDependencies(db)).toEqual([[a.key, c.key]]);
 
   db.$client.prepare(`DELETE FROM jobs WHERE "key" = ?`).run(c.key);
+  expect(listDependencies(db)).toEqual([]);
+});
+
+test("deletes jobs with their runs, dependencies, and observations", () => {
+  const a = addJob("a");
+  const b = addJob("b");
+  const run = insertRun(db, { jobKey: a.key, provider: "codex", effort: "high" });
+
+  setDependencies(db, b.key, [a.key]);
+  saveObservation(db, {
+    jobKey: a.key,
+    prUrl: "https://example.com/pr/1",
+    polledAt: new Date(1_765_000_000_000),
+    state: "MERGED",
+    headSha: "abc",
+    checks: { state: null, checks: [] },
+    unresolvedThreads: [],
+  });
+
+  deleteJobs(db, [a.key]);
+
+  expect(getJob(db, a.key)).toBeUndefined();
+  expect(getJob(db, b.key)).toBeDefined();
+  expect(getRun(db, run.id)).toBeUndefined();
+  expect(getObservation(db, a.key)).toBeUndefined();
   expect(listDependencies(db)).toEqual([]);
 });
 

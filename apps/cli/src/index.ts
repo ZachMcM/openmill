@@ -10,6 +10,7 @@ import { installCommand } from "./commands/install.ts";
 import { lsCommand } from "./commands/ls.ts";
 import { openCommand } from "./commands/open.ts";
 import { promptCommand } from "./commands/prompt.ts";
+import { pruneCommand } from "./commands/prune.ts";
 import { requeueCommand } from "./commands/requeue.ts";
 import { serverCommand } from "./commands/server.ts";
 import { showCommand } from "./commands/show.ts";
@@ -29,6 +30,7 @@ const program = new Command()
   .addCommand(openCommand())
   .addCommand(cancelCommand())
   .addCommand(requeueCommand())
+  .addCommand(pruneCommand())
   .addCommand(configCommand())
   .addCommand(promptCommand())
   .addCommand(serverCommand())

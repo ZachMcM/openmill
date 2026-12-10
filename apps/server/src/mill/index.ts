@@ -14,6 +14,8 @@ import {
   type JobListQuery,
   type JobState,
   type Paths,
+  type PruneRequest,
+  type PruneResult,
   type PromptKind,
   type PromptSource,
   type RepoConfig,
@@ -36,6 +38,7 @@ import {
 import { createEventBus, type EventBus } from "../sys/events.ts";
 import { gitRoot } from "../sys/git.ts";
 import {
+  awaitsHandOff,
   cancelJob,
   detectHandFinished,
   listJobsView,
@@ -49,8 +52,11 @@ import type { MillContext } from "./context.ts";
 import { followUp } from "./followups.ts";
 import { fail } from "./lifecycle.ts";
 import { applyMergeable, applyPrEvents } from "./pr-events.ts";
+import { pruneJobs } from "./prune.ts";
 import { graphFor, launch } from "./session.ts";
 import { applyThread } from "./threads.ts";
+
+const HAND_OFF_CHECK_MS = 60_000;
 
 export interface MillOptions {
   db: Db;
@@ -67,6 +73,8 @@ export class Mill {
   private readonly watcher: PrWatcher;
   private readonly threads: ThreadWatcher;
   private readonly events: EventBus;
+  private readonly handOffCheckedAt = new Map<number, number>();
+  private handOffCheck: Promise<void> | undefined;
   private closed = false;
 
   constructor({ log = () => {}, debug = () => {}, ...options }: MillOptions) {
@@ -118,10 +126,8 @@ export class Mill {
     return addJob(this.ctx, request);
   }
 
-  async list(query: JobListQuery): Promise<JobList> {
-    if ((await detectHandFinished(this.ctx, listJobs(this.ctx.db))).size > 0) {
-      this.schedule();
-    }
+  list(query: JobListQuery): Promise<JobList> {
+    this.checkHandOffs();
 
     return listJobsView(this.ctx, query);
   }
@@ -148,6 +154,19 @@ export class Mill {
 
   requeue(job: Job): Promise<JobState> {
     return requeueJob(this.ctx, job);
+  }
+
+  async prune({ states, before, repo, dryRun }: PruneRequest): Promise<PruneResult> {
+    const filter = {
+      states,
+      before: before === undefined ? undefined : new Date(before),
+      repo: repo === undefined ? undefined : await repoRoot(repo),
+    };
+    const result = await pruneJobs(this.ctx, filter, dryRun);
+
+    this.schedule();
+
+    return result;
   }
 
   subscribe(listener: () => void): () => void {
@@ -274,6 +293,45 @@ export class Mill {
     this.events.emit();
   }
 
+  // Finding hand-off PRs shells out to gh per job, so ls runs it in the background.
+  private checkHandOffs(): void {
+    if (this.closed || this.handOffCheck) {
+      return;
+    }
+
+    const now = Date.now();
+    const candidates = listJobs(this.ctx.db).filter(awaitsHandOff);
+    const keys = new Set(candidates.map((job) => job.key));
+    const due = candidates.filter(
+      (job) => now - (this.handOffCheckedAt.get(job.key) ?? -Infinity) >= HAND_OFF_CHECK_MS,
+    );
+
+    for (const key of this.handOffCheckedAt.keys()) {
+      if (!keys.has(key)) {
+        this.handOffCheckedAt.delete(key);
+      }
+    }
+
+    if (due.length === 0) {
+      return;
+    }
+
+    for (const job of due) {
+      this.handOffCheckedAt.set(job.key, now);
+    }
+
+    this.handOffCheck = detectHandFinished(this.ctx, due)
+      .then((moved) => {
+        if (moved.size > 0) {
+          this.schedule();
+        }
+      })
+      .catch((error: unknown) => this.ctx.log(`checking hand-offs failed: ${String(error)}`))
+      .finally(() => {
+        this.handOffCheck = undefined;
+      });
+  }
+
   reconcile(): void {
     const { db } = this.ctx;
 
@@ -298,6 +356,7 @@ export class Mill {
     await Promise.all([
       this.watcher.close(),
       this.threads.close(),
+      this.handOffCheck,
       Promise.allSettled(this.ctx.launches),
     ]);
   }

@@ -2,6 +2,7 @@ import {
   addRequestSchema,
   jobListQuerySchema,
   jobQuerySchema,
+  pruneRequestSchema,
   suggestIdSchema,
 } from "@openmill/core";
 import { Hono } from "hono";
@@ -15,6 +16,9 @@ export function jobRoutes(mill: Mill) {
     )
     .post("/suggest-id", validate("json", suggestIdSchema), async (c) =>
       c.json({ id: await mill.suggestId(c.req.valid("json")) }),
+    )
+    .post("/prune", validate("json", pruneRequestSchema), async (c) =>
+      c.json(await mill.prune(c.req.valid("json"))),
     )
     .get("/", validate("query", jobListQuerySchema), async (c) =>
       c.json(await mill.list(c.req.valid("query"))),
