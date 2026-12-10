@@ -4,13 +4,9 @@ import { dirname, join, resolve } from "node:path";
 import * as p from "@clack/prompts";
 import { iconPath } from "@openmill/assets";
 import {
-  DEFAULT_CONFIG,
-  EFFORTS,
   SKILL_INSTALL_METHODS,
   SKILL_TARGETS,
-  parseConfigValue,
   type Config,
-  type ConfigKey,
   type SkillInstallConfig,
   type SkillInstallMethod,
   type SkillTarget,
@@ -25,6 +21,7 @@ import {
 } from "@openmill/server";
 import pc from "picocolors";
 import pkg from "../package.json" with { type: "json" };
+import { configValidator, promptEffort, promptModel, promptProvider } from "./config-prompts.ts";
 import { localClient, serverStatus, stopServer } from "./connect.ts";
 import { ensureMacosNotifierApp } from "./macos-notifier.ts";
 import { installVerifySkill, uninstallVerifySkill } from "./skills.ts";
@@ -46,17 +43,6 @@ const DEFAULT_SKILLS: SkillInstallConfig = {
   method: "symlink",
   targets: [...SKILL_TARGETS],
 };
-
-const PROJECT_DEFAULT = "";
-const OTHER_PROVIDER = "other";
-
-const PROVIDERS = [
-  { value: PROJECT_DEFAULT, label: "Project default", hint: "whatever the T3 Code project uses" },
-  { value: "claudeAgent", label: "Claude" },
-  { value: "codex", label: "Codex" },
-  { value: "antigravity", label: "Antigravity" },
-  { value: OTHER_PROVIDER, label: "Other", hint: "type a provider instance id" },
-];
 
 const SKILL_TARGET_LABELS: Record<SkillTarget, string> = {
   claude: "Claude (~/.claude/skills)",
@@ -117,72 +103,15 @@ async function checkPrerequisites(): Promise<void> {
   }
 }
 
-function validator(key: ConfigKey) {
-  return (input = "") => {
-    const parsed = parseConfigValue(key, input);
-
-    return parsed.ok ? undefined : parsed.error;
-  };
-}
-
-async function promptProvider(current: Config): Promise<string | undefined> {
-  const known = PROVIDERS.some((option) => option.value === current.provider);
-  let initialValue: string;
-
-  if (current.provider === undefined) {
-    initialValue = PROJECT_DEFAULT;
-  } else if (known) {
-    initialValue = current.provider;
-  } else {
-    initialValue = OTHER_PROVIDER;
-  }
-
-  const provider = answer(
-    await p.select({
-      message: "Which T3 Code provider should run jobs by default?",
-      options: PROVIDERS,
-      initialValue,
-    }),
-  );
-
-  if (provider !== OTHER_PROVIDER) {
-    return provider === PROJECT_DEFAULT ? undefined : provider;
-  }
-
-  return answer(
-    await p.text({
-      message: "Provider instance id",
-      initialValue: known ? "" : current.provider,
-      validate: validator("provider"),
-    }),
-  ).trim();
-}
-
 async function promptConfig(path: string, current: Config): Promise<SkillInstallConfig> {
-  const provider = await promptProvider(current);
-  const model = answer(
-    await p.text({
-      message: "Default model",
-      placeholder: provider
-        ? "required by t3 thread start for provider and effort flags (blank uses project default)"
-        : "blank uses the T3 Code project default",
-      initialValue: current.model ?? "",
-    }),
-  ).trim();
-  const effort = answer(
-    await p.select({
-      message: "How much effort should agents spend?",
-      options: EFFORTS.map((value) => ({ value })),
-      initialValue: (EFFORTS as readonly string[]).includes(current.effort)
-        ? current.effort
-        : DEFAULT_CONFIG.effort,
-    }),
-  );
+  const provider = await promptProvider(current.provider);
+  const model = await promptModel(current.model, provider);
+  const effort = await promptEffort(current.effort);
   const concurrency = answer(
     await p.text({
       message: "How many jobs can run at once?",
       initialValue: String(current.concurrency),
-      validate: validator("concurrency"),
+      validate: configValidator("concurrency"),
     }),
   );
   const method = answer(
@@ -202,7 +131,7 @@ async function promptConfig(path: string, current: Config): Promise<SkillInstall
   );
 
   await writeConfigValue(path, "provider", provider);
-  await writeConfigValue(path, "model", model === "" ? undefined : model);
+  await writeConfigValue(path, "model", model);
   await writeConfigValue(path, "effort", effort);
   await writeConfigValue(path, "concurrency", Number(concurrency));
 

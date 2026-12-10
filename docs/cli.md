@@ -58,7 +58,7 @@ approves pushing the committed follow-up changes.
 
 ## Config and prompt commands
 
-### `openmill config <action>`
+### `openmill config [action]`
 
 Read and update `~/.openmill/config.json` while jobs are running. Pass `--repo <path>` to target
 per-repo overrides under `repos[<absolute-path>]`.
@@ -69,6 +69,13 @@ openmill config get <key> [--repo <path>]
 openmill config set <key> <value> [--repo <path>]
 openmill config unset <key> [--repo <path>]
 ```
+
+On a terminal, `openmill config` (or `openmill config set` with no arguments) opens an editor that
+lists every key with its current value. Pick a key, change it, and pick another or choose `Done`.
+Inside a git repo it first asks whether to edit the global config or this repo's overrides; pass
+`--repo <path>` to skip that question. `openmill config set <key>` prompts for just that key, and
+`openmill config unset` with no key lists the keys you can reset. Off a terminal these forms print
+help or a usage error.
 
 See [Configuration](./configuration.md) for every config key and default.
 
