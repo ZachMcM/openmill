@@ -4,7 +4,7 @@ import pc from "picocolors";
 type Body<R> = R extends { json(): Promise<infer T> } ? T : never;
 
 export async function unwrap<R extends { ok: boolean; json(): Promise<unknown> }>(
-  response: Promise<R>,
+  response: R | Promise<R>,
 ): Promise<Exclude<Body<R>, { error: string }>> {
   const res = await response;
   const body = await res.json();
