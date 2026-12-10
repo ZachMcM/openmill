@@ -17,19 +17,19 @@ wizard, native desktop notifications, updating, and uninstalling.
 Install the latest stable release:
 
 ```sh
-curl -fsSL https://github.com/ZachMcM/openmill/releases/latest/download/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ZachMcM/openmill/main/install.sh | sh
 ```
 
 Install the latest prerelease (`-rc.<n>` or newer stable):
 
 ```sh
-curl -fsSL https://github.com/ZachMcM/openmill/releases/latest/download/install.sh | sh -s -- --prerelease
+curl -fsSL https://raw.githubusercontent.com/ZachMcM/openmill/main/install.sh | sh -s -- --prerelease
 ```
 
 Install a specific version:
 
 ```sh
-curl -fsSL https://github.com/ZachMcM/openmill/releases/latest/download/install.sh | sh -s -- --version v2.0.0
+curl -fsSL https://raw.githubusercontent.com/ZachMcM/openmill/main/install.sh | sh -s -- --version v2.0.0
 ```
 
 `install.sh` checks for Node 24 or later, downloads `openmill-<version>.tar.gz` and `SHA256SUMS`
