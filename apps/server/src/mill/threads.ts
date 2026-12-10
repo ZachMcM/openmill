@@ -1,12 +1,14 @@
 import {
   editTurnOutcome,
   followupOutcome,
+  resolveRepoConfig,
   triggerCleared,
   type BranchState,
   type FollowupOutcome,
 } from "@openmill/core";
 import {
   getJob,
+  insertRun,
   latestRun,
   updateJob,
   updateRun,
@@ -74,6 +76,10 @@ export async function applyThread(
       }
 
       return;
+    case "failed":
+      await onFailed(ctx, job, run, thread);
+
+      return;
     case "done":
       if (job.prUrl && busy(thread)) {
         if (run && !run.endedAt) {
@@ -123,7 +129,7 @@ function settled(run: Run, thread: ThreadState): boolean {
 }
 
 function hasNewerTurn(run: Run, thread: ThreadState): boolean {
-  return thread.latestRunId !== null && thread.latestRunId !== run.t3RunId;
+  return run.t3RunId !== null && thread.latestRunId !== null && thread.latestRunId !== run.t3RunId;
 }
 
 function syncRunId(ctx: MillContext, run: Run, thread: ThreadState): Run {
@@ -221,6 +227,65 @@ async function onAwaitingPush(
 
   if (!busy(thread) && thread.pendingBackgroundTasks === 0) {
     await finishRun(ctx, { ...job, state: "running" }, updated, thread);
+  }
+}
+
+async function onFailed(
+  ctx: MillContext,
+  job: Job,
+  run: Run | undefined,
+  thread: ThreadState,
+): Promise<void> {
+  if (!busy(thread) && !(run && hasNewerTurn(run, thread))) {
+    if (!job.prUrl) {
+      const prUrl = thread.linkedPullRequestUrl ?? (await findDraft(ctx, job));
+
+      if (prUrl) {
+        finish(ctx, job.key, prUrl);
+      }
+    }
+
+    return;
+  }
+
+  if (
+    !transition(ctx, job.key, {
+      from: ["failed"],
+      to: "running",
+      fields: { blockedReason: null },
+    })
+  ) {
+    return;
+  }
+
+  const t3RunId = thread.activeRunId ?? thread.latestRunId;
+  let resumed: Run;
+
+  if (job.prUrl !== null && run?.kind === "feature") {
+    if (t3RunId && t3RunId !== run.t3RunId) {
+      updateRun(ctx.db, run.id, { t3RunId });
+      resumed = { ...run, t3RunId };
+    } else {
+      resumed = run;
+    }
+  } else {
+    resumed = insertRun(ctx.db, {
+      jobKey: job.key,
+      provider: run?.provider ?? job.provider ?? null,
+      model: run?.model ?? job.model ?? null,
+      effort: run?.effort ?? job.effort ?? resolveRepoConfig(ctx.config, job.repoPath).effort,
+      kind: run?.kind ?? "feature",
+      trigger: run?.trigger ?? null,
+      gate: run?.gate ?? null,
+      startSha: run?.startSha ?? null,
+      restack: run?.restack ?? null,
+      threadId: job.threadId,
+      t3RunId,
+    });
+  }
+
+  if (!busy(thread) && thread.pendingBackgroundTasks === 0) {
+    await finishRun(ctx, { ...job, state: "running" }, resumed, thread);
   }
 }
 

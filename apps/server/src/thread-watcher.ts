@@ -4,7 +4,13 @@ import type { Runner, ThreadState } from "./runner/types.ts";
 
 const THREAD_POLL_MS = 2_500;
 
-const THREAD_STATES: readonly JobState[] = ["running", "needs_input", "awaiting_push", "done"];
+const THREAD_STATES: readonly JobState[] = [
+  "running",
+  "needs_input",
+  "awaiting_push",
+  "done",
+  "failed",
+];
 
 // thread list leaves out pendingRequestCount and activeRunId, so these states read the full thread.
 const SHOWN_STATES: readonly JobState[] = ["running", "needs_input"];
