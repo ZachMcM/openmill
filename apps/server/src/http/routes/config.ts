@@ -8,7 +8,7 @@ import {
   type ParsedValue,
 } from "@openmill/core";
 import { Hono } from "hono";
-import type { Mill } from "../../mill.ts";
+import type { Mill } from "../../mill/index.ts";
 import { ApiError, validate } from "../validate.ts";
 
 function repoKey(key: string) {

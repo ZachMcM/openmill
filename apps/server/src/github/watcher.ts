@@ -22,8 +22,8 @@ import {
   type Job,
 } from "@openmill/db";
 import { FastLane, type LaneTarget } from "./fast-lane.ts";
-import { DEFAULT_PAUSE, classifyError, ssoMessage } from "./github-limits.ts";
-import type { GitHub } from "./github.ts";
+import { DEFAULT_PAUSE, classifyError, ssoMessage } from "./limits.ts";
+import type { GitHub } from "./client.ts";
 import {
   appendPage,
   pageQuery,

@@ -1,6 +1,6 @@
 import { configQuerySchema, promptParamSchema, promptSetSchema } from "@openmill/core";
 import { Hono } from "hono";
-import type { Mill } from "../../mill.ts";
+import type { Mill } from "../../mill/index.ts";
 import { validate } from "../validate.ts";
 
 export function promptRoutes(mill: Mill) {

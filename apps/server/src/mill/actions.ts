@@ -1,0 +1,253 @@
+import {
+  HAND_OFF_STATES,
+  REQUEUEABLE_STATES,
+  canTransition,
+  filterJobs,
+  type CancelResult,
+  type JobDetail,
+  type JobList,
+  type JobListQuery,
+  type JobState,
+  type JobSummary,
+} from "@openmill/core";
+import {
+  findJobsById,
+  getJob,
+  latestRun,
+  latestRuns,
+  listDependencies,
+  listJobs,
+  type Job,
+  type NextRunRecord,
+  type Run,
+} from "@openmill/db";
+import { ApiError } from "../http/validate.ts";
+import { gitRoot } from "../sys/git.ts";
+import type { MillContext } from "./context.ts";
+import { endRun, findDraft, send, transition } from "./lifecycle.ts";
+import { APPROVED_MESSAGE } from "./session.ts";
+
+export async function listJobsView(
+  ctx: MillContext,
+  { since, state, repo, all }: JobListQuery,
+): Promise<JobList> {
+  const { db } = ctx;
+  const repoPath = repo
+    ? await gitRoot(repo).catch(() => {
+        throw new ApiError(400, `${repo} is not a git repository`);
+      })
+    : undefined;
+  const { jobs, hidden } = filterJobs(listJobs(db), {
+    since: since === undefined ? undefined : new Date(since),
+    states: state === undefined ? undefined : [state].flat(),
+    repo: repoPath,
+    all: all === "true",
+  });
+  const runs = latestRuns(
+    db,
+    jobs.map((job) => job.key),
+  );
+
+  return { jobs: jobs.map((job) => summary(job, runs.get(job.key))), hidden };
+}
+
+export async function resolveJob(ctx: MillContext, id: string, repo?: string): Promise<Job> {
+  const matches = findJobsById(ctx.db, id);
+
+  if (matches.length === 0) {
+    throw new ApiError(404, `no job with id ${id}`);
+  }
+
+  if (matches.length === 1) {
+    return matches[0] as Job;
+  }
+
+  const root = repo ? await gitRoot(repo).catch(() => undefined) : undefined;
+  const match = matches.find((job) => job.repoPath === root);
+
+  if (!match) {
+    const repos = matches.map((job) => job.repoPath).join(", ");
+
+    throw new ApiError(
+      409,
+      `${id} exists in several repos (${repos}); run the command inside one or pass --repo`,
+    );
+  }
+
+  return match;
+}
+
+export function showJob(ctx: MillContext, job: Job): JobDetail {
+  const run = latestRun(ctx.db, job.key);
+  const current = getJob(ctx.db, job.key) ?? job;
+  const byKey = new Map(listJobs(ctx.db).map((item) => [item.key, item.id]));
+  const dependsOn = listDependencies(ctx.db)
+    .filter(([jobKey]) => jobKey === current.key)
+    .map(([, depKey]) => byKey.get(depKey))
+    .filter((depId): depId is string => depId !== undefined);
+
+  return {
+    ...summary(current, run),
+    targetKind: current.targetKind,
+    targetRef: current.targetRef,
+    interactive: current.interactive,
+    dependsOn,
+    branch: current.branchName,
+    worktree: current.worktreePath,
+    prBaseBranch: current.prBaseBranch,
+    provider: run?.provider ?? current.provider,
+    model: run?.model ?? current.model,
+    effort: run?.effort ?? current.effort,
+    lastResult: run?.result ?? null,
+  };
+}
+
+export async function openJob(ctx: MillContext, job: Job): Promise<void> {
+  const link =
+    job.threadLink ?? (job.threadId ? (await ctx.runner.show(job.threadId))?.link : undefined);
+
+  if (!link) {
+    throw new ApiError(409, `${job.id} has no T3 Code thread yet`);
+  }
+
+  await ctx.runner.open(link);
+}
+
+export async function cancelJob(ctx: MillContext, job: Job): Promise<CancelResult> {
+  if (!canTransition(job.state as JobState, "cancelled")) {
+    throw new ApiError(409, `${job.id} is ${job.state} and can't be cancelled`);
+  }
+
+  const thread = job.threadId
+    ? await ctx.runner.show(job.threadId).catch(() => undefined)
+    : undefined;
+  const run = latestRun(ctx.db, job.key);
+
+  if (run && !run.endedAt) {
+    endRun(ctx, run, { status: "cancelled" });
+  }
+
+  transition(ctx, job.key, { to: "cancelled", fields: { blockedReason: null } });
+  ctx.schedule();
+
+  return {
+    state: "cancelled",
+    threadId: job.threadId,
+    threadLink: job.threadLink,
+    stillRunning:
+      thread !== undefined && (thread.status === "running" || thread.activeRunId !== null),
+  };
+}
+
+export async function requeueJob(ctx: MillContext, job: Job): Promise<JobState> {
+  const { db } = ctx;
+
+  if ((await detectHandFinished(ctx, [job])).has(job.key)) {
+    ctx.schedule();
+
+    return "done";
+  }
+
+  const current = getJob(db, job.key);
+  const state = current?.state as JobState | undefined;
+  const run = latestRun(db, job.key);
+
+  if (!current || !state || !REQUEUEABLE_STATES.includes(state)) {
+    throw new ApiError(
+      409,
+      `${job.id} is ${state}; only failed, awaiting_push, and needs_input jobs can be requeued`,
+    );
+  }
+
+  if (state === "needs_input") {
+    if (!current.prUrl) {
+      throw new ApiError(
+        409,
+        `${job.id} is waiting for an answer; reply in its T3 Code thread (openmill open ${job.id})`,
+      );
+    }
+
+    transition(ctx, job.key, {
+      from: ["needs_input"],
+      to: "done",
+      fields: { blockedReason: null },
+    });
+    ctx.schedule();
+
+    return "done";
+  }
+
+  const resume = run && run.kind !== "feature" ? resumeOf(run) : null;
+  const nextRun =
+    state === "awaiting_push" && resume
+      ? { ...resume, gate: "open" as const, message: APPROVED_MESSAGE }
+      : resume;
+
+  transition(ctx, job.key, {
+    from: REQUEUEABLE_STATES,
+    to: "queued",
+    fields: { blockedReason: null, nextRun },
+  });
+  ctx.schedule();
+
+  return "queued";
+}
+
+export async function detectHandFinished(ctx: MillContext, jobs: Job[]): Promise<Set<number>> {
+  const candidates = jobs.filter(
+    (job) => job.prUrl === null && HAND_OFF_STATES.includes(job.state as JobState),
+  );
+  const found = await Promise.all(candidates.map((job) => findDraft(ctx, job)));
+  const moved = new Set<number>();
+
+  candidates.forEach((job, index) => {
+    const prUrl = found[index];
+
+    if (
+      prUrl &&
+      transition(ctx, job.key, {
+        from: HAND_OFF_STATES,
+        to: "done",
+        fields: { prUrl, blockedReason: null },
+      })
+    ) {
+      const run = latestRun(ctx.db, job.key);
+
+      if (run && !run.endedAt) {
+        endRun(ctx, run, { status: "done" });
+      }
+
+      moved.add(job.key);
+      send(ctx, "pr_opened", job.key, null);
+    }
+  });
+
+  return moved;
+}
+
+function summary(job: Job, run: Run | undefined): JobSummary {
+  const runReason =
+    job.state === "needs_input" || job.state === "failed" ? (run?.result?.reason ?? null) : null;
+
+  return {
+    id: job.id,
+    repo: job.repoPath,
+    state: job.state,
+    reason: job.blockedReason ?? runReason,
+    threadId: job.threadId,
+    threadLink: job.threadLink,
+    prUrl: job.prUrl,
+    updatedAt: job.updatedAt.getTime(),
+  };
+}
+
+function resumeOf(run: Run): NextRunRecord {
+  return {
+    kind: run.kind as NextRunRecord["kind"],
+    trigger: run.trigger,
+    gate: run.gate,
+    startSha: run.startSha,
+    resume: true,
+    ...(run.restack ? { restack: run.restack } : {}),
+  };
+}

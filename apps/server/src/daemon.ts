@@ -5,9 +5,9 @@ import { createAdaptorServer } from "@hono/node-server";
 import { resolvePaths } from "@openmill/core";
 import { openDb } from "@openmill/db";
 import { createApp } from "./http/app.ts";
-import { readConfig } from "./config-store.ts";
-import { ghCli } from "./github.ts";
-import { Mill } from "./mill.ts";
+import { readConfig } from "./sys/config-store.ts";
+import { ghCli } from "./github/client.ts";
+import { Mill } from "./mill/index.ts";
 import { createT3Runner } from "./runner/t3.ts";
 
 export interface ServerOptions {

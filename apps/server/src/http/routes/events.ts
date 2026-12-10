@@ -6,7 +6,7 @@ import {
 } from "@openmill/core";
 import { Hono } from "hono";
 import { streamSSE, type SSEStreamingApi } from "hono/streaming";
-import type { Mill } from "../../mill.ts";
+import type { Mill } from "../../mill/index.ts";
 import { validate } from "../validate.ts";
 
 const KEEPALIVE_MS = 15_000;

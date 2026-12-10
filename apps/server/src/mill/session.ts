@@ -21,7 +21,7 @@ import {
   type Job,
   type Run,
 } from "@openmill/db";
-import { fetchDefaultBranch, withRepoLock } from "../git.ts";
+import { fetchDefaultBranch, withRepoLock } from "../sys/git.ts";
 import type { MillContext } from "./context.ts";
 import { fail, send, transition } from "./lifecycle.ts";
 import { INTERACTIVE_READY_REASON } from "./threads.ts";
