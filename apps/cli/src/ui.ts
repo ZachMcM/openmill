@@ -49,6 +49,10 @@ export async function spin<T>(text: string, task: () => Promise<T>): Promise<T> 
   }
 }
 
+export function isInteractive(): boolean {
+  return Boolean(process.stdin.isTTY && process.stdout.isTTY);
+}
+
 export class Cancelled extends Error {}
 
 export function answer<T>(value: T): Exclude<T, symbol> {

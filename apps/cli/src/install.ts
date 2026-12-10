@@ -29,7 +29,7 @@ import { localClient, serverStatus, stopServer } from "./connect.ts";
 import { ensureMacosNotifierApp } from "./macos-notifier.ts";
 import { installVerifySkill, uninstallVerifySkill } from "./skills.ts";
 import { hasCommand, run } from "./system.ts";
-import { answer, Cancelled } from "./ui.ts";
+import { answer, Cancelled, isInteractive } from "./ui.ts";
 import { isInside, meetsNodeVersion, MIN_NODE_MAJOR } from "./versions.ts";
 
 export interface InstallOptions {
@@ -292,9 +292,7 @@ export async function install(options: InstallOptions): Promise<void> {
 
     const config = await readConfig(paths.config);
     const wizard =
-      (!config.setupComplete || options.reconfigure) &&
-      !options.yes &&
-      Boolean(process.stdin.isTTY);
+      (!config.setupComplete || options.reconfigure) && !options.yes && isInteractive();
     let skills = config.skills;
 
     if (wizard) {
@@ -359,7 +357,7 @@ export async function uninstall(options: UninstallOptions): Promise<void> {
     if (options.purge) {
       const purge =
         options.yes ||
-        (Boolean(process.stdin.isTTY) &&
+        (isInteractive() &&
           answer(
             await p.confirm({
               message: `Delete ${paths.home}? This removes every job, log, and config value.`,

@@ -11,6 +11,7 @@ import {
   type JobState,
   type ParsedValue,
 } from "@openmill/core";
+import * as p from "@clack/prompts";
 import { Command, InvalidArgumentError } from "commander";
 import pkg from "../package.json" with { type: "json" };
 import { startServer } from "@openmill/server";
@@ -22,7 +23,7 @@ import { update } from "./update.ts";
 import { promptCommand, repoQuery } from "./prompt-cmd.ts";
 import { table, unwrap } from "./output.ts";
 import { resolveTargetInput } from "./target.ts";
-import { fail, spin, state } from "./ui.ts";
+import { Cancelled, fail, spin, state } from "./ui.ts";
 import { formatJobs, listQuery } from "./jobs.ts";
 import { watch } from "./watch.ts";
 
@@ -379,6 +380,11 @@ program
 try {
   await program.parseAsync();
 } catch (error) {
-  fail((error as Error).message);
+  if (error instanceof Cancelled) {
+    p.cancel("Cancelled");
+  } else {
+    fail((error as Error).message);
+  }
+
   process.exitCode = 1;
 }
