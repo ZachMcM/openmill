@@ -31,19 +31,22 @@ describe("parseWatchResponse", () => {
               kind: "status",
             },
           ],
+          total: 4,
         },
         threads: [
           {
             id: "PRRT_kwDOQ1",
             isResolved: false,
             author: { login: "ZachMcM", association: "OWNER" },
+            latestAuthor: { login: "drive-by", association: "NONE" },
           },
           {
             id: "PRRT_kwDOQ2",
             isResolved: false,
             author: { login: "copilot-pull-request-reviewer[bot]", association: "NONE" },
+            latestAuthor: { login: "copilot-pull-request-reviewer[bot]", association: "NONE" },
           },
-          { id: "PRRT_kwDOQ3", isResolved: true, author: null },
+          { id: "PRRT_kwDOQ3", isResolved: true, author: null, latestAuthor: null },
         ],
         reviews: [
           {
@@ -64,8 +67,23 @@ describe("parseWatchResponse", () => {
     });
   });
 
+  it("reports how many checks exist beyond the fetched page", () => {
+    const json = structuredClone(fixture);
+    const pr = json.data.repository.pr2;
+
+    if (pr.commits.nodes[0]?.commit.statusCheckRollup) {
+      pr.commits.nodes[0].commit.statusCheckRollup.contexts.totalCount = 140;
+    }
+
+    expect(parseWatchResponse(json).prs.get(2)?.snapshot.checks).toMatchObject({
+      state: "PENDING",
+      total: 140,
+    });
+  });
+
   it("appends later pages and reports whether more remain", () => {
     const snapshot = parseWatchResponse(fixture).prs.get(2)?.snapshot;
+    const dev = { author: { type: "User", login: "dev" }, authorAssociation: "MEMBER" };
     const page = {
       data: {
         repository: {
@@ -76,11 +94,8 @@ describe("parseWatchResponse", () => {
                 {
                   id: "PRRT_kwDOQ4",
                   isResolved: false,
-                  comments: {
-                    nodes: [
-                      { author: { type: "User", login: "dev" }, authorAssociation: "MEMBER" },
-                    ],
-                  },
+                  starter: { nodes: [dev] },
+                  latest: { nodes: [dev] },
                 },
               ],
             },

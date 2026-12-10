@@ -15,6 +15,7 @@ export interface PrCheck {
 export interface PrChecks {
   state: string | null;
   checks: PrCheck[];
+  total?: number;
 }
 
 export interface PrSnapshot {
@@ -23,7 +24,12 @@ export interface PrSnapshot {
   headSha: string;
   baseRef: string;
   checks: PrChecks;
-  threads: Array<{ id: string; isResolved: boolean; author: PrAuthor | null }>;
+  threads: Array<{
+    id: string;
+    isResolved: boolean;
+    author: PrAuthor | null;
+    latestAuthor: PrAuthor | null;
+  }>;
   reviews: Array<{
     id: string;
     state: string;
@@ -37,6 +43,8 @@ export interface PrObservation {
   headSha: string;
   checks: PrChecks;
   unresolvedThreads: string[];
+  // Unresolved threads whose latest reply is untrusted wait for a trusted reply before they trigger.
+  heldThreads: string[];
   latestReviewId: string | null;
 }
 
@@ -51,6 +59,8 @@ export type PrEvent =
 const TRUSTED_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"];
 
 const SUCCESSFUL_CONCLUSIONS = ["SUCCESS", "NEUTRAL", "SKIPPED"];
+
+const PENDING_ROLLUP_STATES = ["PENDING", "EXPECTED"];
 
 export function isTrusted(author: PrAuthor | null, trustedBots: readonly string[]): boolean {
   if (!author) {
@@ -75,13 +85,17 @@ export function observe(snapshot: PrSnapshot, trustedBots: readonly string[]): P
           : latest,
       null,
     );
+  const unresolved = snapshot.threads.filter(
+    (thread) => !thread.isResolved && isTrusted(thread.author, trustedBots),
+  );
 
   return {
     state: snapshot.state,
     headSha: snapshot.headSha,
     checks: snapshot.checks,
-    unresolvedThreads: snapshot.threads
-      .filter((thread) => !thread.isResolved && isTrusted(thread.author, trustedBots))
+    unresolvedThreads: unresolved.map((thread) => thread.id),
+    heldThreads: unresolved
+      .filter((thread) => !isTrusted(thread.latestAuthor, trustedBots))
       .map((thread) => thread.id),
     latestReviewId: latestReview?.id ?? null,
   };
@@ -99,13 +113,25 @@ function currentChecks(checks: PrChecks): PrCheck[] {
   );
 }
 
+// Only the first page of checks is fetched, so a larger matrix falls back on GitHub's rollup state.
+function truncated(checks: PrChecks): boolean {
+  return (checks.total ?? 0) > checks.checks.length;
+}
+
+function waitingOnUnseenChecks(checks: PrChecks): boolean {
+  return (
+    truncated(checks) && (checks.state === null || PENDING_ROLLUP_STATES.includes(checks.state))
+  );
+}
+
 // No checks at all usually means CI hasn't registered yet, so it doesn't count as finished.
 export function checksFinished(checks: PrChecks): boolean {
   const current = currentChecks(checks);
 
   return (
     current.length > 0 &&
-    current.every((check) => check.status === "COMPLETED" && check.conclusion !== "CANCELLED")
+    current.every((check) => check.status === "COMPLETED" && check.conclusion !== "CANCELLED") &&
+    !waitingOnUnseenChecks(checks)
   );
 }
 
@@ -114,7 +140,11 @@ function failed(check: PrCheck): boolean {
 }
 
 export function checksSucceeded(checks: PrChecks): boolean {
-  return checksFinished(checks) && !currentChecks(checks).some(failed);
+  return (
+    checksFinished(checks) &&
+    !currentChecks(checks).some(failed) &&
+    (!truncated(checks) || checks.state === "SUCCESS")
+  );
 }
 
 export function failingChecks(checks: PrChecks): string[] {

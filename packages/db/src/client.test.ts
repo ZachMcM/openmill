@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { openDb, type Db } from "./client.ts";
 import { drizzleMigrations } from "./drizzle-legacy.ts";
 import { migrations } from "./migrations.ts";
-import { getJob, insertJob, latestRun, listJobs, updateJob } from "./queries.ts";
+import { getJob, getObservation, insertJob, latestRun, listJobs, updateJob } from "./queries.ts";
 
 let dir: string;
 let db: Db | undefined;
@@ -150,7 +150,7 @@ test("migrates a v1 database to latest and keeps its jobs and runs", () => {
   expect(latestRun(db, 1)).toMatchObject({ effort: "high", threadId: null, t3RunId: null });
 });
 
-test("migrates a v2 database to v3 and preserves docPath as targetRef", () => {
+test("migrates a v2 database and preserves docPath as targetRef", () => {
   const path = join(dir, "openmill.db");
   const v2 = new DatabaseSync(path);
 
@@ -170,7 +170,7 @@ test("migrates a v2 database to v3 and preserves docPath as targetRef", () => {
     .all()
     .map((row) => row.name);
 
-  expect(userVersion(db)).toBe(3);
+  expect(userVersion(db)).toBe(migrations.length);
   expect(columns).toEqual(expect.arrayContaining(["targetKind", "targetRef", "interactive"]));
   expect(columns).not.toContain("docPath");
   expect(columns).not.toContain("docSnapshot");
@@ -181,4 +181,26 @@ test("migrates a v2 database to v3 and preserves docPath as targetRef", () => {
     targetRef: "/repo/docs/auth.md",
     interactive: false,
   });
+});
+
+test("migrates a v3 PR observation with no held threads", () => {
+  const path = join(dir, "openmill.db");
+  const v3 = new DatabaseSync(path);
+
+  for (const migration of migrations.slice(0, 3)) {
+    v3.exec(migration);
+  }
+
+  v3.exec(`
+    PRAGMA user_version = 3;
+    INSERT INTO jobs (id, repoPath, branchName, worktreePath)
+      VALUES ('auth', '/repo', 'openmill/auth', '/worktrees/auth');
+    INSERT INTO pr_observations (jobKey, prUrl, polledAt, state, headSha, checks, unresolvedThreads)
+      VALUES (1, 'https://example.com/pr/1', 0, 'OPEN', 'abc', '{"state":null,"checks":[]}', '["t1"]');
+  `);
+  v3.close();
+
+  db = openDb(path);
+
+  expect(getObservation(db, 1)).toMatchObject({ unresolvedThreads: ["t1"], heldThreads: [] });
 });

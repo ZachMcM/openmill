@@ -31,11 +31,24 @@ describe("pickDiscoveredPr", () => {
     expect(pickDiscoveredPr([pr(1)], jobCreated)?.state).toBe("OPEN");
   });
 
-  it("finds a merged PR, even one older than the job", () => {
-    expect(pickDiscoveredPr([pr(1, { state: "MERGED" })], jobCreated)).toMatchObject({
-      url: pr(1).url,
+  it("finds a merged PR updated after the job was created", () => {
+    const merged = pr(1, { state: "MERGED", updatedAt: "2026-12-06T00:00:00Z" });
+
+    expect(pickDiscoveredPr([merged], jobCreated)).toMatchObject({
+      url: merged.url,
       state: "MERGED",
     });
+  });
+
+  it("ignores a merged PR from before the job was created", () => {
+    expect(pickDiscoveredPr([pr(1, { state: "MERGED" })], jobCreated)).toBeUndefined();
+  });
+
+  it("prefers a recent closed PR over a historical merged one", () => {
+    const merged = pr(1, { state: "MERGED" });
+    const closed = pr(2, { state: "CLOSED", updatedAt: "2026-12-06T00:00:00Z" });
+
+    expect(pickDiscoveredPr([merged, closed], jobCreated)?.url).toBe(closed.url);
   });
 
   it("finds a closed PR updated after the job was created", () => {

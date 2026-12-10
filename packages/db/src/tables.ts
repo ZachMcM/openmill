@@ -67,6 +67,7 @@ export const prObservations: Table<PrObservationRow> = {
     headSha: "text",
     checks: "json",
     unresolvedThreads: "json",
+    heldThreads: "json",
     latestReviewId: "text",
     readyNotifiedSha: "text",
     mergeable: "boolean",

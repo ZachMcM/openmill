@@ -19,6 +19,7 @@
                 "statusCheckRollup": {
                   "state": "SUCCESS",
                   "contexts": {
+                    "totalCount": 3,
                     "nodes": [
                       {
                         "type": "CheckRun",
@@ -73,6 +74,7 @@
                 "statusCheckRollup": {
                   "state": "PENDING",
                   "contexts": {
+                    "totalCount": 4,
                     "nodes": [
                       {
                         "type": "CheckRun",
@@ -113,7 +115,7 @@
             {
               "id": "PRRT_kwDOQ1",
               "isResolved": false,
-              "comments": {
+              "starter": {
                 "nodes": [
                   {
                     "author": {
@@ -123,12 +125,34 @@
                     "authorAssociation": "OWNER"
                   }
                 ]
+              },
+              "latest": {
+                "nodes": [
+                  {
+                    "author": {
+                      "type": "User",
+                      "login": "drive-by"
+                    },
+                    "authorAssociation": "NONE"
+                  }
+                ]
               }
             },
             {
               "id": "PRRT_kwDOQ2",
               "isResolved": false,
-              "comments": {
+              "starter": {
+                "nodes": [
+                  {
+                    "author": {
+                      "type": "Bot",
+                      "login": "copilot-pull-request-reviewer"
+                    },
+                    "authorAssociation": "NONE"
+                  }
+                ]
+              },
+              "latest": {
                 "nodes": [
                   {
                     "author": {
@@ -143,7 +167,15 @@
             {
               "id": "PRRT_kwDOQ3",
               "isResolved": true,
-              "comments": {
+              "starter": {
+                "nodes": [
+                  {
+                    "author": null,
+                    "authorAssociation": "NONE"
+                  }
+                ]
+              },
+              "latest": {
                 "nodes": [
                   {
                     "author": null,

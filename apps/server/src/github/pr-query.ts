@@ -22,9 +22,14 @@ interface WatchResponse {
 
 const PAGE_INFO = "pageInfo { hasNextPage endCursor }";
 
+const COMMENT_FIELDS = "nodes { author { type: __typename login } authorAssociation }";
+
 const NODE_FIELDS: Record<PagedConnection, string> = {
-  reviewThreads:
-    "id isResolved comments(first: 1) { nodes { author { type: __typename login } authorAssociation } }",
+  reviewThreads: [
+    "id isResolved",
+    `starter: comments(first: 1) { ${COMMENT_FIELDS} }`,
+    `latest: comments(last: 1) { ${COMMENT_FIELDS} }`,
+  ].join(" "),
   reviews: "id state submittedAt author { type: __typename login } authorAssociation",
 };
 
@@ -34,7 +39,7 @@ function connectionField(connection: PagedConnection, after = ""): string {
 
 const PR_FIELDS = [
   "state merged isDraft headRefOid baseRefName",
-  "commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {",
+  "commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes {",
   "type: __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state }",
   "} } } } } }",
   connectionField("reviewThreads"),
@@ -86,12 +91,15 @@ const authorSchema = z.object({ type: z.string(), login: z.string() }).nullable(
 
 const pageInfoSchema = z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() });
 
+const commentsSchema = z.object({
+  nodes: z.array(z.object({ author: authorSchema, authorAssociation: z.string() })),
+});
+
 const threadSchema = z.object({
   id: z.string(),
   isResolved: z.boolean(),
-  comments: z.object({
-    nodes: z.array(z.object({ author: authorSchema, authorAssociation: z.string() })),
-  }),
+  starter: commentsSchema,
+  latest: commentsSchema,
 });
 
 const reviewSchema = z.object({
@@ -127,7 +135,10 @@ const pullRequestSchema = z.object({
       z.object({
         commit: z.object({
           statusCheckRollup: z
-            .object({ state: z.string(), contexts: z.object({ nodes: z.array(contextSchema) }) })
+            .object({
+              state: z.string(),
+              contexts: z.object({ totalCount: z.number(), nodes: z.array(contextSchema) }),
+            })
             .nullable(),
         }),
       }),
@@ -164,7 +175,8 @@ function threads(connection: z.infer<typeof threadsSchema>): PrSnapshot["threads
   return connection.nodes.map((thread) => ({
     id: thread.id,
     isResolved: thread.isResolved,
-    author: author(thread.comments.nodes[0]),
+    author: author(thread.starter.nodes[0]),
+    latestAuthor: author(thread.latest.nodes[0]),
   }));
 }
 
@@ -213,6 +225,7 @@ function watchedPr(pr: z.infer<typeof pullRequestSchema>): WatchedPr {
       checks: {
         state: rollup?.state ?? null,
         checks: rollup?.contexts.nodes.map(check) ?? [],
+        total: rollup?.contexts.totalCount ?? 0,
       },
       threads: threads(pr.reviewThreads),
       reviews: reviews(pr.reviews),

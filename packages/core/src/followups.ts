@@ -85,7 +85,10 @@ export function decideFollowup(input: FollowupInput): FollowupDecision {
   );
   // Replies to threads show up as new reviews by the replier, so only new threads count.
   const handled = new Set(followups.flatMap((trigger) => trigger.threads));
-  const threads = observation.unresolvedThreads.filter((thread) => !handled.has(thread));
+  const held = new Set(observation.heldThreads);
+  const threads = observation.unresolvedThreads.filter(
+    (thread) => !handled.has(thread) && !held.has(thread),
+  );
   const review =
     observation.latestReviewId !== null &&
     threads.length > 0 &&

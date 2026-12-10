@@ -11,9 +11,9 @@ import {
 } from "@openmill/core";
 import { getJob, latestRun, listJobs, updateJob, type Job, type RestackRecord } from "@openmill/db";
 import type { DiscoveredPr } from "../github/discover.ts";
-import { removeWorktree, withRepoLock } from "../sys/git.ts";
+import { removalRisk, removeWorktree, withRepoLock } from "../sys/git.ts";
 import type { MillContext } from "./context.ts";
-import { endRun, finish, transition } from "./lifecycle.ts";
+import { endRun, finish, sessionBusy, transition } from "./lifecycle.ts";
 
 const PR_STATE_EVENTS: ReadonlyArray<[PrEvent, JobState]> = [
   ["merged", "merged"],
@@ -141,7 +141,7 @@ async function prEnded(
       markDependents(ctx, job, { base: job.prBaseBranch, cut: headSha });
     }
 
-    await cleanUpMerged(ctx, job);
+    await cleanUpMerged(ctx, job, live, headSha);
   }
 
   if (live) {
@@ -168,11 +168,35 @@ export function markDependents(ctx: MillContext, parent: Job, restack: RestackRe
   }
 }
 
-async function cleanUpMerged(ctx: MillContext, job: Job): Promise<void> {
+async function cleanUpMerged(
+  ctx: MillContext,
+  job: Job,
+  live: boolean,
+  headSha: string | undefined,
+): Promise<void> {
+  const keep = (why: string) =>
+    ctx.log(`kept the worktree and branch of merged job ${job.id} because ${why}`);
+
+  if (live || (await sessionBusy(ctx, job))) {
+    keep("its T3 Code thread was still running a turn");
+
+    return;
+  }
+
   try {
-    await withRepoLock(job.repoPath, () =>
-      removeWorktree(job.repoPath, job.worktreePath, job.branchName),
-    );
+    const risk = await withRepoLock(job.repoPath, async () => {
+      const found = await removalRisk(job.repoPath, job.worktreePath, job.branchName, headSha);
+
+      if (!found) {
+        await removeWorktree(job.repoPath, job.worktreePath, job.branchName);
+      }
+
+      return found;
+    });
+
+    if (risk) {
+      keep(risk);
+    }
   } catch (error) {
     ctx.log(`cleaning up merged job ${job.id} failed: ${String(error)}`);
   }

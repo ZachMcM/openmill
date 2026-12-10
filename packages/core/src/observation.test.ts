@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { prNotificationFor } from "./notifications.ts";
 import {
+  checksFinished,
   checksSucceeded,
   diffObservation,
   failingChecks,
   observe,
+  type PrAuthor,
   type PrCheck,
   type PrObservation,
   type PrSnapshot,
@@ -18,12 +21,39 @@ function observation(patch: Partial<PrObservation> = {}): PrObservation {
     headSha: "a1",
     checks: { state: "PENDING", checks: [pending] },
     unresolvedThreads: [],
+    heldThreads: [],
     latestReviewId: null,
     ...patch,
   };
 }
 
 const finished = { state: "SUCCESS", checks: [done] };
+
+const owner = { login: "owner", association: "OWNER" };
+const stranger = { login: "stranger", association: "NONE" };
+const rabbit = { login: "Coderabbitai[bot]", association: "NONE" };
+
+function thread(
+  id: string,
+  author: PrAuthor,
+  latestAuthor = author,
+  isResolved = false,
+): PrSnapshot["threads"][number] {
+  return { id, isResolved, author, latestAuthor };
+}
+
+function snapshot(patch: Partial<PrSnapshot> = {}): PrSnapshot {
+  return {
+    state: "OPEN",
+    isDraft: true,
+    headSha: "a1",
+    baseRef: "main",
+    checks: { state: null, checks: [] },
+    threads: [],
+    reviews: [],
+    ...patch,
+  };
+}
 
 describe("diffObservation", () => {
   it("reports merge, close, and reopen", () => {
@@ -71,21 +101,8 @@ describe("diffObservation", () => {
   });
 
   it("ignores reviews and threads from untrusted authors", () => {
-    const snapshot: PrSnapshot = {
-      state: "OPEN",
-      isDraft: true,
-      headSha: "a1",
-      baseRef: "main",
-      checks: { state: null, checks: [] },
-      threads: [
-        { id: "t1", isResolved: false, author: { login: "stranger", association: "NONE" } },
-        {
-          id: "t2",
-          isResolved: false,
-          author: { login: "Coderabbitai[bot]", association: "NONE" },
-        },
-        { id: "t3", isResolved: true, author: { login: "owner", association: "OWNER" } },
-      ],
+    const pr = snapshot({
+      threads: [thread("t1", stranger), thread("t2", rabbit), thread("t3", owner, owner, true)],
       reviews: [
         {
           id: "r1",
@@ -100,14 +117,61 @@ describe("diffObservation", () => {
           author: { login: "stranger", association: "CONTRIBUTOR" },
         },
       ],
-    };
-    const untrustedOnly = { ...snapshot, threads: snapshot.threads.slice(0, 1) };
+    });
+    const untrustedOnly = { ...pr, threads: pr.threads.slice(0, 1) };
 
-    expect(observe(snapshot, ["coderabbitai[bot]"])).toMatchObject({
+    expect(observe(pr, ["coderabbitai[bot]"])).toMatchObject({
       unresolvedThreads: ["t2"],
       latestReviewId: "r1",
     });
     expect(diffObservation(undefined, observe(untrustedOnly, []))).toEqual([]);
+  });
+});
+
+describe("untrusted thread replies", () => {
+  it("holds a trusted thread whose latest reply is untrusted", () => {
+    const pr = snapshot({ threads: [thread("t1", owner, stranger), thread("t2", owner)] });
+
+    expect(observe(pr, [])).toMatchObject({
+      unresolvedThreads: ["t1", "t2"],
+      heldThreads: ["t1"],
+    });
+  });
+
+  it("does not let a trusted reply adopt an untrusted thread", () => {
+    expect(observe(snapshot({ threads: [thread("t1", stranger, owner)] }), [])).toMatchObject({
+      unresolvedThreads: [],
+      heldThreads: [],
+    });
+  });
+});
+
+describe("large check matrices", () => {
+  const visible = { state: "SUCCESS", checks: [done], total: 1 };
+
+  it("trusts the visible checks when every check was fetched", () => {
+    expect(checksSucceeded(visible)).toBe(true);
+  });
+
+  it("does not report success when unseen checks fail the rollup", () => {
+    const checks = { ...visible, state: "FAILURE", total: 140 };
+
+    expect(checksSucceeded(checks)).toBe(false);
+    expect(prNotificationFor("done", observation({ checks }))).toBeNull();
+  });
+
+  it("waits for unseen checks that are still pending", () => {
+    const checks = { ...visible, state: "PENDING", total: 140 };
+
+    expect(checksFinished(checks)).toBe(false);
+    expect(diffObservation(observation(), observation({ checks }))).toEqual([]);
+  });
+
+  it("reports success when the rollup of a large matrix passed", () => {
+    const checks = { ...visible, total: 140 };
+
+    expect(checksSucceeded(checks)).toBe(true);
+    expect(prNotificationFor("done", observation({ checks }))).toBe("ready_for_review");
   });
 });
 

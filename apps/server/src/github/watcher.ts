@@ -7,6 +7,7 @@ import {
   stackedOn,
   type Config,
   type JobState,
+  type PrAuthor,
   type PrEvent,
   type PrObservation,
   type PrSnapshot,
@@ -50,6 +51,10 @@ export interface WatcherOptions {
   onMergeable: (job: Job, mergeable: boolean | null) => void;
   log: (message: string) => void;
   debug: (message: string) => void;
+}
+
+function describeAuthor(author: PrAuthor | null): string {
+  return author ? `${author.login} (${author.association})` : "unknown";
 }
 
 export class PrWatcher {
@@ -305,9 +310,17 @@ export class PrWatcher {
 
     for (const item of [...snapshot.threads, ...snapshot.reviews]) {
       if (!isTrusted(item.author, trustedBots)) {
-        const by = item.author ? `${item.author.login} (${item.author.association})` : "unknown";
+        debug(
+          `PR watcher ignoring ${item.id} on ${job.id} from untrusted author ${describeAuthor(item.author)}`,
+        );
+      }
+    }
 
-        debug(`PR watcher ignoring ${item.id} on ${job.id} from untrusted author ${by}`);
+    for (const { id, author, latestAuthor } of snapshot.threads) {
+      if (isTrusted(author, trustedBots) && !isTrusted(latestAuthor, trustedBots)) {
+        debug(
+          `PR watcher ignoring ${id} on ${job.id} until a trusted reply follows the untrusted reply from ${describeAuthor(latestAuthor)}`,
+        );
       }
     }
 

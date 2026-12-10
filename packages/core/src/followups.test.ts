@@ -23,6 +23,7 @@ function observation(patch: Partial<PrObservation> = {}): PrObservation {
     headSha: "h1",
     checks: { state: "SUCCESS", checks: [passed] },
     unresolvedThreads: [],
+    heldThreads: [],
     latestReviewId: null,
     ...patch,
   };
@@ -78,6 +79,18 @@ describe("decideFollowup", () => {
       action: "none",
     });
     expect(decide({ runs: [{ kind: "feature", trigger: null }] }).action).toBe("run");
+  });
+
+  it("skips threads held for a trusted reply", () => {
+    const held = { ...reviewed, unresolvedThreads: ["t1", "t2"], heldThreads: ["t1"] };
+
+    expect(decide({ observation: held })).toEqual({
+      action: "run",
+      trigger: { reviewId: "r1", threads: ["t2"], checks: [], headSha: "h1" },
+    });
+    expect(decide({ observation: { ...held, heldThreads: ["t1", "t2"] } })).toEqual({
+      action: "none",
+    });
   });
 
   it("ignores a new review that only replies on threads a follow-up already handled", () => {

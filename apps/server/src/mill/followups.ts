@@ -25,7 +25,14 @@ import {
 } from "@openmill/db";
 import { fastForward, fetchBranch, git, withRepoLock } from "../sys/git.ts";
 import type { MillContext } from "./context.ts";
-import { SESSION_OPEN_REASON, finish, needsInput, send, transition } from "./lifecycle.ts";
+import {
+  SESSION_OPEN_REASON,
+  finish,
+  needsInput,
+  send,
+  sessionBusy,
+  transition,
+} from "./lifecycle.ts";
 import { conflictDecision, markDependents } from "./pr-events.ts";
 
 export function followUp(ctx: MillContext): void {
@@ -314,17 +321,4 @@ function queueRun(ctx: MillContext, key: number, nextRun: NextRunRecord): void {
 
 function repoConfig(ctx: MillContext, job: Job): ResolvedRepoConfig {
   return resolveRepoConfig(ctx.config, job.repoPath);
-}
-
-async function sessionBusy(ctx: MillContext, job: Job): Promise<boolean> {
-  if (!job.threadId) {
-    return false;
-  }
-
-  const thread = await ctx.runner.show(job.threadId).catch(() => undefined);
-
-  return (
-    thread !== undefined &&
-    (thread.status === "running" || thread.activeRunId !== null || thread.pendingRequestCount > 0)
-  );
 }
