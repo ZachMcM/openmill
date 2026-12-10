@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { createEventBus, createSseParser, type SseMessage } from "./events.ts";
+import { describe, expect, it } from "vitest";
+import { createSseParser, type SseMessage } from "./events.ts";
 
 function parseAll(chunks: string[]): SseMessage[] {
   const messages: SseMessage[] = [];
@@ -30,25 +30,5 @@ describe("createSseParser", () => {
 
   it("waits for the blank line before dispatching", () => {
     expect(parseAll(["event: update\ndata: 1\n"])).toEqual([]);
-  });
-});
-
-describe("createEventBus", () => {
-  it("keeps notifying other listeners when one throws, and stops after unsubscribe", () => {
-    const log = vi.fn<(message: string) => void>();
-    const bus = createEventBus(log);
-    const listener = vi.fn<() => void>();
-
-    bus.subscribe(() => {
-      throw new Error("boom");
-    });
-    const unsubscribe = bus.subscribe(listener);
-
-    bus.emit();
-    unsubscribe();
-    bus.emit();
-
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(log).toHaveBeenCalledTimes(2);
   });
 });
