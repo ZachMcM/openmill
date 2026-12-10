@@ -1,8 +1,16 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { JobList } from "@openmill/core";
+import { Command } from "commander";
 import pc from "picocolors";
-import { connect } from "./connect.ts";
-import { formatJobs, listQuery, type ListOptions } from "./jobs.ts";
+import { connect } from "../lib/connect.ts";
+import {
+  addListOptions,
+  formatJobs,
+  listOptions,
+  listQuery,
+  type ListFlags,
+  type ListOptions,
+} from "../lib/jobs.ts";
 
 const CLEAR_SCREEN = "\x1b[H\x1b[2J";
 const REFRESH_MS = 30_000;
@@ -13,7 +21,7 @@ function isConnectionError(error: unknown): boolean {
   return error instanceof Error && "code" in error;
 }
 
-export async function watch(options: ListOptions): Promise<void> {
+async function watch(options: ListOptions): Promise<void> {
   const query = listQuery(options);
   const controller = new AbortController();
   const { signal } = controller;
@@ -77,4 +85,12 @@ export async function watch(options: ListOptions): Promise<void> {
     process.off("SIGTERM", stop);
     process.stdout.off("resize", render);
   }
+}
+
+export function watchCommand(): Command {
+  return addListOptions(
+    new Command("watch").description("list jobs and keep the list updated as they change"),
+  ).action(async (flags: ListFlags) => {
+    await watch(listOptions(flags));
+  });
 }

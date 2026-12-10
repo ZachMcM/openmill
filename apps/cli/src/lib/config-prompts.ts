@@ -168,3 +168,11 @@ export async function pickScope(repoFlag?: string, message = "Which config?"): P
     }),
   );
 }
+
+export interface RepoOption {
+  repo?: string;
+}
+
+export function repoPath({ repo }: RepoOption): string | undefined {
+  return repo === undefined ? undefined : resolve(repo);
+}

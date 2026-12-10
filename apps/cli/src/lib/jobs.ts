@@ -1,5 +1,12 @@
 import { resolve } from "node:path";
-import { parseSince, type JobList, type JobListQuery, type JobState } from "@openmill/core";
+import {
+  JOB_STATES,
+  parseSince,
+  type JobList,
+  type JobListQuery,
+  type JobState,
+} from "@openmill/core";
+import type { Command } from "commander";
 import pc from "picocolors";
 import { fitLastColumn, table } from "./output.ts";
 import { age, state } from "./ui.ts";
@@ -11,6 +18,36 @@ export interface ListOptions {
   state?: JobState[];
   repo?: string;
   all?: boolean;
+}
+
+export interface ListFlags {
+  since?: string;
+  state?: string[];
+  repo?: string;
+  all?: boolean;
+}
+
+function jobStateArg(value: string): JobState {
+  if (!JOB_STATES.includes(value as JobState)) {
+    throw new Error(`unknown state "${value}" (expected one of: ${JOB_STATES.join(", ")})`);
+  }
+
+  return value as JobState;
+}
+
+export function addListOptions(command: Command): Command {
+  return command
+    .option("--since <when>", "only jobs updated since a duration like 3d or a date")
+    .option("--state <states...>", "only jobs in these states, comma-separated or repeated")
+    .option("--repo <path>", "only jobs in the repo at this path")
+    .option("-a, --all", "include merged, cancelled, and closed jobs");
+}
+
+export function listOptions(flags: ListFlags): ListOptions {
+  return {
+    ...flags,
+    state: flags.state?.flatMap((value) => value.split(",")).map(jobStateArg),
+  };
 }
 
 export function listQuery(options: ListOptions): JobListQuery {

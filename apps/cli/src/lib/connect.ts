@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
 import { resolvePaths } from "@openmill/core";
 import { createClient, type Client, type ServerStatus } from "@openmill/server/client";
-import pkg from "../package.json" with { type: "json" };
+import pkg from "../../package.json" with { type: "json" };
 import { spin } from "./ui.ts";
 
 const TIMEOUT_MS = 10_000;

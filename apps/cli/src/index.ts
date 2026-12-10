@@ -1,254 +1,39 @@
 #!/usr/bin/env node
 import * as p from "@clack/prompts";
-import { JOB_STATES, type JobState } from "@openmill/core";
 import { Command } from "commander";
 import pkg from "../package.json" with { type: "json" };
-import { runServerForeground } from "@openmill/server";
-import type { Client } from "@openmill/server/client";
-import pc from "picocolors";
-import { connect, isRunning, localClient, stopServer } from "./connect.ts";
-import { addCommand } from "./add-cmd.ts";
-import { install, uninstall } from "./install.ts";
-import { update } from "./update.ts";
-import { configCommand } from "./config-cmd.ts";
-import { promptCommand } from "./prompt-cmd.ts";
-import { answer, Cancelled, fail, spin, state } from "./ui.ts";
-import { resolveJob } from "./job-picker.ts";
-import { formatJobs, listQuery } from "./jobs.ts";
-import { watch } from "./watch.ts";
-
-function jobStateArg(value: string): JobState {
-  if (!JOB_STATES.includes(value as JobState)) {
-    throw new Error(`unknown state "${value}" (expected one of: ${JOB_STATES.join(", ")})`);
-  }
-
-  return value as JobState;
-}
-
-async function runningClient(): Promise<Client | undefined> {
-  const client = localClient();
-
-  if (await isRunning(client)) {
-    return client;
-  }
-
-  console.log(pc.dim("not running"));
-
-  return undefined;
-}
+import { addCommand } from "./commands/add/index.ts";
+import { cancelCommand } from "./commands/cancel.ts";
+import { configCommand } from "./commands/config/index.ts";
+import { installCommand } from "./commands/install.ts";
+import { lsCommand } from "./commands/ls.ts";
+import { openCommand } from "./commands/open.ts";
+import { promptCommand } from "./commands/prompt.ts";
+import { requeueCommand } from "./commands/requeue.ts";
+import { serverCommand } from "./commands/server.ts";
+import { showCommand } from "./commands/show.ts";
+import { uninstallCommand } from "./commands/uninstall.ts";
+import { updateCommand } from "./commands/update.ts";
+import { watchCommand } from "./commands/watch.ts";
+import { Cancelled, fail } from "./lib/ui.ts";
 
 const program = new Command()
   .name("openmill")
   .description(pkg.description)
-  .version(pkg.version, "-v, --version");
-
-program.addCommand(addCommand());
-
-function listCommand(name: string, description: string) {
-  return program
-    .command(name)
-    .description(description)
-    .option("--since <when>", "only jobs updated since a duration like 3d or a date")
-    .option("--state <states...>", "only jobs in these states, comma-separated or repeated")
-    .option("--repo <path>", "only jobs in the repo at this path")
-    .option("-a, --all", "include merged, cancelled, and closed jobs");
-}
-
-function listOptions(options: { since?: string; state?: string[]; repo?: string; all?: boolean }) {
-  return {
-    ...options,
-    state: options.state?.flatMap((value) => value.split(",")).map(jobStateArg),
-  };
-}
-
-listCommand("ls", "list jobs").action(async (options) => {
-  const query = listQuery(listOptions(options));
-
-  console.log(formatJobs(await (await connect()).jobs.list(query)));
-});
-
-listCommand("watch", "list jobs and keep the list updated as they change").action(
-  async (options) => {
-    await watch(listOptions(options));
-  },
-);
-
-program
-  .command("show")
-  .description("show a job and its T3 Code thread")
-  .argument("[id]")
-  .action(async (id: string | undefined) => {
-    const resolved = await resolveJob(id, "show");
-
-    if (!resolved) {
-      return;
-    }
-
-    const { client, job: ref } = resolved;
-    const job = await client.jobs.get(ref.id, ref.repo);
-    const targetLabel =
-      job.targetKind === "none" ? "interactive" : `${job.targetKind}: ${job.targetRef ?? ""}`;
-    const mode: Array<[string, string]> = job.interactive ? [["mode", "interactive"]] : [];
-    const fields: Array<[string, string]> = [
-      ["id", pc.bold(job.id)],
-      ["repo", job.repo],
-      ["target", targetLabel],
-      ...mode,
-      ["deps", job.dependsOn.length > 0 ? job.dependsOn.join(", ") : "-"],
-      ["state", `${state(job.state)}${job.reason ? ` (${job.reason})` : ""}`],
-      ["branch", `${job.branch}${job.prBaseBranch ? ` -> ${job.prBaseBranch}` : ""}`],
-      ["worktree", job.worktree],
-      ["provider", job.provider ?? pc.dim("(default)")],
-      ["model", job.model ?? pc.dim("(default)")],
-      ["effort", job.effort ?? pc.dim("(default)")],
-      ["thread", job.threadId ?? "-"],
-      ["threadLink", job.threadLink ?? "-"],
-      ["pr", job.prUrl ?? "-"],
-      ["result", job.lastResult ? JSON.stringify(job.lastResult) : "-"],
-    ];
-
-    console.log(
-      fields.map(([label, value]) => `${pc.dim(`${label}:`.padEnd(12))}${value}`).join("\n"),
-    );
-  });
-
-program
-  .command("open")
-  .description("open a job's T3 Code thread")
-  .argument("[id]")
-  .action(async (id: string | undefined) => {
-    const resolved = await resolveJob(id, "open");
-
-    if (!resolved) {
-      return;
-    }
-
-    const { client, job } = resolved;
-
-    await client.jobs.open(job.id, job.repo);
-  });
-
-program
-  .command("cancel")
-  .description("cancel a job")
-  .argument("[id]")
-  .action(async (id: string | undefined) => {
-    const resolved = await resolveJob(id, "cancel");
-
-    if (!resolved) {
-      return;
-    }
-
-    const { client, job } = resolved;
-
-    if (job.state === "running") {
-      const ok = answer(
-        await p.confirm({
-          message: `${job.id} is currently running. Cancel it?`,
-          initialValue: false,
-        }),
-      );
-
-      if (!ok) {
-        p.cancel("Cancelled");
-
-        return;
-      }
-    }
-
-    const result = await client.jobs.cancel(job.id, job.repo);
-
-    console.log(`${pc.bold(job.id)} is ${state(result.state)}`);
-
-    if (result.stillRunning) {
-      console.log(
-        pc.dim(
-          `its T3 Code thread is still working; stop the active turn in T3 Code: ${result.threadLink ?? result.threadId}`,
-        ),
-      );
-    }
-  });
-
-program
-  .command("requeue")
-  .description(
-    "resume a failed job's thread, approve an awaiting_push job's changes, or retry a needs_input job's follow-ups",
-  )
-  .argument("[id]")
-  .action(async (id: string | undefined) => {
-    const resolved = await resolveJob(id, "requeue");
-
-    if (!resolved) {
-      return;
-    }
-
-    const { client, job } = resolved;
-    const result = await client.jobs.requeue(job.id, job.repo);
-
-    console.log(`${pc.bold(job.id)} is ${state(result.state)}`);
-  });
-
-program.addCommand(configCommand());
-program.addCommand(promptCommand());
-
-const server = program.command("server").description("manage the background server");
-
-server.command("status").action(async () => {
-  const client = await runningClient();
-
-  if (!client) {
-    return;
-  }
-
-  const status = await client.status();
-
-  console.log(
-    `${pc.green("running")} ${status.version} (pid ${status.pid}), ${status.running} running jobs, ${status.queued} queued`,
-  );
-});
-
-server.command("stop").action(async () => {
-  const client = await runningClient();
-
-  if (!client) {
-    return;
-  }
-
-  await spin("stopping the server", () => stopServer(client));
-  console.log("stopped");
-});
-
-server
-  .command("run", { hidden: true })
-  .description("run the server in the foreground")
-  .action(async () => {
-    await runServerForeground({
-      version: pkg.version,
-      log: (message) => console.error(message),
-    });
-  });
-
-program
-  .command("install")
-  .description("check prerequisites, set up config, and install the verify skill")
-  .option("-y, --yes", "accept defaults without prompting", false)
-  .option("--reconfigure", "run the setup wizard again", false)
-  .action(install);
-
-program
-  .command("update")
-  .description("update openmill to the latest release")
-  .option("--prerelease", "include -rc.<n> prereleases", false)
-  .option("--version <tag>", "install a specific release tag")
-  .option("--force", "reinstall even if already on the target version", false)
-  .action(update);
-
-program
-  .command("uninstall")
-  .description("remove the verify skill, the notifier app, and the openmill launcher")
-  .option("--purge", "also delete the openmill home directory", false)
-  .option("-y, --yes", "don't ask before deleting", false)
-  .action(uninstall);
+  .version(pkg.version, "-v, --version")
+  .addCommand(addCommand())
+  .addCommand(lsCommand())
+  .addCommand(watchCommand())
+  .addCommand(showCommand())
+  .addCommand(openCommand())
+  .addCommand(cancelCommand())
+  .addCommand(requeueCommand())
+  .addCommand(configCommand())
+  .addCommand(promptCommand())
+  .addCommand(serverCommand())
+  .addCommand(installCommand())
+  .addCommand(updateCommand())
+  .addCommand(uninstallCommand());
 
 try {
   await program.parseAsync();

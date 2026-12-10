@@ -62,3 +62,29 @@ export function answer<T>(value: T): Exclude<T, symbol> {
 export function isInteractive(): boolean {
   return Boolean(process.stdin.isTTY && process.stdout.isTTY);
 }
+
+export async function step(title: string, task: () => Promise<string | void>): Promise<void> {
+  const spinner = p.spinner();
+
+  spinner.start(title);
+
+  try {
+    const note = await task();
+
+    spinner.stop(`${title}${note ? pc.dim(` (${note})`) : ""}`);
+  } catch (error) {
+    spinner.error(title);
+    throw error;
+  }
+}
+
+export function handleCancel(error: unknown, cancelled: string): void {
+  if (error instanceof Cancelled) {
+    p.cancel(cancelled);
+    process.exitCode = 1;
+
+    return;
+  }
+
+  throw error;
+}

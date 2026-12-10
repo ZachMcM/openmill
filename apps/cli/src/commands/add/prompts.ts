@@ -1,23 +1,17 @@
-import { resolve } from "node:path";
 import * as p from "@clack/prompts";
-import {
-  fallbackIdPrefix,
-  parseEffort,
-  parseModel,
-  parseProvider,
-  validateJobId,
-  type IdSource,
-  type ParsedValue,
-} from "@openmill/core";
-import { ApiClientError, type Client } from "@openmill/server/client";
-import { Command, InvalidArgumentError } from "commander";
+import { validateJobId, type IdSource, type JobSummary } from "@openmill/core";
+import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
-import { configValidator, promptEffort, promptModel, promptProvider } from "./config-prompts.ts";
-import { connect } from "./connect.ts";
-import { resolveTargetInput, type ResolvedTargetInput } from "./target.ts";
-import { answer, Cancelled, isInteractive, spin, state } from "./ui.ts";
+import {
+  configValidator,
+  promptEffort,
+  promptModel,
+  promptProvider,
+} from "../../lib/config-prompts.ts";
+import { resolveTargetInput, type ResolvedTargetInput } from "../../lib/target.ts";
+import { answer, state } from "../../lib/ui.ts";
 
-interface AddOptions {
+export interface AddOptions {
   id?: string;
   deps: string[];
   prompt?: string;
@@ -30,32 +24,9 @@ interface AddOptions {
   force: boolean;
 }
 
-type JobSummary = Awaited<ReturnType<typeof fetchActiveJobs>>[number];
 type TargetKind = "target" | "prompt" | "session";
 
 const JOB_DEFAULT = { label: "Default", hint: "use the configured value" };
-
-function collectOption(value: string, previous: string[]): string[] {
-  return [...previous, value];
-}
-
-function option<T>(parse: (value: string) => ParsedValue<T>) {
-  return (value: string): T => {
-    const parsed = parse(value);
-
-    if (!parsed.ok) {
-      throw new InvalidArgumentError(parsed.error);
-    }
-
-    return parsed.value;
-  };
-}
-
-async function fetchActiveJobs(client: Client, repo: string) {
-  const { jobs } = await client.jobs.list({ repo: resolve(repo) });
-
-  return jobs;
-}
 
 function targetError(value: string): string | undefined {
   try {
@@ -145,7 +116,7 @@ async function promptOverrides(stacked: boolean): Promise<Partial<AddOptions>> {
   return { base, provider, model, effort };
 }
 
-async function promptAdd(
+export async function promptAdd(
   client: Client,
   options: AddOptions,
   jobs: JobSummary[],
@@ -214,98 +185,4 @@ async function promptAdd(
     resolved: { ...resolveTargetInput(target, merged, process.cwd()), idSource },
     options: merged,
   };
-}
-
-function submit(client: Client, resolved: ResolvedTargetInput, options: AddOptions) {
-  return client.jobs.add({
-    repo: options.repo ?? process.cwd(),
-    id: resolved.id,
-    idSource: resolved.idSource,
-    target: resolved.target,
-    dependsOn: resolved.dependsOn,
-    interactive: resolved.interactive,
-    base: options.base,
-    provider: options.provider,
-    model: options.model,
-    effort: options.effort,
-    force: options.force,
-  });
-}
-
-async function queue(client: Client, resolved: ResolvedTargetInput, options: AddOptions) {
-  const label = resolved.id ?? fallbackIdPrefix(resolved.target.kind);
-
-  try {
-    return await spin(`queuing ${label}`, () => submit(client, resolved, options));
-  } catch (error) {
-    if (!(error instanceof ApiClientError) || error.status !== 409 || options.force) {
-      throw error;
-    }
-
-    p.log.warn(error.message);
-  }
-
-  if (!answer(await p.confirm({ message: `Re-queue ${label}?` }))) {
-    throw new Cancelled();
-  }
-
-  return spin(`re-queuing ${label}`, () => submit(client, resolved, { ...options, force: true }));
-}
-
-async function addInteractively(options: AddOptions): Promise<void> {
-  const client = await connect();
-  const jobs = await fetchActiveJobs(client, options.repo ?? process.cwd());
-
-  p.intro(pc.inverse(" openmill add "));
-
-  const input = await promptAdd(client, options, jobs);
-  const job = await queue(client, input.resolved, input.options);
-
-  p.outro(`${job.action} ${job.id}`);
-}
-
-export function addCommand(): Command {
-  return new Command("add")
-    .description(
-      "queue a Linear/Jira/Notion URL, local file, inline prompt, or interactive session",
-    )
-    .argument("[target]", "Linear, Jira, or Notion URL, or a local file path")
-    .option("--id <id>", "job ID (auto-derived if omitted)")
-    .option(
-      "--deps <ids>",
-      "dependency job IDs to stack on top of (comma-separated or repeated)",
-      collectOption,
-      [],
-    )
-    .option("-p, --prompt <text>", "inline prompt target")
-    .option(
-      "--interactive",
-      "create a stacked worktree and T3 Code thread without the autonomous PR loop",
-      false,
-    )
-    .option("--repo <path>", "target repo (default: the git root of the current directory)")
-    .option("--base <branch>", "base branch for jobs with no dependency")
-    .option("--provider <name>", "T3 Code provider for this job", option(parseProvider))
-    .option("--model <name>", "model for this job", option(parseModel))
-    .option("--effort <level>", "effort for this job", option(parseEffort))
-    .option("--force", "re-queue a job that already started", false)
-    .action(async (target: string | undefined, options: AddOptions) => {
-      if (
-        target === undefined &&
-        options.prompt === undefined &&
-        !options.interactive &&
-        isInteractive()
-      ) {
-        await addInteractively(options);
-
-        return;
-      }
-
-      const resolved = resolveTargetInput(target, options, process.cwd());
-      const client = await connect();
-      const label = resolved.id ?? fallbackIdPrefix(resolved.target.kind);
-      const job = await spin(`queuing ${label}`, () => submit(client, resolved, options));
-
-      console.log(`${pc.green(job.action)} ${pc.bold(job.id)}`);
-    });
 }

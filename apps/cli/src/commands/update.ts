@@ -3,12 +3,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { resolvePaths } from "@openmill/core";
-import { run, runInherited } from "./system.ts";
-import { isInside } from "./versions.ts";
+import { Command } from "commander";
+import { run, runInherited } from "../lib/system.ts";
+import { isInside } from "../lib/versions.ts";
 
 const DEFAULT_REPO = "ZachMcM/openmill";
 
-export interface UpdateOptions {
+interface UpdateOptions {
   prerelease: boolean;
   version?: string;
   force: boolean;
@@ -69,7 +70,7 @@ async function downloadInstaller(repo: string, token: string | undefined): Promi
   throw new Error(`Failed to download install.sh (HTTP ${lastStatus ?? "unknown"})`);
 }
 
-export async function update(options: UpdateOptions): Promise<void> {
+async function update(options: UpdateOptions): Promise<void> {
   const paths = resolvePaths();
   const versionsDir = realpathOrResolve(join(paths.home, "versions"));
   const bin = realpathSync(process.argv[1] as string);
@@ -110,4 +111,13 @@ export async function update(options: UpdateOptions): Promise<void> {
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
+}
+
+export function updateCommand(): Command {
+  return new Command("update")
+    .description("update openmill to the latest release")
+    .option("--prerelease", "include -rc.<n> prereleases", false)
+    .option("--version <tag>", "install a specific release tag")
+    .option("--force", "reinstall even if already on the target version", false)
+    .action(update);
 }

@@ -1,6 +1,4 @@
-import { mkdir, readlink, rm } from "node:fs/promises";
-import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { mkdir } from "node:fs/promises";
 import * as p from "@clack/prompts";
 import { iconPath } from "@openmill/assets";
 import {
@@ -19,24 +17,25 @@ import {
   writeConfigValue,
   writeSetupState,
 } from "@openmill/server/config";
+import { Command } from "commander";
 import pc from "picocolors";
-import pkg from "../package.json" with { type: "json" };
-import { configValidator, promptEffort, promptModel, promptProvider } from "./config-prompts.ts";
-import { localClient, serverStatus, stopServer } from "./connect.ts";
-import { ensureMacosNotifierApp } from "./macos-notifier.ts";
-import { installVerifySkill, uninstallVerifySkill } from "./skills.ts";
-import { hasCommand, run } from "./system.ts";
-import { answer, Cancelled } from "./ui.ts";
-import { isInside, meetsNodeVersion, MIN_NODE_MAJOR } from "./versions.ts";
+import pkg from "../../package.json" with { type: "json" };
+import {
+  configValidator,
+  promptEffort,
+  promptModel,
+  promptProvider,
+} from "../lib/config-prompts.ts";
+import { localClient, serverStatus, stopServer } from "../lib/connect.ts";
+import { ensureMacosNotifierApp } from "../lib/macos-notifier.ts";
+import { installVerifySkill } from "../lib/skills.ts";
+import { hasCommand, run } from "../lib/system.ts";
+import { answer, handleCancel, step } from "../lib/ui.ts";
+import { meetsNodeVersion, MIN_NODE_MAJOR } from "../lib/versions.ts";
 
-export interface InstallOptions {
+interface InstallOptions {
   yes: boolean;
   reconfigure: boolean;
-}
-
-export interface UninstallOptions {
-  yes: boolean;
-  purge: boolean;
 }
 
 const DEFAULT_SKILLS: SkillInstallConfig = {
@@ -54,32 +53,6 @@ const SKILL_METHOD_LABELS: Record<SkillInstallMethod, { label: string; hint: str
   symlink: { label: "Symlink", hint: "one copy in ~/.agents/skills, linked into each agent" },
   copy: { label: "Copy", hint: "a separate copy in each agent's folder" },
 };
-
-async function step(title: string, task: () => Promise<string | void>): Promise<void> {
-  const spinner = p.spinner();
-
-  spinner.start(title);
-
-  try {
-    const note = await task();
-
-    spinner.stop(`${title}${note ? pc.dim(` (${note})`) : ""}`);
-  } catch (error) {
-    spinner.error(title);
-    throw error;
-  }
-}
-
-function handleCancel(error: unknown, cancelled: string): void {
-  if (error instanceof Cancelled) {
-    p.cancel(cancelled);
-    process.exitCode = 1;
-
-    return;
-  }
-
-  throw error;
-}
 
 async function checkPrerequisites(): Promise<void> {
   if (!meetsNodeVersion(process.versions.node)) {
@@ -209,7 +182,7 @@ async function stopStaleServer(): Promise<void> {
   });
 }
 
-export async function install(options: InstallOptions): Promise<void> {
+async function install(options: InstallOptions): Promise<void> {
   const paths = resolvePaths();
 
   p.intro(pc.inverse(` openmill ${pkg.version} `));
@@ -245,68 +218,10 @@ export async function install(options: InstallOptions): Promise<void> {
   }
 }
 
-async function removeLauncher(paths: Paths): Promise<void> {
-  const launcher = join(homedir(), ".local", "bin", "openmill");
-  const target = await readlink(launcher).catch(() => undefined);
-
-  if (target !== undefined && isInside(resolve(dirname(launcher), target), paths.home)) {
-    await rm(launcher, { force: true });
-  }
-
-  for (const dir of ["versions", "current", "bin"]) {
-    await rm(join(paths.home, dir), { recursive: true, force: true });
-  }
-}
-
-export async function uninstall(options: UninstallOptions): Promise<void> {
-  const paths = resolvePaths();
-
-  p.intro(pc.inverse(" openmill uninstall "));
-
-  try {
-    await step("Stopping the server", async () => {
-      const client = localClient();
-
-      if (!(await serverStatus(client))) {
-        return "not running";
-      }
-
-      await stopServer(client);
-    });
-
-    const { skills } = await readConfig(paths.config);
-
-    await step("Removing the verify skill", async () => {
-      await uninstallVerifySkill({ targets: skills?.targets ?? SKILL_TARGETS });
-    });
-    await rm(paths.notifierApp, { recursive: true, force: true });
-    await rm(paths.notifierAppHash, { force: true });
-    await step("Removing the openmill launcher", async () => {
-      await removeLauncher(paths);
-    });
-
-    if (options.purge) {
-      const purge =
-        options.yes ||
-        (Boolean(process.stdin.isTTY) &&
-          answer(
-            await p.confirm({
-              message: `Delete ${paths.home}? This removes every job, log, and config value.`,
-              initialValue: false,
-            }),
-          ));
-
-      if (!purge) {
-        p.log.warn(`Kept ${paths.home}. Pass --yes with --purge to delete it without a prompt.`);
-      } else {
-        await step(`Deleting ${paths.home}`, async () => {
-          await rm(paths.home, { recursive: true, force: true });
-        });
-      }
-    }
-
-    p.outro("openmill is uninstalled");
-  } catch (error) {
-    handleCancel(error, "Uninstall cancelled");
-  }
+export function installCommand(): Command {
+  return new Command("install")
+    .description("check prerequisites, set up config, and install the verify skill")
+    .option("-y, --yes", "accept defaults without prompting", false)
+    .option("--reconfigure", "run the setup wizard again", false)
+    .action(install);
 }
