@@ -10,7 +10,7 @@ thread to a draft PR.
 | ----------------- | ------------------ | ------------------------------------------------------------------------------------------ |
 | `packages/core`   | `@openmill/core`   | Pure logic: target parsing, DAG, state machine, scheduling, config, prompts, API, paths    |
 | `packages/db`     | `@openmill/db`     | `node:sqlite` (`DatabaseSync`) schema, `PRAGMA user_version` migrations, queries           |
-| `packages/assets` | `@openmill/assets` | Bundled `verify` skill (`skills/verify/SKILL.md`) and notification icon                    |
+| `packages/assets` | `@openmill/assets` | Bundled `openmill-verify` skill (`skills/openmill-verify/SKILL.md`) and notification icon  |
 | `apps/server`     | `@openmill/server` | Hono + SSE unix socket daemon, scheduler, T3 Code runner, `git`/`gh`, PR watcher, notifier |
 | `apps/cli`        | `openmill`         | Commander CLI, typed server client, SSE watch view, `install`, `update`, `uninstall`       |
 

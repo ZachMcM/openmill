@@ -28,7 +28,7 @@ import {
 } from "../lib/config-prompts.ts";
 import { localClient, serverStatus, stopServer } from "../lib/connect.ts";
 import { ensureMacosNotifierApp } from "../lib/macos-notifier.ts";
-import { installVerifySkill } from "../lib/skills.ts";
+import { detectSkillTargets, installVerifySkill } from "../lib/skills.ts";
 import { hasCommand, run } from "../lib/system.ts";
 import { answer, handleCancel, step } from "../lib/ui.ts";
 import { meetsNodeVersion, MIN_NODE_MAJOR } from "../lib/versions.ts";
@@ -37,11 +37,6 @@ interface InstallOptions {
   yes: boolean;
   reconfigure: boolean;
 }
-
-const DEFAULT_SKILLS: SkillInstallConfig = {
-  method: "symlink",
-  targets: [...SKILL_TARGETS],
-};
 
 const SKILL_TARGET_LABELS: Record<SkillTarget, string> = {
   claude: "Claude (~/.claude/skills)",
@@ -89,16 +84,16 @@ async function promptConfig(path: string, current: Config): Promise<SkillInstall
   );
   const method = answer(
     await p.select({
-      message: "How should openmill install its verify skill?",
+      message: "How should openmill install its openmill-verify skill?",
       options: SKILL_INSTALL_METHODS.map((value) => ({ value, ...SKILL_METHOD_LABELS[value] })),
-      initialValue: current.skills?.method ?? DEFAULT_SKILLS.method,
+      initialValue: current.skills?.method ?? "symlink",
     }),
   );
   const targets = answer(
     await p.multiselect({
-      message: "Which agents should get the verify skill?",
+      message: "Which agents should get the openmill-verify skill?",
       options: SKILL_TARGETS.map((value) => ({ value, label: SKILL_TARGET_LABELS[value] })),
-      initialValues: current.skills?.targets ?? DEFAULT_SKILLS.targets,
+      initialValues: current.skills?.targets ?? detectSkillTargets(),
       required: false,
     }),
   );
@@ -116,11 +111,17 @@ async function setUpSkill(skills: SkillInstallConfig | undefined): Promise<void>
     return;
   }
 
-  await step("Installing the verify skill", async () => {
-    await installVerifySkill(skills);
+  let conflicts: string[] = [];
+
+  await step("Installing the openmill-verify skill", async () => {
+    conflicts = (await installVerifySkill(skills)).conflicts;
 
     return `${skills.method}: ${skills.targets.join(", ")}`;
   });
+
+  for (const path of conflicts) {
+    p.log.warn(`Skipped ${path}: it exists and openmill didn't create it.`);
+  }
 }
 
 async function setUpMacosNotifier(paths: Paths): Promise<void> {
@@ -203,7 +204,7 @@ async function install(options: InstallOptions): Promise<void> {
       skills = await promptConfig(paths.config, config);
       await writeSetupState(paths.config, { setupComplete: true, skills });
     } else if (!config.setupComplete) {
-      skills = DEFAULT_SKILLS;
+      skills = { method: "symlink", targets: detectSkillTargets() };
       await writeSetupState(paths.config, { setupComplete: true, skills });
     }
 
@@ -220,7 +221,7 @@ async function install(options: InstallOptions): Promise<void> {
 
 export function installCommand(): Command {
   return new Command("install")
-    .description("check prerequisites, set up config, and install the verify skill")
+    .description("check prerequisites, set up config, and install the openmill-verify skill")
     .option("-y, --yes", "accept defaults without prompting", false)
     .option("--reconfigure", "run the setup wizard again", false)
     .action(install);

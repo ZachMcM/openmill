@@ -28,7 +28,7 @@ curl -fsSL https://raw.githubusercontent.com/ZachMcM/openmill/main/install.sh | 
 ```
 
 The first install runs `openmill install`, a setup wizard that picks your default T3 Code provider,
-model, effort, and concurrency, installs the `verify` skill, and compiles the native macOS
+model, effort, and concurrency, installs the `openmill-verify` skill, and compiles the native macOS
 notification helper (`Openmill.app`). Later installs and updates skip the wizard. Run
 `openmill install --reconfigure` to change those answers, `openmill update` to upgrade, and
 `openmill uninstall` to remove openmill.
@@ -59,7 +59,7 @@ openmill open eng-142
 ```
 
 Each job runs in its own git worktree and T3 Code thread. Before committing, the agent runs the
-`verify` skill, which spawns two parallel read-only subagents to check correctness and simplicity.
+`openmill-verify` skill, which spawns two parallel read-only subagents to check correctness and simplicity.
 The agent opens a draft PR and never marks it ready or merges it.
 
 Once the draft PR is open, openmill polls GitHub with conditional ETag requests and batched
@@ -73,7 +73,7 @@ follow-up turn. When a parent PR merges, openmill rebases and retargets its stac
 - [Usage](docs/usage.md): queueing targets, stacked `--deps`, interactive mode, watching jobs, and
   customizing prompts
 - [CLI reference](docs/cli.md): every command, flag, and environment variable
-- [How it works](docs/how-it-works.md): T3 Code polling, the `verify` skill, ETag and GraphQL PR
+- [How it works](docs/how-it-works.md): T3 Code polling, the `openmill-verify` skill, ETag and GraphQL PR
   watching, restacking, and job states
 - [Configuration](docs/configuration.md): `~/.openmill/config.json`, JSON Schema autocomplete,
   per-repo overrides, and prompt templates

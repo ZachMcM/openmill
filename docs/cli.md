@@ -107,7 +107,7 @@ back up when the server starts again.
 
 ### `openmill install`
 
-Run the setup wizard and install the `verify` skill and macOS `Openmill.app` helper.
+Run the setup wizard and install the `openmill-verify` skill and macOS `Openmill.app` helper.
 
 | Flag            | Description                                              |
 | --------------- | -------------------------------------------------------- |
@@ -126,7 +126,7 @@ Download and install a release through `install.sh`.
 
 ### `openmill uninstall`
 
-Stop the server and remove installed versions, CLI symlinks, `Openmill.app`, and `verify` skill
+Stop the server and remove installed versions, CLI symlinks, `Openmill.app`, and `openmill-verify` skill
 links or copies.
 
 | Flag      | Description                                        |

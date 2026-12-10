@@ -41,13 +41,13 @@ openmill prompts it once to open the PR or ask its blocking question. If it stop
 PR, the job moves to `needs_input` and sends a desktop notification. A `needs_input` job does not
 count against `concurrency`.
 
-## Pre-commit verification (`verify` skill)
+## Pre-commit verification (`openmill-verify` skill)
 
-openmill ships a single `verify` skill installed via symlink or copy into your Claude, Codex, and
+openmill ships a single `openmill-verify` skill installed via symlink or copy into your Claude, Codex, and
 Antigravity skill directories. There are no Claude or Codex plugins and no static subagent files.
 
 Before committing, the default `feature` and `followup` prompts instruct the agent to run the
-`verify` skill. The skill spawns two fresh-context, read-only subagents in parallel:
+`openmill-verify` skill. The skill spawns two fresh-context, read-only subagents in parallel:
 
 1. **Correctness and regressions.** Checks behavior, edge cases, types, and potential regressions
    strictly.
@@ -86,7 +86,7 @@ Whether a follow-up pushes automatically depends on [`review_push` and `ci_push`
 - **`wait` (default for `review_push`).** The agent commits its fix and stops. The job moves to
   `awaiting_push` and notifies you. Inspect the diff, then run `openmill requeue <id>` or reply in
   the T3 Code thread to let it push and post replies.
-- **`auto` (default for `ci_push`).** The agent pushes as soon as checks and `verify` pass.
+- **`auto` (default for `ci_push`).** The agent pushes as soon as checks and `openmill-verify` pass.
 
 If [`followup_attempts`](./configuration.md) runs in a row (3 by default) fail to resolve the same
 threads or checks, the job moves to `needs_input` and notifies you.

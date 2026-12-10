@@ -19,13 +19,13 @@ Run the CLI from source without touching `~/.openmill`:
 OPENMILL_HOME=$(mktemp -d) node apps/cli/src/index.ts <cmd>
 ```
 
-| Path              | Package            | Purpose                                                              |
-| ----------------- | ------------------ | -------------------------------------------------------------------- |
-| `apps/cli`        | `openmill`         | The standalone CLI bundle (`dist/bin/openmill.mjs`)                  |
-| `apps/server`     | `@openmill/server` | The background daemon, T3 Code runner, thread poller, and PR watcher |
-| `packages/core`   | `@openmill/core`   | Pure logic: targets, DAG, state machine, scheduling, config, prompts |
-| `packages/db`     | `@openmill/db`     | `node:sqlite` (`DatabaseSync`) schema, migrations, and queries       |
-| `packages/assets` | `@openmill/assets` | Bundled `verify` skill (`skills/verify/SKILL.md`) and app icon       |
+| Path              | Package            | Purpose                                                                          |
+| ----------------- | ------------------ | -------------------------------------------------------------------------------- |
+| `apps/cli`        | `openmill`         | The standalone CLI bundle (`dist/bin/openmill.mjs`)                              |
+| `apps/server`     | `@openmill/server` | The background daemon, T3 Code runner, thread poller, and PR watcher             |
+| `packages/core`   | `@openmill/core`   | Pure logic: targets, DAG, state machine, scheduling, config, prompts             |
+| `packages/db`     | `@openmill/db`     | `node:sqlite` (`DatabaseSync`) schema, migrations, and queries                   |
+| `packages/assets` | `@openmill/assets` | Bundled `openmill-verify` skill (`skills/openmill-verify/SKILL.md`) and app icon |
 
 ## Pull requests
 
