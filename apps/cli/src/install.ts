@@ -6,7 +6,9 @@ import { iconPath } from "@openmill/assets";
 import {
   SKILL_INSTALL_METHODS,
   SKILL_TARGETS,
+  resolvePaths,
   type Config,
+  type Paths,
   type SkillInstallConfig,
   type SkillInstallMethod,
   type SkillTarget,
@@ -14,11 +16,9 @@ import {
 import {
   ensureConfigSchema,
   readConfig,
-  resolvePaths,
   writeConfigValue,
   writeSetupState,
-  type Paths,
-} from "@openmill/server";
+} from "@openmill/server/config";
 import pc from "picocolors";
 import pkg from "../package.json" with { type: "json" };
 import { configValidator, promptEffort, promptModel, promptProvider } from "./config-prompts.ts";

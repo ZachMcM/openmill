@@ -7,10 +7,10 @@ import {
   isRepoConfigKey,
   parseConfigValue,
   parseRepoConfigValue,
+  resolvePaths,
   type ConfigKey,
   type RepoConfigKey,
 } from "@openmill/core";
-import { resolvePaths } from "@openmill/server";
 import { run } from "./system.ts";
 import { answer } from "./ui.ts";
 

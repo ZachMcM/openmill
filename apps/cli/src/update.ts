@@ -2,7 +2,7 @@ import { realpathSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { resolvePaths } from "@openmill/server";
+import { resolvePaths } from "@openmill/core";
 import { run, runInherited } from "./system.ts";
 import { isInside } from "./versions.ts";
 

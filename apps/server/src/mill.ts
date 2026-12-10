@@ -5,6 +5,7 @@ import {
   REQUEUEABLE_STATES,
   SESSION_STATES,
   UPDATABLE_STATES,
+  branchName,
   canTransition,
   checkGraph,
   deriveFileId,
@@ -18,9 +19,18 @@ import {
   slugify,
   validateJobId,
   waitingUpdates,
+  worktreePath,
+  type AddAction,
+  type AddRequest,
+  type CancelResult,
   type Config,
   type ConfigKey,
+  type JobDetail,
+  type JobList,
+  type JobListQuery,
   type JobState,
+  type JobSummary,
+  type Paths,
   type PromptKind,
   type PromptSource,
   type RepoConfig,
@@ -43,17 +53,9 @@ import {
   type NextRunRecord,
   type Run,
 } from "@openmill/db";
-import type {
-  AddAction,
-  AddRequest,
-  CancelResult,
-  JobDetail,
-  JobListQuery,
-  JobSummary,
-} from "./api.ts";
 import { writeConfigValue, writePromptOverride, writeRepoConfigValue } from "./config-store.ts";
 import { ApiError } from "./errors.ts";
-import { createEventBus, type EventBus, type JobList } from "./events.ts";
+import { createEventBus, type EventBus } from "./events.ts";
 import { gitRoot, listJobBranchIds } from "./git.ts";
 import type { GitHub } from "./github.ts";
 import type { MillContext } from "./mill/context.ts";
@@ -62,7 +64,6 @@ import { endRun, fail, findDraft, send, transition } from "./mill/lifecycle.ts";
 import { APPROVED_MESSAGE, graphFor, launch, repoGraph } from "./mill/session.ts";
 import { applyThread } from "./mill/threads.ts";
 import { createNotify } from "./notifier/index.ts";
-import { branchName, worktreePath, type Paths } from "./paths.ts";
 import type { Runner } from "./runner/types.ts";
 import { ThreadWatcher, isTracked } from "./thread-watcher.ts";
 import { PrWatcher } from "./watcher.ts";

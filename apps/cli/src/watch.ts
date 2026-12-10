@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { resolvePaths } from "@openmill/server";
-import { streamEvents, type JobList } from "@openmill/server/client";
+import { resolvePaths, type JobList } from "@openmill/core";
+import { streamEvents } from "@openmill/server/client";
 import pc from "picocolors";
 import { connect } from "./connect.ts";
 import { formatJobs, listQuery, type ListOptions } from "./jobs.ts";

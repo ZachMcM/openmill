@@ -1,8 +1,7 @@
-import type { Config, PrObservation } from "@openmill/core";
+import type { Config, Paths, PrObservation } from "@openmill/core";
 import type { Db, Job } from "@openmill/db";
 import type { GitHub } from "../github.ts";
 import type { Notify } from "../notifier/index.ts";
-import type { Paths } from "../paths.ts";
 import type { Runner } from "../runner/types.ts";
 
 export interface MillContext {

@@ -1,8 +1,7 @@
-import { DEFAULT_CONFIG } from "@openmill/core";
+import { DEFAULT_CONFIG, resolvePaths } from "@openmill/core";
 import { getJob, insertJob, insertRun, latestRun, listRuns, openDb, type Db } from "@openmill/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GitHub } from "../github.ts";
-import { resolvePaths } from "../paths.ts";
 import type { Runner, ThreadState } from "../runner/types.ts";
 import { isTracked } from "../thread-watcher.ts";
 import type { MillContext } from "./context.ts";
