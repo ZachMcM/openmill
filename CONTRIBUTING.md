@@ -13,6 +13,12 @@ pnpm check   # format, lint, typecheck, and test
 pnpm build
 ```
 
+Run the CLI from source without touching `~/.openmill`:
+
+```sh
+OPENMILL_HOME=$(mktemp -d) node apps/cli/src/index.ts <cmd>
+```
+
 | Path              | Package            | Purpose                                                              |
 | ----------------- | ------------------ | -------------------------------------------------------------------- |
 | `apps/cli`        | `openmill`         | The standalone CLI bundle (`dist/bin/openmill.mjs`)                  |
@@ -21,22 +27,10 @@ pnpm build
 | `packages/db`     | `@openmill/db`     | `node:sqlite` (`DatabaseSync`) schema, migrations, and queries       |
 | `packages/assets` | `@openmill/assets` | Bundled `verify` skill (`skills/verify/SKILL.md`) and app icon       |
 
-## Releasing
+## Pull requests
 
-Releases are published as GitHub Releases from `apps/cli`. The `tsdown` build bundles the workspace
-packages and runtime dependencies into `apps/cli/dist/bin/openmill.mjs` and copies the `verify`
-skill and notification icon into `apps/cli/dist/`.
-
-To cut a release (or prerelease using `-rc.<n>`):
-
-```sh
-cd apps/cli && npm version 0.9.0-rc.1 --no-git-tag-version && cd ../..
-git commit -am "chore: release 0.9.0-rc.1"
-git tag v0.9.0-rc.1
-git push origin main v0.9.0-rc.1
-```
-
-Pushing a `v*` tag triggers `.github/workflows/release.yml`, which validates the tag against
-`apps/cli/package.json`, runs `pnpm check` and `pnpm build`, packages `openmill-<version>.tar.gz`
-and `SHA256SUMS`, and publishes the GitHub Release alongside `install.sh`. Tags matching
-`vX.Y.Z-rc.<n>` are marked as prereleases automatically.
+- Keep PRs focused on one change.
+- Run `pnpm check` and `pnpm build` before opening a PR.
+- Follow the testing rules in [AGENTS.md](AGENTS.md): add tests for pure edge cases, SQLite
+  migrations, filesystem safety guards, and bug regressions, not mock-heavy glue tests.
+- Open an issue first for larger changes so we can agree on direction before you write code.
