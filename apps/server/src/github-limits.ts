@@ -61,3 +61,32 @@ export function ssoMessage(host: string, url: string | undefined): string {
 
   return `GitHub on ${host} requires SAML SSO authorization for the gh token; authorize it ${where}`;
 }
+
+export class GitHubPause {
+  private pausedUntil = 0;
+  private readonly log: (message: string) => void;
+
+  constructor(log: (message: string) => void) {
+    this.log = log;
+  }
+
+  get until(): number {
+    return this.pausedUntil;
+  }
+
+  active(now = Date.now()): boolean {
+    return now < this.pausedUntil;
+  }
+
+  extend(until: number, why: string): void {
+    const running = !this.active();
+
+    this.pausedUntil = Math.max(this.pausedUntil, until);
+
+    if (running && this.active()) {
+      this.log(
+        `PR watcher paused GitHub requests until ${new Date(this.pausedUntil).toISOString()}: ${why}`,
+      );
+    }
+  }
+}
