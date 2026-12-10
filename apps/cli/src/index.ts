@@ -240,17 +240,13 @@ config
   .argument("<value>")
   .option("--repo <path>", REPO_HELP)
   .action(async (key: string, value: string, options: { repo?: string }) => {
-    const { note } = await unwrap(
+    await unwrap(
       (await connect()).config[":key"].$put({
         param: { key },
         query: repoQuery(options),
         json: { value },
       }),
     );
-
-    if (note) {
-      console.log(note);
-    }
   });
 
 config
@@ -259,13 +255,9 @@ config
   .argument("<key>", KEYS_HELP)
   .option("--repo <path>", REPO_HELP)
   .action(async (key: string, options: { repo?: string }) => {
-    const { note } = await unwrap(
+    await unwrap(
       (await connect()).config[":key"].$delete({ param: { key }, query: repoQuery(options) }),
     );
-
-    if (note) {
-      console.log(note);
-    }
   });
 
 config

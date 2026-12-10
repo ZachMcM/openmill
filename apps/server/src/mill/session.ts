@@ -9,6 +9,7 @@ import {
 } from "@openmill/core";
 import {
   findJob,
+  getJob,
   getRun,
   insertRun,
   latestRun,
@@ -71,27 +72,51 @@ async function startRun(
   run: Run,
   message: string | undefined,
 ): Promise<void> {
+  const isCurrentRun = () =>
+    getJob(ctx.db, job.key)?.state === "running" && latestRun(ctx.db, job.key)?.id === run.id;
+
   const readiness = await ctx.runner.ready();
+
+  if (!isCurrentRun()) {
+    return;
+  }
 
   if (!readiness.ok) {
     throw new Error(readiness.reason);
   }
 
   const branches = await withRepoLock(job.repoPath, async () => {
+    if (!isCurrentRun()) {
+      return undefined;
+    }
+
     if (job.baseBranch && job.prBaseBranch) {
       return { baseBranch: job.baseBranch, prBaseBranch: job.prBaseBranch };
     }
 
     const resolved = await branchBase(ctx, job);
 
+    if (!isCurrentRun()) {
+      return undefined;
+    }
+
     updateJob(ctx.db, job.key, resolved);
 
     return resolved;
   });
+
+  if (!branches || !isCurrentRun()) {
+    return;
+  }
+
   const text = message ?? prompt(ctx, job, run, branches.prBaseBranch);
 
   if (job.threadId) {
     const { runId } = await ctx.runner.send(job.threadId, text);
+
+    if (!isCurrentRun()) {
+      return;
+    }
 
     updateRun(ctx.db, run.id, { t3RunId: runId });
   } else {
@@ -105,6 +130,10 @@ async function startRun(
       model: run.model ?? undefined,
       effort: run.effort,
     });
+
+    if (!isCurrentRun()) {
+      return;
+    }
 
     updateJob(ctx.db, job.key, {
       threadId: started.threadId,

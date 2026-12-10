@@ -69,7 +69,6 @@ export interface MillOptions {
   github: GitHub;
   log?: (message: string) => void;
   debug?: (message: string) => void;
-  threadPollMs?: number;
 }
 
 export class Mill {
@@ -79,7 +78,7 @@ export class Mill {
   private readonly events: EventBus;
   private closed = false;
 
-  constructor({ log = () => {}, debug = () => {}, threadPollMs, ...options }: MillOptions) {
+  constructor({ log = () => {}, debug = () => {}, ...options }: MillOptions) {
     this.events = createEventBus(log);
     this.ctx = {
       ...options,
@@ -101,7 +100,6 @@ export class Mill {
         this.schedule();
       },
       log,
-      intervalMs: threadPollMs,
     });
     this.watcher = new PrWatcher({
       db: options.db,
@@ -410,10 +408,7 @@ export class Mill {
     return this.ctx.config;
   }
 
-  async setConfig(
-    key: ConfigKey,
-    value: Config[ConfigKey],
-  ): Promise<{ config: Config; note?: string }> {
+  async setConfig(key: ConfigKey, value: Config[ConfigKey]): Promise<{ config: Config }> {
     this.ctx.config = await writeConfigValue(this.ctx.paths.config, key, value);
 
     this.schedule();
@@ -437,7 +432,7 @@ export class Mill {
     repo: string,
     key: RepoConfigKey,
     value: RepoConfig[RepoConfigKey],
-  ): Promise<{ config: Config; note?: string }> {
+  ): Promise<{ config: Config }> {
     const path = await this.repoRoot(repo);
 
     this.ctx.config = await writeRepoConfigValue(this.ctx.paths.config, path, key, value);
@@ -531,6 +526,7 @@ export class Mill {
 
     followUp(this.ctx);
     this.watcher.wake();
+    this.threads.wake();
     this.events.emit();
   }
 

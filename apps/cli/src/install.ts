@@ -42,7 +42,7 @@ export interface UninstallOptions {
   purge: boolean;
 }
 
-export const DEFAULT_SKILLS: SkillInstallConfig = {
+const DEFAULT_SKILLS: SkillInstallConfig = {
   method: "symlink",
   targets: [...SKILL_TARGETS],
 };
@@ -69,13 +69,15 @@ const SKILL_METHOD_LABELS: Record<SkillInstallMethod, { label: string; hint: str
   copy: { label: "Copy", hint: "a separate copy in each agent's folder" },
 };
 
-async function step(title: string, task: () => Promise<string | undefined>): Promise<void> {
+async function step(title: string, task: () => Promise<string | void>): Promise<void> {
   const spinner = p.spinner();
 
   spinner.start(title);
 
   try {
-    spinner.stop(`${title}${await task().then((note) => (note ? pc.dim(` (${note})`) : ""))}`);
+    const note = await task();
+
+    spinner.stop(`${title}${note ? pc.dim(` (${note})`) : ""}`);
   } catch (error) {
     spinner.error(title);
     throw error;
@@ -125,16 +127,21 @@ function validator(key: ConfigKey) {
 
 async function promptProvider(current: Config): Promise<string | undefined> {
   const known = PROVIDERS.some((option) => option.value === current.provider);
+  let initialValue: string;
+
+  if (current.provider === undefined) {
+    initialValue = PROJECT_DEFAULT;
+  } else if (known) {
+    initialValue = current.provider;
+  } else {
+    initialValue = OTHER_PROVIDER;
+  }
+
   const provider = answer(
     await p.select({
       message: "Which T3 Code provider should run jobs by default?",
       options: PROVIDERS,
-      initialValue:
-        current.provider === undefined
-          ? PROJECT_DEFAULT
-          : known
-            ? current.provider
-            : OTHER_PROVIDER,
+      initialValue,
     }),
   );
 
@@ -151,13 +158,14 @@ async function promptProvider(current: Config): Promise<string | undefined> {
   ).trim();
 }
 
-async function promptConfig(path: string): Promise<SkillInstallConfig> {
-  const current = await readConfig(path);
+async function promptConfig(path: string, current: Config): Promise<SkillInstallConfig> {
   const provider = await promptProvider(current);
   const model = answer(
     await p.text({
       message: "Default model",
-      placeholder: "blank uses the T3 Code project default",
+      placeholder: provider
+        ? "required by t3 thread start for provider and effort flags (blank uses project default)"
+        : "blank uses the T3 Code project default",
       initialValue: current.model ?? "",
     }),
   ).trim();
@@ -290,7 +298,7 @@ export async function install(options: InstallOptions): Promise<void> {
     let skills = config.skills;
 
     if (wizard) {
-      skills = await promptConfig(paths.config);
+      skills = await promptConfig(paths.config, config);
       await writeSetupState(paths.config, { setupComplete: true, skills });
     } else if (!config.setupComplete) {
       skills = DEFAULT_SKILLS;
@@ -335,23 +343,17 @@ export async function uninstall(options: UninstallOptions): Promise<void> {
       }
 
       await stopServer(client);
-
-      return undefined;
     });
 
     const { skills } = await readConfig(paths.config);
 
     await step("Removing the verify skill", async () => {
       await uninstallVerifySkill({ targets: skills?.targets ?? SKILL_TARGETS });
-
-      return undefined;
     });
     await rm(paths.notifierApp, { recursive: true, force: true });
     await rm(paths.notifierAppHash, { force: true });
     await step("Removing the openmill launcher", async () => {
       await removeLauncher(paths);
-
-      return undefined;
     });
 
     if (options.purge) {
@@ -370,8 +372,6 @@ export async function uninstall(options: UninstallOptions): Promise<void> {
       } else {
         await step(`Deleting ${paths.home}`, async () => {
           await rm(paths.home, { recursive: true, force: true });
-
-          return undefined;
         });
       }
     }
