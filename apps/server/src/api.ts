@@ -16,11 +16,14 @@ export const jobTargetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("none") }),
 ]);
 
-export const addRequestSchema = z.object({
+export const suggestIdSchema = z.object({
   repo: z.string().min(1),
+  target: jobTargetSchema,
+});
+
+export const addRequestSchema = suggestIdSchema.extend({
   id: z.string().min(1).optional(),
   idSource: z.enum(ID_SOURCES).default("explicit"),
-  target: jobTargetSchema,
   dependsOn: z.array(z.string().min(1)).default([]),
   interactive: z.boolean().default(false),
   base: z.string().min(1).optional(),

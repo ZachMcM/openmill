@@ -19,11 +19,11 @@ disk and fetches tickets through the MCP servers configured in T3 Code.
 | Inline prompt  | `openmill add -p "Add rate limiting to the upload API"`                              | `add-rate-limiting-upload` |
 | Bare session   | `openmill add --interactive`                                                         | `session-<4 chars>`        |
 
-Pass `--id <name>` on any target to override the derived ID. When a derived slug for a prompt,
-Notion page, or different local file collides with an existing job or local `openmill/<id>` branch,
-openmill appends `-2`, `-3`, and so on automatically. Explicit `--id` values and Linear or Jira keys
-keep the existing collision behavior: unstarted jobs update in place, and started jobs fail unless
-you pass `--force`.
+Pass `--id <name>` on any target to override the derived ID. When a derived ID matches an unrelated
+job or a leftover local `openmill/<id>` branch, openmill appends `-2`, `-3`, and so on. IDs with
+a randomly generated suffix get a new suffix on collision. Adding the same local file or Linear
+or Jira issue reuses its job. For reused IDs and explicit `--id` values, unstarted jobs update in
+place and started jobs require `--force`.
 
 You can override defaults for a single job with `--base`, `--provider`, `--model`, and `--effort`.
 A job keeps the settings it was queued with, so later config edits do not alter queued or running

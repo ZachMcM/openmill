@@ -49,21 +49,10 @@ async function branchExists(repo: string, branch: string): Promise<boolean> {
 }
 
 export async function listJobBranchIds(repo: string): Promise<string[]> {
-  try {
-    const stdout = await exec(
-      "git",
-      ["for-each-ref", "--format=%(refname:short)", "refs/heads/openmill/"],
-      repo,
-    );
+  const prefix = "refs/heads/openmill/";
+  const stdout = await git(repo, ["for-each-ref", "--format=%(refname)", prefix]);
 
-    return stdout
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line.startsWith("openmill/"))
-      .map((line) => line.slice("openmill/".length));
-  } catch {
-    return [];
-  }
+  return stdout === "" ? [] : stdout.split("\n").map((ref) => ref.slice(prefix.length));
 }
 
 export async function ensureWorktree(

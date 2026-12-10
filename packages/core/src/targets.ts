@@ -199,15 +199,7 @@ function buildParsedTarget(
       : valid;
   }
 
-  if (derivedId === undefined) {
-    return { ok: true, value: { id: undefined, idSource: "derived", target } };
-  }
-
-  const valid = validateJobId(derivedId);
-
-  return valid.ok
-    ? { ok: true, value: { id: valid.value, idSource: "derived", target } }
-    : { ok: true, value: { id: undefined, idSource: "derived", target } };
+  return { ok: true, value: { id: derivedId, idSource: "derived", target } };
 }
 
 function deriveNotionId(segments: string[]): string | undefined {
@@ -285,7 +277,7 @@ function parseUrlTarget(raw: string, explicitId: string | undefined): ParsedValu
   };
 }
 
-function deriveFileId(filePath: string): string | undefined {
+export function deriveFileId(filePath: string): string | undefined {
   const base = filePath.split(/[/\\]/).at(-1) ?? "";
   const dot = base.lastIndexOf(".");
   const stem = dot > 0 ? base.slice(0, dot) : base;

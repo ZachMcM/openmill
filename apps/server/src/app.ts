@@ -18,6 +18,7 @@ import {
   type JobListQuery,
   promptParamSchema,
   promptSetSchema,
+  suggestIdSchema,
 } from "./api.ts";
 import { ApiError } from "./errors.ts";
 import type { JobList, JobsEvent } from "./events.ts";
@@ -147,6 +148,9 @@ export function createApp(mill: Mill, { version, shutdown, onShutdown }: AppOpti
     })
     .post("/jobs", validate("json", addRequestSchema), async (c) =>
       c.json(await mill.add(c.req.valid("json"))),
+    )
+    .post("/jobs/suggest-id", validate("json", suggestIdSchema), async (c) =>
+      c.json({ id: await mill.suggestId(c.req.valid("json")) }),
     )
     .get("/jobs", validate("query", jobListQuerySchema), async (c) =>
       c.json(await mill.list(c.req.valid("query"))),

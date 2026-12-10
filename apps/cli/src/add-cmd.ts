@@ -1,17 +1,12 @@
-import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import * as p from "@clack/prompts";
 import {
-  FINISHED_STATES,
   fallbackIdPrefix,
-  nextAvailableId,
   parseEffort,
   parseModel,
   parseProvider,
-  parseTarget,
   validateJobId,
   type IdSource,
-  type JobState,
   type ParsedValue,
 } from "@openmill/core";
 import type { Client } from "@openmill/server/client";
@@ -36,7 +31,7 @@ interface AddOptions {
   force: boolean;
 }
 
-type JobSummary = Awaited<ReturnType<typeof fetchRepoJobs>>[number];
+type JobSummary = Awaited<ReturnType<typeof fetchActiveJobs>>[number];
 type TargetKind = "target" | "prompt" | "session";
 
 const JOB_DEFAULT = { label: "Default", hint: "use the configured value" };
@@ -57,8 +52,8 @@ function option<T>(parse: (value: string) => ParsedValue<T>) {
   };
 }
 
-async function fetchRepoJobs(client: Client, repo: string) {
-  const { jobs } = await unwrap(client.jobs.$get({ query: { repo: resolve(repo), all: "true" } }));
+async function fetchActiveJobs(client: Client, repo: string) {
+  const { jobs } = await unwrap(client.jobs.$get({ query: { repo: resolve(repo) } }));
 
   return jobs;
 }
@@ -71,47 +66,6 @@ function targetError(value: string): string | undefined {
   } catch (error) {
     return (error as Error).message;
   }
-}
-
-function generateFallbackId(prefix: string, taken: ReadonlySet<string>): string {
-  for (let attempt = 0; attempt < 32; attempt += 1) {
-    const candidate = `${prefix}-${randomBytes(2).toString("hex")}`;
-
-    if (!taken.has(candidate)) {
-      return candidate;
-    }
-  }
-
-  return nextAvailableId(prefix, taken);
-}
-
-function suggestedId(input: {
-  target?: string;
-  prompt?: string;
-  interactive: boolean;
-  takenIds: ReadonlySet<string>;
-}): string | undefined {
-  const parsed = parseTarget({
-    target: input.target,
-    prompt: input.prompt,
-    interactive: input.interactive,
-  });
-
-  if (!parsed.ok) {
-    return undefined;
-  }
-
-  const { id, target } = parsed.value;
-
-  if (id === undefined) {
-    return generateFallbackId(fallbackIdPrefix(target.kind), input.takenIds);
-  }
-
-  if (target.kind === "linear" || target.kind === "jira") {
-    return id;
-  }
-
-  return nextAvailableId(id, input.takenIds);
 }
 
 async function promptTarget(optional: boolean): Promise<string | undefined> {
@@ -193,6 +147,7 @@ async function promptOverrides(stacked: boolean): Promise<Partial<AddOptions>> {
 }
 
 async function promptAdd(
+  client: Client,
   options: AddOptions,
   jobs: JobSummary[],
 ): Promise<{ resolved: ResolvedTargetInput; options: AddOptions }> {
@@ -228,18 +183,23 @@ async function promptAdd(
     target = await promptTarget(kind === "session");
   }
 
-  const takenIds = new Set(jobs.map((job) => job.id));
-  const activeJobs = jobs.filter((job) => !FINISHED_STATES.includes(job.state as JobState));
-  const suggested =
-    options.id === undefined
-      ? suggestedId({ target, prompt, interactive: kind === "session", takenIds })
-      : undefined;
+  const interactive = kind === "session";
+  let suggested: string | undefined;
+
+  if (options.id === undefined) {
+    const resolved = resolveTargetInput(target, { prompt, interactive }, process.cwd());
+    const suggestion = await unwrap(
+      client.jobs["suggest-id"].$post({
+        json: { repo: options.repo ?? process.cwd(), target: resolved.target },
+      }),
+    );
+
+    suggested = suggestion.id;
+  }
+
   const id = options.id ?? (await promptId(suggested));
-  const idSource: IdSource =
-    options.id === undefined && suggested !== undefined && id === suggested
-      ? "derived"
-      : "explicit";
-  const deps = options.deps.length > 0 ? options.deps : await promptDeps(activeJobs, id);
+  const idSource: IdSource = id === suggested ? "derived" : "explicit";
+  const deps = options.deps.length > 0 ? options.deps : await promptDeps(jobs, id);
   const hasOverride = [options.base, options.provider, options.model, options.effort].some(
     (value) => value !== undefined,
   );
@@ -249,7 +209,7 @@ async function promptAdd(
     id,
     deps,
     prompt,
-    interactive: kind === "session",
+    interactive,
   };
 
   return {
@@ -299,11 +259,11 @@ async function queue(client: Client, resolved: ResolvedTargetInput, options: Add
 
 async function addInteractively(options: AddOptions): Promise<void> {
   const client = await connect();
-  const jobs = await fetchRepoJobs(client, options.repo ?? process.cwd());
+  const jobs = await fetchActiveJobs(client, options.repo ?? process.cwd());
 
   p.intro(pc.inverse(" openmill add "));
 
-  const input = await promptAdd(options, jobs);
+  const input = await promptAdd(client, options, jobs);
   const job = await queue(client, input.resolved, input.options);
 
   p.outro(`${job.action} ${job.id}`);
