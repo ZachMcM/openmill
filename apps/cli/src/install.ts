@@ -309,7 +309,7 @@ export async function install(options: InstallOptions): Promise<void> {
     await setUpMacosNotifier(paths);
     await stopStaleServer();
 
-    p.note("openmill add docs/feature.md\nopenmill ls\nopenmill open <id>", "Next steps");
+    p.note("openmill add <url-or-file>\nopenmill watch\nopenmill open <id>", "Next steps");
     p.outro("openmill is installed");
   } catch (error) {
     handleCancel(error, "Install cancelled");

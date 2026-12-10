@@ -9,17 +9,17 @@ Complete reference for `openmill` commands, flags, and environment variables.
 Queue a Linear URL, Jira URL, Notion URL, local markdown file, inline prompt, or interactive
 session.
 
-| Flag                  | Description                                                                                                  |
-| --------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `--id <id>`           | Job ID. Auto-derived for Linear, Jira, and local `.md` files; required for Notion, `-p`, and `--interactive` |
-| `--deps <id...>`      | One or more dependency job IDs to stack on top of                                                            |
-| `-p, --prompt <text>` | Inline prompt target (requires `--id`)                                                                       |
-| `--interactive`       | Create stacked worktree and T3 Code thread without the autonomous PR loop (requires `--id`)                  |
-| `--base <branch>`     | Override the base branch for this job                                                                        |
-| `--provider <name>`   | Override the T3 Code provider for this job                                                                   |
-| `--model <name>`      | Override the model for this job                                                                              |
-| `--effort <level>`    | Override the effort level for this job                                                                       |
-| `--force`             | Replace an existing job with the same ID from scratch                                                        |
+| Flag                  | Description                                                                                                                                             |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--id <id>`           | Job ID. Auto-derived for Linear, Jira, and local files; required for Notion, `-p`, and bare `--interactive`                                             |
+| `--deps <id...>`      | One or more dependency job IDs to stack on top of                                                                                                       |
+| `-p, --prompt <text>` | Inline prompt target (requires `--id`)                                                                                                                  |
+| `--interactive`       | Create stacked worktree and T3 Code thread without the autonomous PR loop (derives `--id` for Linear, Jira, and local files; requires `--id` otherwise) |
+| `--base <branch>`     | Override the base branch for this job                                                                                                                   |
+| `--provider <name>`   | Override the T3 Code provider for this job                                                                                                              |
+| `--model <name>`      | Override the model for this job                                                                                                                         |
+| `--effort <level>`    | Override the effort level for this job                                                                                                                  |
+| `--force`             | Replace an existing job with the same ID from scratch                                                                                                   |
 
 ### `openmill ls`
 

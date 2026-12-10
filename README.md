@@ -47,9 +47,9 @@ openmill add -p "Add rate limiting to POST /login" --id rate-limit
 ```
 
 Linear URLs, Jira URLs, and local markdown files derive their job ID automatically. Notion URLs
-and inline prompts take `--id`. Pass `--interactive --id <name>` when you want to drive the T3
-Code thread yourself, then let openmill take over PR watching and downstream jobs once you open a
-draft PR.
+and inline prompts take `--id`. Pass `--interactive` (with `--id <name>` when not paired with a
+Linear URL, Jira URL, or local file) when you want to drive the T3 Code thread yourself, then let
+openmill take over PR watching and downstream jobs once you open a draft PR.
 
 Watch jobs from the terminal:
 

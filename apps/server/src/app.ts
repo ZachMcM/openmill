@@ -146,7 +146,7 @@ export function createApp(mill: Mill, { version, shutdown, onShutdown }: AppOpti
       return c.json({ ok: true });
     })
     .post("/jobs", validate("json", addRequestSchema), async (c) =>
-      c.json({ jobs: await mill.add(c.req.valid("json")) }),
+      c.json(await mill.add(c.req.valid("json"))),
     )
     .get("/jobs", validate("query", jobListQuerySchema), async (c) =>
       c.json(await mill.list(c.req.valid("query"))),

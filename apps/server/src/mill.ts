@@ -4,13 +4,13 @@ import {
   REQUEUEABLE_STATES,
   SESSION_STATES,
   UPDATABLE_STATES,
-  assertTransition,
   canTransition,
   checkGraph,
   filterJobs,
   jobsToStart,
   resolvePrompt,
   resolveRepoConfig,
+  validateJobId,
   waitingUpdates,
   type Config,
   type ConfigKey,
@@ -118,8 +118,22 @@ export class Mill {
     });
   }
 
-  async add(request: AddRequest): Promise<Array<{ id: string; action: AddAction }>> {
+  async add(request: AddRequest): Promise<{ id: string; action: AddAction }> {
     const { db, paths } = this.ctx;
+    const validId = validateJobId(request.id);
+
+    if (!validId.ok) {
+      throw new ApiError(400, validId.error);
+    }
+
+    if (request.target.kind === "none" && !request.interactive) {
+      throw new ApiError(400, "a target is required unless interactive mode is enabled");
+    }
+
+    if (request.target.kind === "prompt" && request.target.text.trim() === "") {
+      throw new ApiError(400, "prompt must not be empty");
+    }
+
     let repoPath: string;
 
     try {
@@ -128,41 +142,37 @@ export class Mill {
       throw new ApiError(400, `${request.repo} is not inside a git repository; pass --repo`);
     }
 
-    const ids = new Set<string>();
-
-    for (const doc of request.docs) {
-      if (ids.has(doc.id)) {
-        throw new ApiError(400, `two docs in the batch share the id ${doc.id}`);
-      }
-
-      ids.add(doc.id);
-    }
-
+    const id = validId.value;
+    const dependsOn = [...new Set(request.dependsOn)];
     const existing = new Map(
       listJobs(db)
         .filter((job) => job.repoPath === repoPath)
         .map((job) => [job.id, job]),
     );
-    const plan = request.docs.map((doc) => {
-      const job = existing.get(doc.id);
+    const job = existing.get(id);
+    let action: AddAction;
 
-      return { doc, job, action: planAction(doc, job, request.force) };
-    });
-    const rejected = plan.filter((entry) => entry.action === "rejected");
+    if (!job) {
+      action = "added";
+    } else if (
+      UPDATABLE_STATES.includes(job.state as JobState) &&
+      job.threadId === null &&
+      job.prUrl === null
+    ) {
+      action = "updated";
+    } else if (request.force) {
+      if (!canTransition(job.state as JobState, "queued")) {
+        throw new ApiError(409, `${id} is ${job.state} and can't be re-queued`);
+      }
 
-    if (rejected.length > 0) {
-      const list = rejected.map((entry) => `${entry.doc.id} (${entry.job?.state})`).join(", ");
-
-      throw new ApiError(409, `already started: ${list}. Pass --force to re-queue.`);
+      action = "requeued";
+    } else {
+      throw new ApiError(409, `already started: ${id} (${job.state}). Pass --force to re-queue.`);
     }
 
     const graph = repoGraph(this.ctx, repoPath);
 
-    for (const { doc, action } of plan) {
-      if (action !== "unchanged") {
-        graph.set(doc.id, doc.dependsOn);
-      }
-    }
+    graph.set(id, dependsOn);
 
     const check = checkGraph(graph, graph.keys());
 
@@ -170,71 +180,71 @@ export class Mill {
       throw new ApiError(400, check.error);
     }
 
-    for (const { job, action } of plan) {
-      const run = job && action === "requeued" ? latestRun(db, job.key) : undefined;
+    if (job && action === "requeued") {
+      const run = latestRun(db, job.key);
 
-      if (job && run && SESSION_STATES.includes(job.state as JobState)) {
+      if (run && !run.endedAt && SESSION_STATES.includes(job.state as JobState)) {
         endRun(this.ctx, run, { status: "cancelled", reason: "re-queued with --force" });
       }
     }
 
+    const dependsOnKeys = dependsOn.map((depId) => {
+      const depKey = existing.get(depId)?.key;
+
+      if (depKey === undefined) {
+        throw new ApiError(400, `${id} depends on unknown job ${depId}`);
+      }
+
+      return depKey;
+    });
+    const fields = {
+      targetKind: request.target.kind,
+      targetRef: targetRef(request.target),
+      interactive: request.interactive,
+      ...(request.base ? { requestedBase: request.base } : {}),
+      ...(request.provider ? { provider: request.provider } : {}),
+      ...(request.model ? { model: request.model } : {}),
+      ...(request.effort ? { effort: request.effort } : {}),
+    };
+
     db.transaction((tx) => {
-      const keys = new Map([...existing].map(([id, job]) => [id, job.key]));
-      const touched: Array<{ key: number; dependsOn: string[] }> = [];
+      let jobKey: number;
 
-      for (const { doc, job, action } of plan) {
-        const fields = {
-          docPath: doc.path,
-          docSnapshot: doc.content,
-          projectSnapshot: doc.project?.content ?? null,
-          ...(request.base ? { requestedBase: request.base } : {}),
-          ...(request.provider ? { provider: request.provider } : {}),
-          ...(request.model ? { model: request.model } : {}),
-          ...(request.effort ? { effort: request.effort } : {}),
-        };
+      if (!job) {
+        const row = insertJob(tx, {
+          id,
+          repoPath,
+          branchName: branchName(id),
+          worktreePath: worktreePath(paths, repoPath, id),
+          ...fields,
+        });
 
-        if (action === "added") {
-          const row = insertJob(tx, {
-            id: doc.id,
-            repoPath,
-            branchName: branchName(doc.id),
-            worktreePath: worktreePath(paths, repoPath, doc.id),
-            ...fields,
-          });
-
-          keys.set(doc.id, row.key);
-          touched.push({ key: row.key, dependsOn: doc.dependsOn });
-        } else if (job && action === "updated") {
-          updateJob(tx, job.key, fields);
-          touched.push({ key: job.key, dependsOn: doc.dependsOn });
-        } else if (job && action === "requeued") {
-          assertTransition(getJob(tx, job.key)?.state as JobState, "queued");
-          updateJob(tx, job.key, {
-            ...fields,
-            state: "queued",
-            blockedReason: null,
-            prUrl: null,
-            threadId: null,
-            threadLink: null,
-            nextRun: null,
-            restack: null,
-          });
-          touched.push({ key: job.key, dependsOn: doc.dependsOn });
-        }
+        jobKey = row.key;
+      } else if (action === "updated") {
+        updateJob(tx, job.key, fields);
+        jobKey = job.key;
+      } else {
+        updateJob(tx, job.key, {
+          ...fields,
+          state: "queued",
+          baseBranch: null,
+          prBaseBranch: null,
+          blockedReason: null,
+          prUrl: null,
+          threadId: null,
+          threadLink: null,
+          nextRun: null,
+          restack: null,
+        });
+        jobKey = job.key;
       }
 
-      for (const { key, dependsOn } of touched) {
-        setDependencies(
-          tx,
-          key,
-          dependsOn.map((id) => keys.get(id) as number),
-        );
-      }
+      setDependencies(tx, jobKey, dependsOnKeys);
     });
 
     this.schedule();
 
-    return plan.map(({ doc, action }) => ({ id: doc.id, action: action as AddAction }));
+    return { id, action };
   }
 
   async list(query: JobListQuery): Promise<JobList> {
@@ -295,9 +305,18 @@ export class Mill {
   show(job: Job): JobDetail {
     const run = latestRun(this.ctx.db, job.key);
     const current = getJob(this.ctx.db, job.key) ?? job;
+    const byKey = new Map(listJobs(this.ctx.db).map((item) => [item.key, item.id]));
+    const dependsOn = listDependencies(this.ctx.db)
+      .filter(([jobKey]) => jobKey === current.key)
+      .map(([, depKey]) => byKey.get(depKey))
+      .filter((depId): depId is string => depId !== undefined);
 
     return {
       ...summary(current, run),
+      targetKind: current.targetKind,
+      targetRef: current.targetRef,
+      interactive: current.interactive,
+      dependsOn,
       branch: current.branchName,
       worktree: current.worktreePath,
       prBaseBranch: current.prBaseBranch,
@@ -572,6 +591,12 @@ export class Mill {
           fields: { prUrl, blockedReason: null },
         })
       ) {
+        const run = latestRun(this.ctx.db, job.key);
+
+        if (run && !run.endedAt) {
+          endRun(this.ctx, run, { status: "done" });
+        }
+
         moved.add(job.key);
         send(this.ctx, "pr_opened", job.key, null);
       }
@@ -581,34 +606,23 @@ export class Mill {
   }
 }
 
-type PlannedAction = AddAction | "rejected";
-
 function countRunning(jobs: Job[]): number {
   return jobs.filter((job) => job.state === "running").length;
 }
 
-function planAction(
-  doc: AddRequest["docs"][number],
-  job: Job | undefined,
-  force: boolean,
-): PlannedAction {
-  if (!job) {
-    return "added";
+function targetRef(target: AddRequest["target"]): string | null {
+  switch (target.kind) {
+    case "file":
+      return target.path;
+    case "linear":
+    case "jira":
+    case "notion":
+      return target.url;
+    case "prompt":
+      return target.text;
+    case "none":
+      return null;
   }
-
-  if (!doc.explicit) {
-    return "unchanged";
-  }
-
-  if (UPDATABLE_STATES.includes(job.state as JobState)) {
-    return "updated";
-  }
-
-  if (force && canTransition(job.state as JobState, "queued")) {
-    return "requeued";
-  }
-
-  return "rejected";
 }
 
 function summary(job: Job, run: Run | undefined): JobSummary {

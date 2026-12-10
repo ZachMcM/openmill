@@ -1,13 +1,13 @@
 {
   "name": "openmill",
   "version": "0.8.0",
-  "description": "A local software factory that turns design docs into pull requests.",
+  "description": "A local software factory built on T3 Code.",
   "keywords": [
     "agents",
     "automation",
     "claude",
-    "design-docs",
-    "pull-requests"
+    "pull-requests",
+    "t3-code"
   ],
   "homepage": "https://github.com/ZachMcM/openmill#readme",
   "bugs": "https://github.com/ZachMcM/openmill/issues",
@@ -37,7 +37,6 @@
     "hono": "^4.13.18",
     "ora": "^10.0.0",
     "picocolors": "^1.1.1",
-    "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

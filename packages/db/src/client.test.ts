@@ -14,8 +14,8 @@ let db: Db | undefined;
 const job = {
   id: "a",
   repoPath: "/repo",
-  docPath: "a.md",
-  docSnapshot: "# A",
+  targetKind: "file" as const,
+  targetRef: "a.md",
   branchName: "openmill/a",
   worktreePath: "/worktrees/a",
 };
@@ -84,14 +84,20 @@ test("adopts a database left partway through the Drizzle migrations", () => {
   db = openDb(path);
 
   expect(userVersion(db)).toBe(migrations.length);
-  expect(getJob(db, 1)).toMatchObject({ id: "a", threadId: null });
+  expect(getJob(db, 1)).toMatchObject({
+    id: "a",
+    targetKind: "file",
+    targetRef: "a.md",
+    interactive: false,
+    threadId: null,
+  });
   expect(insertJob(db, { ...job, id: "b", threadId: "t-b" }).threadId).toBe("t-b");
   expect(
     db.$client.prepare("SELECT name FROM sqlite_master WHERE name = '__drizzle_migrations'").get(),
   ).toBeUndefined();
 });
 
-test("migrates a v1 database to v2 and keeps its jobs and runs", () => {
+test("migrates a v1 database to latest and keeps its jobs and runs", () => {
   const path = join(dir, "openmill.db");
   const v1 = new DatabaseSync(path);
 
@@ -112,12 +118,28 @@ test("migrates a v1 database to v2 and keeps its jobs and runs", () => {
       .all()
       .map((row) => row.name);
 
-  expect(userVersion(db)).toBe(2);
-  expect(columns("jobs")).toEqual(expect.arrayContaining(["provider", "threadId", "threadLink"]));
+  expect(userVersion(db)).toBe(migrations.length);
+  expect(columns("jobs")).toEqual(
+    expect.arrayContaining([
+      "provider",
+      "threadId",
+      "threadLink",
+      "targetKind",
+      "targetRef",
+      "interactive",
+    ]),
+  );
   expect(columns("jobs")).not.toEqual(expect.arrayContaining(["agent"]));
   expect(columns("runs")).toEqual(expect.arrayContaining(["provider", "threadId", "t3RunId"]));
   expect(columns("runs")).not.toEqual(expect.arrayContaining(["blockId"]));
-  expect(getJob(db, 1)).toMatchObject({ id: "a", provider: null, threadId: null });
+  expect(getJob(db, 1)).toMatchObject({
+    id: "a",
+    targetKind: "file",
+    targetRef: "a.md",
+    interactive: false,
+    provider: null,
+    threadId: null,
+  });
 
   updateJob(db, 1, { provider: "codex", threadId: "t-1", threadLink: "https://t3/t-1" });
   expect(getJob(db, 1)).toMatchObject({
@@ -126,4 +148,37 @@ test("migrates a v1 database to v2 and keeps its jobs and runs", () => {
     threadLink: "https://t3/t-1",
   });
   expect(latestRun(db, 1)).toMatchObject({ effort: "high", threadId: null, t3RunId: null });
+});
+
+test("migrates a v2 database to v3 and preserves docPath as targetRef", () => {
+  const path = join(dir, "openmill.db");
+  const v2 = new DatabaseSync(path);
+
+  v2.exec(migrations[0] ?? "");
+  v2.exec(migrations[1] ?? "");
+  v2.exec(`
+    PRAGMA user_version = 2;
+    INSERT INTO jobs (id, repoPath, docPath, docSnapshot, projectSnapshot, branchName, worktreePath)
+      VALUES ('auth', '/repo', '/repo/docs/auth.md', '# Auth', '# Project', 'openmill/auth', '/worktrees/auth');
+  `);
+  v2.close();
+
+  db = openDb(path);
+
+  const columns = db.$client
+    .prepare("SELECT name FROM pragma_table_info('jobs')")
+    .all()
+    .map((row) => row.name);
+
+  expect(userVersion(db)).toBe(3);
+  expect(columns).toEqual(expect.arrayContaining(["targetKind", "targetRef", "interactive"]));
+  expect(columns).not.toContain("docPath");
+  expect(columns).not.toContain("docSnapshot");
+  expect(columns).not.toContain("projectSnapshot");
+  expect(getJob(db, 1)).toMatchObject({
+    id: "auth",
+    targetKind: "file",
+    targetRef: "/repo/docs/auth.md",
+    interactive: false,
+  });
 });

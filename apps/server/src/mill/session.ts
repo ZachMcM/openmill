@@ -1,6 +1,7 @@
 import {
   buildFeaturePrompt,
   buildFollowupPrompt,
+  buildInteractivePrompt,
   buildRestackPrompt,
   resolvePrompt,
   resolveRepoConfig,
@@ -22,7 +23,8 @@ import {
 } from "@openmill/db";
 import { fetchDefaultBranch, withRepoLock } from "../git.ts";
 import type { MillContext } from "./context.ts";
-import { fail, transition } from "./lifecycle.ts";
+import { fail, send, transition } from "./lifecycle.ts";
+import { INTERACTIVE_READY_REASON } from "./threads.ts";
 
 export const APPROVED_MESSAGE =
   "The human approved these changes. Push and post your thread replies, then stop.";
@@ -141,14 +143,35 @@ async function startRun(
       ...(started.worktreePath ? { worktreePath: started.worktreePath } : {}),
     });
     updateRun(ctx.db, run.id, { threadId: started.threadId, t3RunId: started.runId });
+
+    if (job.interactive && run.kind === "feature") {
+      send(ctx, "needs_input", job.key, INTERACTIVE_READY_REASON);
+    }
   }
 
   ctx.emitChange();
   ctx.wakeThreads();
 }
 
+function promptTarget(job: Job): PromptTarget | undefined {
+  if (job.targetKind === "none" || !job.targetRef) {
+    return undefined;
+  }
+
+  switch (job.targetKind) {
+    case "file":
+      return { kind: "file", path: job.targetRef };
+    case "linear":
+    case "jira":
+    case "notion":
+      return { kind: job.targetKind, url: job.targetRef };
+    case "prompt":
+      return { kind: "prompt", text: job.targetRef };
+  }
+}
+
 function prompt(ctx: MillContext, job: Job, run: Run, prBaseBranch: string): string {
-  const target: PromptTarget = { kind: "file", path: job.docPath };
+  const target = promptTarget(job);
   const push = run.gate === null;
   const branch = job.branchName;
   const restack = run.restack ?? job.restack;
@@ -173,6 +196,14 @@ function prompt(ctx: MillContext, job: Job, run: Run, prBaseBranch: string): str
       baseSha: restack.baseSha ?? null,
       push,
     });
+  }
+
+  if (job.interactive) {
+    return buildInteractivePrompt({ target, branch, prBaseBranch });
+  }
+
+  if (!target) {
+    throw new Error(`job ${job.id} has no target`);
   }
 
   return buildFeaturePrompt({

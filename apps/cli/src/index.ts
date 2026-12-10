@@ -17,14 +17,18 @@ import { startServer } from "@openmill/server";
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import { connect, isRunning, localClient, stopServer } from "./connect.ts";
-import { collectDocs } from "./docs.ts";
 import { install, uninstall } from "./install.ts";
 import { update } from "./update.ts";
 import { promptCommand, repoQuery } from "./prompt-cmd.ts";
 import { table, unwrap } from "./output.ts";
-import { fail, spin, state, warn } from "./ui.ts";
+import { resolveTargetInput } from "./target.ts";
+import { fail, spin, state } from "./ui.ts";
 import { formatJobs, listQuery } from "./jobs.ts";
 import { watch } from "./watch.ts";
+
+function collectOption(value: string, previous: string[]): string[] {
+  return [...previous, value];
+}
 
 function option<T>(parse: (value: string) => ParsedValue<T>) {
   return (value: string): T => {
@@ -65,43 +69,50 @@ const program = new Command()
 
 program
   .command("add")
-  .description("queue design docs as jobs")
-  .argument("<paths...>", "design docs or directories of them")
+  .description("queue a Linear/Jira/Notion URL, local file, inline prompt, or interactive session")
+  .argument("[target]", "Linear, Jira, or Notion URL, or a local file path")
+  .option("--id <id>", "job ID (auto-derived for Linear, Jira, and local files)")
+  .option(
+    "--deps <ids>",
+    "dependency job IDs to stack on top of (comma-separated or repeated)",
+    collectOption,
+    [],
+  )
+  .option("-p, --prompt <text>", "inline prompt target (requires --id)")
+  .option(
+    "--interactive",
+    "create a stacked worktree and T3 Code thread without the autonomous PR loop",
+    false,
+  )
   .option("--repo <path>", "target repo (default: the git root of the current directory)")
   .option("--base <branch>", "base branch for jobs with no dependency")
-  .option("--provider <name>", "T3 Code provider for these jobs", option(parseProvider))
-  .option("--model <name>", "model for these jobs", option(parseModel))
-  .option("--effort <level>", "effort for these jobs", option(parseEffort))
-  .option("--force", "re-queue jobs that already started", false)
-  .action(async (paths: string[], options) => {
-    const { docs, warnings } = await collectDocs(paths, process.cwd());
-
-    for (const warning of warnings) {
-      warn(warning);
-    }
-
+  .option("--provider <name>", "T3 Code provider for this job", option(parseProvider))
+  .option("--model <name>", "model for this job", option(parseModel))
+  .option("--effort <level>", "effort for this job", option(parseEffort))
+  .option("--force", "re-queue a job that already started", false)
+  .action(async (target: string | undefined, options) => {
+    const resolved = resolveTargetInput(target, options, process.cwd());
     const client = await connect();
-    const { jobs } = await spin(`queuing ${docs.length} docs`, () =>
+    const job = await spin(`queuing ${resolved.id}`, () =>
       unwrap(
         client.jobs.$post({
           json: {
             repo: options.repo ?? process.cwd(),
+            id: resolved.id,
+            target: resolved.target,
+            dependsOn: resolved.dependsOn,
+            interactive: resolved.interactive,
             base: options.base,
             provider: options.provider,
             model: options.model,
             effort: options.effort,
             force: options.force,
-            docs,
           },
         }),
       ),
     );
 
-    for (const job of jobs) {
-      console.log(
-        `${job.action === "unchanged" ? pc.dim(job.action) : pc.green(job.action)} ${pc.bold(job.id)}`,
-      );
-    }
+    console.log(`${pc.green(job.action)} ${pc.bold(job.id)}`);
   });
 
 function listCommand(name: string, description: string) {
@@ -141,9 +152,15 @@ program
     const job = await unwrap(
       (await connect()).jobs[":id"].$get({ param: { id }, query: { repo: process.cwd() } }),
     );
+    const targetLabel =
+      job.targetKind === "none" ? "interactive" : `${job.targetKind}: ${job.targetRef ?? ""}`;
+    const mode: Array<[string, string]> = job.interactive ? [["mode", "interactive"]] : [];
     const fields: Array<[string, string]> = [
       ["id", pc.bold(job.id)],
       ["repo", job.repo],
+      ["target", targetLabel],
+      ...mode,
+      ["deps", job.dependsOn.length > 0 ? job.dependsOn.join(", ") : "-"],
       ["state", `${state(job.state)}${job.reason ? ` (${job.reason})` : ""}`],
       ["branch", `${job.branch}${job.prBaseBranch ? ` -> ${job.prBaseBranch}` : ""}`],
       ["worktree", job.worktree],
