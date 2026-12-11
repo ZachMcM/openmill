@@ -1,7 +1,7 @@
 {
   "name": "openmill",
   "version": "0.1.0",
-  "description": "A local software factory built on T3 Code.",
+  "description": "A local job runner for coding agents, built on T3 Code.",
   "keywords": [
     "agents",
     "automation",

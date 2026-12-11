@@ -1,7 +1,7 @@
 # How it works
 
-This page explains how the openmill server runs jobs through T3 Code, verifies diffs before
-committing, watches GitHub PRs, restacks dependent branches, and tracks job state.
+How the openmill server runs jobs through T3 Code, checks diffs before committing, watches GitHub
+PRs, restacks dependent branches, and tracks job state.
 
 ## Server and storage
 
@@ -24,23 +24,23 @@ a T3 Code thread:
 t3 thread start --json ...
 ```
 
-openmill does not pass `--wait` and does not hold a long-lived child process open for the turn.
-Instead, a poller runs `t3 thread list --project <path> --json` every 2 to 3 seconds to observe
+openmill doesn't pass `--wait` and doesn't hold a long-lived child process open for the turn.
+Instead, a poller runs `t3 thread list --project <path> --json` every 2 to 3 seconds to watch
 thread status.
 
-This design gives two practical guarantees:
+Doing it this way gives you two nice guarantees:
 
 1. Running jobs survive openmill server restarts. When the server comes back up, it reads thread
-   state from T3 Code and resumes tracking.
-2. Manual turns you send inside the T3 Code UI are observed automatically. If you step into a
-   `done` job's thread and ask for a change, openmill sees the thread become active, holds
-   follow-ups and restacks until the turn finishes, and resumes watching once commits are pushed.
+   state from T3 Code and picks up where it left off.
+2. Manual turns you send inside the T3 Code UI are tracked automatically. If you jump into a
+   `done` job's thread and ask for a change, openmill sees the thread go active, holds follow-ups
+   and restacks until the turn finishes, and starts watching again once commits are pushed.
 
-A job is `done` when its branch has an open draft PR. If the thread finishes without opening a PR,
-the job moves to `needs_input` and openmill sends a desktop notification. openmill does not send
-the thread another turn on its own. Open the thread with `openmill open <id>` and answer its
-question or ask it to open the PR. Once a draft PR exists on the branch, openmill picks it up and
-the job moves to `done`. A `needs_input` job does not count against `concurrency`.
+A job is `done` once its branch has an open draft PR. If the thread finishes without opening a PR,
+the job moves to `needs_input` and openmill sends a desktop notification. openmill won't send the
+thread another turn on its own. Open the thread with `openmill open <id>` and answer its question
+or ask it to open the PR. Once a draft PR exists on the branch, openmill picks it up and moves the
+job to `done`. A `needs_input` job doesn't count against `concurrency`.
 
 ## Pre-commit verification (`openmill-verify` skill)
 
@@ -50,8 +50,8 @@ subagent files. openmill marks every copy it writes with a `.openmill-managed` f
 replaces or deletes an `openmill-verify` folder it didn't create. See
 [Installation](./installation.md#first-run-wizard).
 
-Before committing, the default `feature` and `followup` prompts instruct the agent to run the
-`openmill-verify` skill. The skill spawns two fresh-context, read-only subagents in parallel:
+Before committing, the default `feature` and `followup` prompts tell the agent to run the
+`openmill-verify` skill. The skill spins up two fresh-context, read-only subagents in parallel:
 
 1. **Correctness and regressions.** Checks behavior, edge cases, types, and potential regressions
    strictly.
@@ -68,7 +68,7 @@ Once a job has an open draft PR, the PR watcher tracks it through three layers:
 
 1. **Fast-lane REST ETag polling.** Conditional GitHub REST requests with `If-None-Match` check
    the PR, its check runs, and its commit statuses. Unchanged endpoints return `304 Not Modified`,
-   which do not count against your GitHub API rate limit.
+   which don't count against your GitHub API rate limit.
 2. **Batched GraphQL fetch.** As soon as a conditional REST check detects a change, openmill
    batches a GraphQL query to pull reviews, review threads, mergeability, and check details right
    away.

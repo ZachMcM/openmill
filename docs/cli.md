@@ -1,6 +1,6 @@
 # CLI reference
 
-Complete reference for `openmill` commands, flags, and environment variables.
+Every `openmill` command, flag, and environment variable.
 
 ## Job commands
 
@@ -9,18 +9,18 @@ Complete reference for `openmill` commands, flags, and environment variables.
 Queue a Linear URL, Jira URL, Notion URL, local markdown file, inline prompt, or interactive
 session.
 
-| Flag                  | Description                                                               |
-| --------------------- | ------------------------------------------------------------------------- |
-| `--id <id>`           | Job ID (auto-derived if omitted)                                          |
-| `--deps <id...>`      | One or more dependency job IDs to stack on top of                         |
-| `-p, --prompt <text>` | Inline prompt target                                                      |
-| `--interactive`       | Create stacked worktree and T3 Code thread without the autonomous PR loop |
-| `--repo <path>`       | Target repo (defaults to the git root of the current directory)           |
-| `--base <branch>`     | Override the base branch for this job                                     |
-| `--provider <name>`   | Override the T3 Code provider for this job                                |
-| `--model <name>`      | Override the model for this job                                           |
-| `--effort <level>`    | Override the effort level for this job                                    |
-| `--force`             | Replace an existing job with the same ID from scratch                     |
+| Flag                  | Description                                                                  |
+| --------------------- | ---------------------------------------------------------------------------- |
+| `--id <id>`           | Job ID (auto-derived if omitted)                                             |
+| `--deps <id...>`      | One or more dependency job IDs to stack on top of                            |
+| `-p, --prompt <text>` | Inline prompt target                                                         |
+| `--interactive`       | Create stacked worktree and T3 Code thread without the automatic PR workflow |
+| `--repo <path>`       | Target repo (defaults to the git root of the current directory)              |
+| `--base <branch>`     | Override the base branch for this job                                        |
+| `--provider <name>`   | Override the T3 Code provider for this job                                   |
+| `--model <name>`      | Override the model for this job                                              |
+| `--effort <level>`    | Override the effort level for this job                                       |
+| `--force`             | Replace an existing job with the same ID from scratch                        |
 
 ### `openmill ls`
 
@@ -121,8 +121,8 @@ Show whether the background server is running, its PID, version, and Unix socket
 
 ### `openmill server stop`
 
-Stop the background server cleanly. Running T3 Code threads continue inside T3 Code and are picked
-back up when the server starts again.
+Stop the background server cleanly. Running T3 Code threads keep going inside T3 Code and get
+picked back up when the server starts again.
 
 ### `openmill install`
 

@@ -1,7 +1,6 @@
 # Installation
 
-This page covers prerequisites, installing openmill from GitHub Releases, the first-run setup
-wizard, native desktop notifications, updating, and uninstalling.
+How to install openmill from GitHub Releases, set up notifications, update, and uninstall.
 
 ## Prerequisites
 
@@ -66,20 +65,21 @@ Pass `--yes` to accept defaults without interactive prompts. Without the wizard,
 the skill only for agents whose folder (`~/.claude`, `~/.codex`, or `~/.gemini`) already exists.
 
 openmill marks every skill copy it writes with a `.openmill-managed` file. Install, update, and
-uninstall never replace or delete an `openmill-verify` folder without that marker or a link that
-points somewhere other than `~/.agents/skills/openmill-verify`; they skip it with a warning instead.
+uninstall never replace or delete an `openmill-verify` folder without that marker, or a symlink
+pointing somewhere other than `~/.agents/skills/openmill-verify`. They skip it with a warning
+instead.
 
 ## Native desktop notifications
 
-openmill sends native desktop notifications only. It does not integrate with Slack, Discord, or
+openmill only sends native desktop notifications. It doesn't integrate with Slack, Discord, or
 custom shell commands.
 
 - **macOS.** During install and update, openmill compiles a headless Swift app bundle at
   `~/.openmill/Openmill.app` with `swiftc` and ad-hoc signs it with `codesign`. The app has no
-  Dock icon (`LSUIElement`), posts notifications through `UNUserNotificationCenter`, and opens the
+  Dock icon (`LSUIElement`), sends notifications through `UNUserNotificationCenter`, and opens the
   PR or T3 Code thread when you click a banner. If `swiftc` is missing, install skips building
-  `Openmill.app` and prints an `xcode-select --install` reminder. There is no `osascript` fallback.
-- **Linux.** The server calls `notify-send -a openmill -i <icon>`. If `notify-send` is not
+  `Openmill.app` and prints an `xcode-select --install` reminder. There's no `osascript` fallback.
+- **Linux.** The server runs `notify-send -a openmill -i <icon>`. If `notify-send` isn't
   installed, the server disables desktop notifications for that run and logs once.
 
 Turn notifications off at any time with `openmill config set notify_desktop false`. See
@@ -114,9 +114,10 @@ openmill uninstall --purge --yes
 ```
 
 `openmill uninstall` stops the background server and removes installed versions, CLI symlinks,
-`~/.openmill/Openmill.app`, and the installed `openmill-verify` skill links or copies. It keeps your config
-and database under `~/.openmill` unless you pass `--purge`. `--purge` asks before deleting
-`~/.openmill`; add `--yes` to skip the prompt (required when stdin is not a terminal).
+`~/.openmill/Openmill.app`, and the installed `openmill-verify` skill links or copies. It leaves
+your config and database under `~/.openmill` alone unless you pass `--purge`. `--purge` asks
+before deleting `~/.openmill`. Add `--yes` to skip the prompt (required when stdin isn't a
+terminal).
 
 Next: [Usage](./usage.md), [CLI reference](./cli.md), [How it works](./how-it-works.md), or
 [Configuration](./configuration.md).
