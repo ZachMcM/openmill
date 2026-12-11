@@ -1,6 +1,6 @@
 {
   "name": "openmill",
-  "version": "0.1.0-rc.3",
+  "version": "0.1.0",
   "description": "A local software factory built on T3 Code.",
   "keywords": [
     "agents",
