@@ -15,6 +15,7 @@ export interface MillContext {
   config: Config;
   preparing: Set<number>;
   launches: Set<Promise<void>>;
+  followups: Set<Promise<void>>;
   staleHeads: Map<number, string>;
   schedule: () => void;
   emitChange: () => void;

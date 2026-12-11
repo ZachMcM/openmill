@@ -86,6 +86,7 @@ export class Mill {
       notifier: createNotify({ log, notifierApp: options.paths.notifierApp, iconPath }),
       preparing: new Set(),
       launches: new Set(),
+      followups: new Set(),
       staleHeads: new Map(),
       schedule: () => this.schedule(),
       emitChange: () => this.events.emit(),
@@ -358,6 +359,7 @@ export class Mill {
       this.threads.close(),
       this.handOffCheck,
       Promise.allSettled(this.ctx.launches),
+      Promise.allSettled(this.ctx.followups),
     ]);
   }
 }

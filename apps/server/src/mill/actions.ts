@@ -124,11 +124,16 @@ export async function cancelJob(ctx: MillContext, job: Job): Promise<CancelResul
     : undefined;
   const run = latestRun(ctx.db, job.key);
 
+  if (!transition(ctx, job.key, { to: "cancelled", fields: { blockedReason: null } })) {
+    const state = getJob(ctx.db, job.key)?.state ?? "gone";
+
+    throw new ApiError(409, `${job.id} is ${state} and can't be cancelled`);
+  }
+
   if (run && !run.endedAt) {
     endRun(ctx, run, { status: "cancelled" });
   }
 
-  transition(ctx, job.key, { to: "cancelled", fields: { blockedReason: null } });
   ctx.schedule();
 
   return {
