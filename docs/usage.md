@@ -81,6 +81,8 @@ openmill show eng-142                   # worktree, branch, PR, and T3 thread de
 openmill open eng-142                   # open the job's T3 Code thread
 openmill cancel eng-142                 # cancel locally and print active T3 thread info
 openmill requeue eng-142                # retry a failed job or approve an awaiting_push job
+openmill prune --dry-run                # list the finished jobs prune would delete
+openmill prune --older-than 1w          # delete finished jobs untouched for a week
 ```
 
 Plain `openmill ls` hides `merged`, `cancelled`, and `closed` jobs and reports how many it hid.
@@ -90,6 +92,9 @@ the server restarts.
 
 `openmill cancel <id>` cancels the job in openmill and, if a T3 Code thread is still active, prints
 the thread info so you can stop or inspect it in T3 Code.
+
+`openmill prune` deletes finished jobs and removes the worktrees and branches of closed and
+cancelled jobs when nothing would be lost. See [CLI reference](cli.md#openmill-prune).
 
 ## Bot reviewers
 

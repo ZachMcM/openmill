@@ -20,7 +20,7 @@ Initial public release built on T3 Code.
 - Restacking. When a parent PR merges, openmill rebases, force-pushes with lease, and retargets each
   child PR. Merge cleanup keeps worktrees that hold uncommitted or unpushed work.
 - Native desktop notifications through `Openmill.app` on macOS and `notify-send` on Linux.
-- `openmill ls`, `watch`, `show`, `open`, `cancel`, and `requeue` for managing jobs.
+- `openmill ls`, `watch`, `show`, `open`, `cancel`, `requeue`, and `prune` for managing jobs.
 - `openmill config` and `openmill prompt` for global and per-repo settings, with a JSON Schema for
   editor autocomplete.
 - `openmill install`, `update`, `uninstall`, and `doctor`, plus an `install.sh` that verifies
