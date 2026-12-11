@@ -143,12 +143,12 @@ describe("installVerifySkill", () => {
   });
 });
 
-describe("installVerifySkill ownership", () => {
-  function userSkill(path: string): void {
-    mkdirSync(path, { recursive: true });
-    writeFileSync(join(path, "SKILL.md"), "# mine\n");
-  }
+function userSkill(path: string): void {
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, "SKILL.md"), "# mine\n");
+}
 
+describe("installVerifySkill ownership", () => {
   it("refuses to overwrite a skill folder the user created", async () => {
     const claude = targetSkillDir("claude", home);
 

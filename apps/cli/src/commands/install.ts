@@ -202,15 +202,16 @@ async function install(options: InstallOptions): Promise<void> {
 
     if (wizard) {
       skills = await promptConfig(paths.config, config);
-      await writeSetupState(paths.config, { setupComplete: true, skills });
+      await writeSetupState(paths.config, { skills });
     } else if (!config.setupComplete) {
       skills = { method: "symlink", targets: detectSkillTargets() };
-      await writeSetupState(paths.config, { setupComplete: true, skills });
+      await writeSetupState(paths.config, { skills });
     }
 
     await setUpSkill(skills);
     await setUpMacosNotifier(paths);
     await stopStaleServer();
+    await writeSetupState(paths.config, { setupComplete: true });
 
     p.note("openmill add <url-or-file>\nopenmill watch\nopenmill open <id>", "Next steps");
     p.outro("openmill is installed");

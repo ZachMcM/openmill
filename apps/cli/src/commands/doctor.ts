@@ -76,11 +76,47 @@ async function checkGh(): Promise<Check[]> {
 async function checkT3(): Promise<Check[]> {
   const result = await run("t3", ["--version"]);
 
+  if (!result.ok) {
+    return [
+      { level: "fail", label: "t3", detail: "not found on PATH or not responding to --version" },
+    ];
+  }
+
   return [
-    result.ok
-      ? { level: "pass", label: "t3", detail: result.stdout.trim() }
-      : { level: "fail", label: "t3", detail: "not found on PATH or not responding to --version" },
+    { level: "pass", label: "t3", detail: result.stdout.trim() },
+    ...(await checkT3Project()),
   ];
+}
+
+async function checkT3Project(): Promise<Check[]> {
+  const repo = await run("git", ["rev-parse", "--show-toplevel"]);
+
+  if (!repo.ok) {
+    return [];
+  }
+
+  const root = repo.stdout.trim();
+  const threads = await run("t3", ["thread", "list", "--project", root, "--json"]);
+
+  if (threads.ok) {
+    return [{ level: "pass", label: "T3 Code project", detail: root }];
+  }
+
+  return [
+    { level: "warn", label: "T3 Code project", detail: t3ProjectProblem(threads.stderr, root) },
+  ];
+}
+
+function t3ProjectProblem(stderr: string, root: string): string {
+  if (stderr.includes("No running T3 Code server")) {
+    return "T3 Code isn't running, start it before queuing jobs";
+  }
+
+  if (stderr.includes("No T3 Code project matches")) {
+    return `this repo isn't a T3 Code project yet, run t3 project add ${root}`;
+  }
+
+  return stderr.trim().split("\n")[0] || "t3 thread list failed";
 }
 
 async function loadConfig(paths: Paths): Promise<{ config?: Config; checks: Check[] }> {
