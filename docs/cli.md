@@ -57,6 +57,24 @@ active thread info so you can inspect or stop it directly.
 Requeue a `failed`, `needs_input`, or `awaiting_push` job. On an `awaiting_push` job, `requeue`
 approves pushing the committed follow-up changes.
 
+### `openmill prune`
+
+Delete finished (`merged`, `cancelled`, and `closed`) jobs. For `closed` and `cancelled` jobs,
+prune also removes the worktree and local branch, but only when nothing would be lost. It keeps
+the worktree when it has uncommitted changes, when the branch has commits not on `origin`, or when
+the job's T3 Code thread is still running a turn, and prints the reason. Prune leaves merged
+jobs' worktrees alone, since openmill cleans those up when the PR merges.
+
+A finished job stays when an unfinished job still depends on it, and prune prints which jobs hold
+it back.
+
+| Flag                  | Description                                                                                           |
+| --------------------- | ----------------------------------------------------------------------------------------------------- |
+| `--older-than <when>` | Only jobs last updated before a duration (`30m`, `2h`, `3d`, `1w`), date (`2026-11-01`), or timestamp |
+| `--state <states...>` | Only jobs in these finished states (comma-separated or repeated)                                      |
+| `--repo <path>`       | Only jobs in the repo at `<path>`                                                                     |
+| `--dry-run`           | List the jobs prune would delete without deleting anything                                            |
+
 ## Config and prompt commands
 
 ### `openmill config [action]`

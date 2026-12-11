@@ -47,19 +47,14 @@ See [Installation](docs/installation.md) for details.
 
 ## Quick start
 
-This path needs no MCP servers. It uses a throwaway GitHub repo so you can watch a full run without
-touching real code.
+Run `openmill add` inside a git repo that is already added as a project in a running T3 Code
+instance. Inline prompts need no MCP servers.
 
 ```sh
 openmill doctor                      # check node, git, gh, t3, and config
-gh repo create openmill-sandbox --private --clone --add-readme
-cd openmill-sandbox
-openmill add -p "Add a hello.py that prints 'hello from openmill' and a test for it"
+openmill add -p "Add a health check endpoint"
 openmill watch                       # follow the job until its draft PR opens
 ```
-
-openmill creates a worktree, starts a T3 Code thread, and the agent opens a draft PR on
-`openmill-sandbox`. Delete the repo with `gh repo delete openmill-sandbox` when you're done.
 
 ## Queueing work
 
@@ -82,6 +77,7 @@ Watch jobs from the terminal:
 openmill ls
 openmill watch
 openmill open eng-142
+openmill prune --dry-run
 ```
 
 Each job runs in its own git worktree and T3 Code thread. Before committing, the agent runs the
@@ -91,6 +87,9 @@ The agent opens a draft PR and never marks it ready or merges it.
 Once the draft PR is open, openmill polls GitHub with conditional ETag requests and batched
 GraphQL queries. When CI fails or a trusted reviewer leaves unresolved threads, openmill queues a
 follow-up turn. When a parent PR merges, openmill rebases and retargets its stacked children.
+
+Run `openmill prune` to delete finished jobs. It also removes the worktrees and branches of closed
+and cancelled jobs when nothing would be lost.
 
 ## Troubleshooting
 
