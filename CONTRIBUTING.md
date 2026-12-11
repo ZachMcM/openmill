@@ -1,7 +1,7 @@
 # Contributing
 
-Read [AGENTS.md](AGENTS.md) for the repo rules: commands, package boundaries, and code and test
-conventions.
+Check [AGENTS.md](AGENTS.md) first for the repo rules: commands, package boundaries, and code and
+test conventions.
 
 ## Development
 

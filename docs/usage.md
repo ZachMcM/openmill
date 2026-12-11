@@ -1,14 +1,14 @@
 # Usage
 
-This page shows how to queue work with `openmill add`, stack dependent PRs, run interactive
-sessions, monitor jobs, and customize prompts.
+How to queue work with `openmill add`, stack dependent PRs, run interactive sessions, watch jobs,
+and customize prompts.
 
 ## Queueing targets
 
-openmill uses no YAML frontmatter and never reads your markdown files or calls Linear, Jira, or
-Notion APIs. Instead, `openmill add` embeds the target path, URL, or inline prompt into a
-non-configurable prompt preamble and launches a T3 Code thread. The agent reads local files from
-disk and fetches tickets through the MCP servers configured in T3 Code.
+openmill doesn't use YAML frontmatter, read your markdown files itself, or call the Linear, Jira,
+or Notion APIs. Instead, `openmill add` drops the target path, URL, or inline prompt into a
+built-in prompt preamble and starts a T3 Code thread. The agent reads local files from disk and
+pulls tickets through the MCP servers you configured in T3 Code.
 
 | Target type    | Example                                                                              | Derived ID                 |
 | -------------- | ------------------------------------------------------------------------------------ | -------------------------- |
@@ -19,19 +19,19 @@ disk and fetches tickets through the MCP servers configured in T3 Code.
 | Inline prompt  | `openmill add -p "Add rate limiting to the upload API"`                              | `add-rate-limiting-upload` |
 | Bare session   | `openmill add --interactive`                                                         | `session-<4 chars>`        |
 
-Pass `--id <name>` on any target to override the derived ID. When a derived ID matches an unrelated
+Pass `--id <name>` on any target to pick your own ID. If a derived ID collides with an unrelated
 job or a leftover local `openmill/<id>` branch, openmill appends `-2`, `-3`, and so on. IDs with
-a randomly generated suffix get a new suffix on collision. Adding the same local file or Linear
-or Jira issue reuses its job. For reused IDs and explicit `--id` values, unstarted jobs update in
-place and started jobs require `--force`.
+a random suffix get a new suffix on collision. Adding the same local file or Linear or Jira issue
+reuses its existing job. For reused IDs and explicit `--id` values, unstarted jobs update in place
+and started jobs need `--force`.
 
 You can override defaults for a single job with `--base`, `--provider`, `--model`, and `--effort`.
-openmill saves the flags you pass on the job, and later config edits don't change them. Settings you
-don't pass resolve from config when the job launches, so a config edit made while a job is still
-`queued` applies to that job. Re-adding an ID that is already running or finished fails unless you
+openmill saves the flags you pass on the job, so later config edits won't change them. Any setting
+you leave out is resolved from config when the job launches, so config edits made while a job is
+`queued` still apply. Re-adding an ID that's already running or finished fails unless you
 pass `--force`, which replaces the job from scratch.
 
-Pass `--repo <path>` to queue a job for a repository other than the one you're in.
+Pass `--repo <path>` to queue a job for a repo other than the one you're in.
 
 ## Stacking dependent PRs
 
@@ -44,8 +44,8 @@ openmill add docs/login-ui.md --deps eng-141
 ```
 
 A dependent job stays `queued` until every dependency has an open draft PR. Once `eng-140` opens a
-draft PR, `eng-141` branches from `eng-140`'s branch and targets `eng-140` as its PR base. It does
-not wait for `eng-140` to merge.
+draft PR, `eng-141` branches from `eng-140`'s branch and targets `eng-140` as its PR base. It
+doesn't wait for `eng-140` to merge.
 
 When `eng-140` merges, openmill rebases `eng-141` onto the base branch, force-pushes with lease,
 and retargets `eng-141`'s PR. See [How it works](./how-it-works.md) for conflict handling and
@@ -61,10 +61,10 @@ your own):
 openmill add --interactive --id billing-migration --deps eng-141
 ```
 
-openmill creates the stacked git worktree and starts a T3 Code thread without the autonomous PR
-loop instructions. Open the thread with `openmill open billing-migration` and work in T3 Code as
-usual. Once you open a draft PR on that branch, openmill picks it up automatically, watches CI and
-reviews, runs follow-ups, and unblocks any jobs that depend on `billing-migration`.
+openmill creates the stacked git worktree and starts a T3 Code thread without the automatic PR
+workflow instructions. Open the thread with `openmill open billing-migration` and work in T3 Code
+as usual. Once you open a draft PR on that branch, openmill picks it up automatically, watches CI
+and reviews, runs follow-ups, and unblocks any jobs that depend on `billing-migration`.
 
 ## Watching and managing jobs
 
@@ -106,9 +106,9 @@ openmill ignores bot reviewers such as Copilot or CodeRabbit until you add their
 
 openmill splits every run prompt into two parts:
 
-1. A non-configurable context preamble containing the target path, URL, or prompt, plus branch and
-   base branch details (and PR threads or failing checks on follow-ups).
-2. Configurable workflow instructions for `feature` runs and `followup` runs.
+1. A built-in context preamble with the target path, URL, or prompt, plus branch and base branch
+   details (and PR threads or failing checks on follow-ups).
+2. Configurable workflow instructions for `feature` and `followup` runs.
 
 Inspect and edit instructions globally or per repo:
 

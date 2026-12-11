@@ -2,14 +2,14 @@
 
 # openmill
 
-A local software factory built on T3 Code.
+A local job runner for coding agents, built on T3 Code.
 
 Queue a Linear ticket, Jira ticket, Notion page, local markdown file, or inline prompt. Chain
-related tasks with `--deps`. openmill creates stacked git worktrees, starts T3 Code threads,
+related tasks with `--deps`. openmill spins up stacked git worktrees, starts T3 Code threads,
 watches GitHub PRs, runs CI and review follow-ups, and sends native desktop notifications when a
-PR needs your eyes.
+PR needs your attention.
 
-Everything runs on your machine. There is no hosted service, no repo-level config file, and no
+Everything runs on your machine. There's no hosted service, no repo-level config file, and no
 `.gitignore` churn.
 
 ## What is T3 Code?
@@ -18,9 +18,10 @@ Everything runs on your machine. There is no hosted service, no repo-level confi
 Claude Code and Codex in threads. openmill doesn't run agents itself. It starts T3 Code threads,
 polls them, and handles the git, GitHub, and notification work around them.
 
-openmill never calls the Linear, Jira, or Notion APIs. The agent inside T3 Code reads tickets
-through MCP servers, so Linear, Jira, and Notion URLs only work once you configure the matching MCP
-server in T3 Code. Local markdown files and inline prompts (`-p`) need no MCP setup.
+openmill never calls the Linear, Jira, or Notion APIs itself. The agent inside T3 Code reads
+tickets through MCP servers, so Linear, Jira, and Notion URLs only work once you configure the
+matching MCP server in T3 Code. Local markdown files and inline prompts (`-p`) don't need any MCP
+setup.
 
 ## Install
 
@@ -47,8 +48,8 @@ See [Installation](docs/installation.md) for details.
 
 ## Quick start
 
-Run `openmill add` inside a git repo that is already added as a project in a running T3 Code
-instance. Inline prompts need no MCP servers.
+Run `openmill add` inside a git repo that's already added as a project in a running T3 Code
+instance. Inline prompts don't need any MCP servers.
 
 ```sh
 openmill doctor                      # check node, git, gh, t3, and config
@@ -81,15 +82,15 @@ openmill prune --dry-run
 ```
 
 Each job runs in its own git worktree and T3 Code thread. Before committing, the agent runs the
-`openmill-verify` skill, which spawns two parallel read-only subagents to check correctness and simplicity.
-The agent opens a draft PR and never marks it ready or merges it.
+`openmill-verify` skill, which spins up two parallel read-only subagents to check correctness and
+simplicity. The agent opens a draft PR and never marks it ready or merges it.
 
-Once the draft PR is open, openmill polls GitHub with conditional ETag requests and batched
-GraphQL queries. When CI fails or a trusted reviewer leaves unresolved threads, openmill queues a
+Once the draft PR is up, openmill polls GitHub with conditional ETag requests and batched
+GraphQL queries. If CI fails or a trusted reviewer leaves unresolved threads, openmill queues a
 follow-up turn. When a parent PR merges, openmill rebases and retargets its stacked children.
 
-Run `openmill prune` to delete finished jobs. It also removes the worktrees and branches of closed
-and cancelled jobs when nothing would be lost.
+Run `openmill prune` to clean up finished jobs. It also removes the worktrees and branches of
+closed and cancelled jobs as long as nothing would be lost.
 
 ## Troubleshooting
 
