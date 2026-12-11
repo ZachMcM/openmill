@@ -68,6 +68,7 @@ function makeContext(pr?: DiscoveredPr, notified: NotificationPayload[] = []): M
     config: DEFAULT_CONFIG,
     preparing: new Set(),
     launches: new Set(),
+    followups: new Set(),
     staleHeads: new Map(),
     schedule: () => {},
     emitChange: () => {},

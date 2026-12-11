@@ -115,15 +115,22 @@ function decide(ctx: MillContext, job: Job): FollowupDecision {
 function inBackground(ctx: MillContext, job: Job, task: () => Promise<void>): void {
   ctx.preparing.add(job.key);
 
-  void task()
+  const pending = task()
     .catch((error: unknown) => {
       ctx.log(`follow-up for ${job.id} failed: ${String(error)}`);
       needsInput(ctx, job.key, (error as { detail?: string }).detail ?? String(error));
     })
     .finally(() => {
       ctx.preparing.delete(job.key);
+      ctx.followups.delete(pending);
       ctx.schedule();
     });
+
+  ctx.followups.add(pending);
+}
+
+function stillDone(ctx: MillContext, key: number): boolean {
+  return getJob(ctx.db, key)?.state === "done";
 }
 
 async function prepareFollowup(ctx: MillContext, key: number): Promise<void> {
@@ -249,6 +256,12 @@ async function restackJob(ctx: MillContext, key: number, record: RestackRecord):
       return { conflict: true, head: synced.head };
     }
 
+    if (!stillDone(ctx, key)) {
+      await git(cwd, ["reset", "--hard", synced.head]);
+
+      return undefined;
+    }
+
     try {
       await git(cwd, ["push", "--force-with-lease", "origin", job.branchName]);
     } catch (error) {
@@ -265,6 +278,10 @@ async function restackJob(ctx: MillContext, key: number, record: RestackRecord):
   }
 
   if (!landed.conflict) {
+    if (!stillDone(ctx, key)) {
+      return;
+    }
+
     updateObservation(ctx.db, key, { mergeable: null });
     await landRestack(ctx, key, landed.head, record);
 

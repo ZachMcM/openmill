@@ -16,6 +16,7 @@ import {
 } from "@openmill/db";
 import type { DiscoveredPr } from "../github/discover.ts";
 import { notificationPayload } from "../notifier/index.ts";
+import type { ThreadState } from "../runner/types.ts";
 import { removalRisk, removeWorktree, withRepoLock } from "../sys/git.ts";
 import type { MillContext } from "./context.ts";
 
@@ -149,6 +150,15 @@ export function send(
   }
 }
 
+function threadBusy(thread: ThreadState): boolean {
+  return (
+    thread.status === "running" ||
+    thread.activeRunId !== null ||
+    thread.pendingRequestCount > 0 ||
+    thread.pendingBackgroundTasks > 0
+  );
+}
+
 export async function sessionBusy(ctx: MillContext, job: Job): Promise<boolean> {
   if (!job.threadId) {
     return false;
@@ -156,10 +166,25 @@ export async function sessionBusy(ctx: MillContext, job: Job): Promise<boolean> 
 
   const thread = await ctx.runner.show(job.threadId).catch(() => undefined);
 
-  return (
-    thread !== undefined &&
-    (thread.status === "running" || thread.activeRunId !== null || thread.pendingRequestCount > 0)
-  );
+  return thread !== undefined && threadBusy(thread);
+}
+
+async function sessionRisk(ctx: MillContext, job: Job): Promise<string | undefined> {
+  if (!job.threadId) {
+    return undefined;
+  }
+
+  let thread: ThreadState | undefined;
+
+  try {
+    thread = await ctx.runner.show(job.threadId);
+  } catch (error) {
+    return `looking up its T3 Code thread failed: ${String(error)}`;
+  }
+
+  return thread && threadBusy(thread)
+    ? "its T3 Code thread was still running a turn or background tasks"
+    : undefined;
 }
 
 // Returns why the worktree and branch were kept, or undefined once they're removed.
@@ -168,8 +193,10 @@ export async function removeWorktreeIfSafe(
   job: Job,
   pushedSha?: string,
 ): Promise<string | undefined> {
-  if (await sessionBusy(ctx, job)) {
-    return "its T3 Code thread was still running a turn";
+  const busy = await sessionRisk(ctx, job);
+
+  if (busy) {
+    return busy;
   }
 
   return withRepoLock(job.repoPath, async () => {
