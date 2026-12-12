@@ -1,6 +1,6 @@
 {
   "name": "openmill",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A local job runner for coding agents, built on T3 Code.",
   "keywords": [
     "agents",

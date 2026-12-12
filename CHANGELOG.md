@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.2.0
+
+### Changed
+
+- Jobs now use T3 Code's project defaults for provider, model, and effort instead of separate
+  defaults in `config.json`.
+- Removed `provider`, `model`, and `effort` from `config.json`, `openmill install`, `openmill config`,
+  and `openmill doctor`. Existing config files containing those keys still load and ignore them.
+- Per-job `--provider`, `--model`, and `--effort` overrides remain on `openmill add` (flags and
+  interactive mode). `--provider` now requires `--model`, `--effort` requires both `--provider` and
+  `--model`, and `--force` requeues clear previous overrides unless passed again.
+- Migrated SQLite so `runs.effort` is nullable for runs using T3 Code's defaults.
+
 ## v0.1.0
 
 Initial public release built on T3 Code.
