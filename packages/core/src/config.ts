@@ -19,9 +19,6 @@ export type PromptOverrides = Partial<Record<PromptKind, string>>;
 export interface RepoConfig {
   base?: string;
   concurrency?: number;
-  provider?: string;
-  model?: string;
-  effort?: string;
   trusted_bots?: string[];
   review_push?: PushMode;
   ci_push?: PushMode;
@@ -32,9 +29,6 @@ export interface RepoConfig {
 export interface Config {
   setupComplete?: boolean;
   concurrency: number;
-  provider?: string;
-  model?: string;
-  effort: string;
   notify_desktop: boolean;
   trusted_bots: string[];
   review_push: PushMode;
@@ -47,9 +41,6 @@ export interface Config {
 
 export const CONFIG_KEYS = [
   "concurrency",
-  "provider",
-  "model",
-  "effort",
   "notify_desktop",
   "trusted_bots",
   "review_push",
@@ -62,9 +53,6 @@ export type ConfigKey = (typeof CONFIG_KEYS)[number];
 export const REPO_CONFIG_KEYS = [
   "base",
   "concurrency",
-  "provider",
-  "model",
-  "effort",
   "trusted_bots",
   "review_push",
   "ci_push",
@@ -75,7 +63,6 @@ export type RepoConfigKey = (typeof REPO_CONFIG_KEYS)[number];
 
 export const DEFAULT_CONFIG: Config = {
   concurrency: 2,
-  effort: "medium",
   notify_desktop: true,
   trusted_bots: [],
   review_push: "wait",
@@ -123,12 +110,6 @@ export function parseConfigValue(key: ConfigKey, value: string): ParsedValue<Con
   switch (key) {
     case "concurrency":
       return parsePositiveInteger(key, value);
-    case "provider":
-      return parseProvider(value);
-    case "model":
-      return parseModel(value);
-    case "effort":
-      return parseEffort(value);
     case "notify_desktop":
       return value === "true" || value === "false"
         ? { ok: true, value: value === "true" }
@@ -300,9 +281,6 @@ const promptsSchema = {
 
 const overridableProperties = {
   concurrency: { ...positiveInteger, description: "Jobs that can run at once." },
-  provider: { ...nonEmptyString, description: "The agent provider, like claudeAgent." },
-  model: { ...nonEmptyString, description: "Model passed to the agent." },
-  effort: { ...nonEmptyString, description: "A reasoning effort the agent and model support." },
   trusted_bots: {
     type: "array",
     items: { type: "string" },

@@ -44,11 +44,10 @@ At the end, `install.sh` runs `openmill install`.
 
 On first install, `openmill install` runs an interactive wizard that configures:
 
-1. Default T3 Code provider, model, and effort level.
-2. Maximum concurrent jobs (`concurrency`).
-3. Installation of the `openmill-verify` skill via symlink or copy into your Claude, Codex, and Antigravity
+1. Maximum concurrent jobs (`concurrency`).
+2. Installation of the `openmill-verify` skill via symlink or copy into your Claude, Codex, and Antigravity
    skill directories.
-4. On macOS, compilation and local ad-hoc signing of `~/.openmill/Openmill.app` for native desktop
+3. On macOS, compilation and local ad-hoc signing of `~/.openmill/Openmill.app` for native desktop
    notifications.
 
 The wizard writes `setupComplete: true` to `~/.openmill/config.json` alongside

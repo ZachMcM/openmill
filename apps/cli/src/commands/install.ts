@@ -20,12 +20,7 @@ import {
 import { Command } from "commander";
 import pc from "picocolors";
 import pkg from "../../package.json" with { type: "json" };
-import {
-  configValidator,
-  promptEffort,
-  promptModel,
-  promptProvider,
-} from "../lib/config-prompts.ts";
+import { configValidator } from "../lib/config-prompts.ts";
 import { localClient, serverStatus, stopServer } from "../lib/connect.ts";
 import { ensureMacosNotifierApp } from "../lib/macos-notifier.ts";
 import { detectSkillTargets, installVerifySkill } from "../lib/skills.ts";
@@ -72,9 +67,6 @@ async function checkPrerequisites(): Promise<void> {
 }
 
 async function promptConfig(path: string, current: Config): Promise<SkillInstallConfig> {
-  const provider = await promptProvider(current.provider);
-  const model = await promptModel(current.model, { required: provider !== undefined });
-  const effort = await promptEffort(current.effort);
   const concurrency = answer(
     await p.text({
       message: "How many jobs can run at once?",
@@ -98,9 +90,6 @@ async function promptConfig(path: string, current: Config): Promise<SkillInstall
     }),
   );
 
-  await writeConfigValue(path, "provider", provider);
-  await writeConfigValue(path, "model", model);
-  await writeConfigValue(path, "effort", effort);
   await writeConfigValue(path, "concurrency", Number(concurrency));
 
   return { method, targets };

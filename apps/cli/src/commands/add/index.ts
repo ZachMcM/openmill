@@ -106,9 +106,17 @@ export function addCommand(): Command {
     )
     .option("--repo <path>", "target repo (default: the git root of the current directory)")
     .option("--base <branch>", "base branch for jobs with no dependency")
-    .option("--provider <name>", "T3 Code provider for this job", option(parseProvider))
+    .option(
+      "--provider <name>",
+      "T3 Code provider for this job (requires --model)",
+      option(parseProvider),
+    )
     .option("--model <name>", "model for this job", option(parseModel))
-    .option("--effort <level>", "effort for this job", option(parseEffort))
+    .option(
+      "--effort <level>",
+      "effort for this job (requires --provider and --model)",
+      option(parseEffort),
+    )
     .option("--force", "re-queue a job that already started", false)
     .action(async (target: string | undefined, options: AddOptions) => {
       if (

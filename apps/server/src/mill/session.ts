@@ -43,13 +43,12 @@ export function launch(ctx: MillContext, key: number): void {
     return;
   }
 
-  const repo = resolveRepoConfig(ctx.config, job.repoPath);
   const next = job.nextRun;
   const run = insertRun(ctx.db, {
     jobKey: key,
-    provider: job.provider ?? repo.provider ?? null,
-    model: job.model ?? repo.model ?? null,
-    effort: job.effort ?? repo.effort,
+    provider: job.provider,
+    model: job.model,
+    effort: job.effort,
     kind: next?.kind ?? "feature",
     trigger: next?.trigger ?? null,
     gate: next?.gate ?? null,
@@ -136,7 +135,7 @@ async function startRun(
       branchName: job.branchName,
       provider: run.provider ?? undefined,
       model: run.model ?? undefined,
-      effort: run.effort,
+      effort: run.effort ?? undefined,
     });
 
     updateRun(ctx.db, run.id, { threadId: started.threadId, t3RunId: started.runId });

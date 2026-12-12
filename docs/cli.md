@@ -17,9 +17,9 @@ session.
 | `--interactive`       | Create stacked worktree and T3 Code thread without the automatic PR workflow |
 | `--repo <path>`       | Target repo (defaults to the git root of the current directory)              |
 | `--base <branch>`     | Override the base branch for this job                                        |
-| `--provider <name>`   | Override the T3 Code provider for this job                                   |
+| `--provider <name>`   | Override the T3 Code provider for this job (requires `--model`)              |
 | `--model <name>`      | Override the model for this job                                              |
-| `--effort <level>`    | Override the effort level for this job                                       |
+| `--effort <level>`    | Override the effort level for this job (requires `--provider` and `--model`) |
 | `--force`             | Replace an existing job with the same ID from scratch                        |
 
 ### `openmill ls`

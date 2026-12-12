@@ -26,10 +26,13 @@ reuses its existing job. For reused IDs and explicit `--id` values, unstarted jo
 and started jobs need `--force`.
 
 You can override defaults for a single job with `--base`, `--provider`, `--model`, and `--effort`.
-openmill saves the flags you pass on the job, so later config edits won't change them. Any setting
-you leave out is resolved from config when the job launches, so config edits made while a job is
-`queued` still apply. Re-adding an ID that's already running or finished fails unless you
-pass `--force`, which replaces the job from scratch.
+Jobs without `--provider`, `--model`, or `--effort` use the T3 Code project's defaults. Because
+`t3 thread start` requires `--model` alongside `--provider` and requires both for model options,
+`--provider` requires `--model` and `--effort` requires both `--provider` and `--model`. openmill
+saves the flags you pass on the job, so later config edits won't change them. Any other setting you
+leave out is resolved from config when the job launches, so config edits made while a job is
+`queued` still apply. Re-adding an ID that's already running or finished fails unless you pass
+`--force`, which replaces the job from scratch.
 
 Pass `--repo <path>` to queue a job for a repo other than the one you're in.
 

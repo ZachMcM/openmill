@@ -38,9 +38,10 @@ To track prereleases (`-rc.<n>`), pass `--prerelease`:
 curl -fsSL https://raw.githubusercontent.com/ZachMcM/openmill/main/install.sh | sh -s -- --prerelease
 ```
 
-The first install runs `openmill install`, a setup wizard that picks your default T3 Code provider,
-model, effort, and concurrency, installs the `openmill-verify` skill, and compiles the native macOS
-notification helper (`Openmill.app`). Later installs and updates skip the wizard. Run
+The first install runs `openmill install`, a setup wizard that configures job concurrency, installs
+the `openmill-verify` skill, and compiles the native macOS notification helper (`Openmill.app`).
+Provider, model, and effort defaults come from your T3 Code project settings and can be overridden
+per job on `openmill add`. Later installs and updates skip the wizard. Run
 `openmill install --reconfigure` to change those answers, `openmill update` to upgrade, and
 `openmill uninstall` to remove openmill.
 

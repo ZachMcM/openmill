@@ -138,14 +138,6 @@ async function loadConfig(paths: Paths): Promise<{ config?: Config; checks: Chec
       : { level: "warn", label: "config", detail: "setup isn't complete, run openmill install" },
   ];
 
-  if (config.provider !== undefined && config.model === undefined) {
-    checks.push({
-      level: "warn",
-      label: "provider",
-      detail: `${config.provider} has no model, so jobs use the T3 Code project default; set model`,
-    });
-  }
-
   return { config, checks };
 }
 

@@ -72,7 +72,7 @@ export interface Run {
   jobKey: number;
   provider: string | null;
   model: string | null;
-  effort: string;
+  effort: string | null;
   kind: RunKindRecord;
   trigger: TriggerRecord | null;
   gate: GateRecord | null;
@@ -85,7 +85,7 @@ export interface Run {
   result: RunResultRecord | null;
 }
 
-export type NewRun = Partial<Run> & Pick<Run, "jobKey" | "effort">;
+export type NewRun = Partial<Run> & Pick<Run, "jobKey">;
 
 export interface PrObservationRow {
   jobKey: number;
