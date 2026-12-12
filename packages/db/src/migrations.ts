@@ -103,4 +103,34 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE pr_observations ADD COLUMN heldThreads text NOT NULL DEFAULT '[]';
   `,
+  `
+  CREATE TABLE runs_next (
+    id integer PRIMARY KEY AUTOINCREMENT,
+    jobKey integer NOT NULL REFERENCES jobs ("key") ON DELETE CASCADE,
+    provider text,
+    model text,
+    effort text,
+    kind text DEFAULT 'feature' NOT NULL,
+    "trigger" text,
+    gate text,
+    startSha text,
+    restack text,
+    threadId text,
+    t3RunId text,
+    startedAt integer DEFAULT ${now} NOT NULL,
+    endedAt integer,
+    result text
+  );
+  INSERT INTO runs_next (
+    id, jobKey, provider, model, effort, kind, "trigger", gate,
+    startSha, restack, threadId, t3RunId, startedAt, endedAt, result
+  )
+  SELECT
+    id, jobKey, provider, model, effort, kind, "trigger", gate,
+    startSha, restack, threadId, t3RunId, startedAt, endedAt, result
+  FROM runs;
+  DROP TABLE runs;
+  ALTER TABLE runs_next RENAME TO runs;
+  CREATE INDEX runs_job ON runs (jobKey);
+  `,
 ];

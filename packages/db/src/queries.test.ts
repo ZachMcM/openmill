@@ -115,8 +115,9 @@ test("round-trips runs with thread ids, dates, and JSON", () => {
     result: { status: "failed", reason: "x" },
   });
 
-  const later = insertRun(db, { jobKey: job.key, effort: "low" });
+  const later = insertRun(db, { jobKey: job.key });
 
+  expect(later.effort).toBeNull();
   expect(latestRuns(db, [job.key]).get(job.key)?.id).toBe(later.id);
 });
 

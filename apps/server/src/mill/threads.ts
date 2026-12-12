@@ -1,7 +1,6 @@
 import {
   editTurnOutcome,
   followupOutcome,
-  resolveRepoConfig,
   triggerCleared,
   type BranchState,
   type FollowupOutcome,
@@ -280,7 +279,7 @@ async function onFailed(
       jobKey: job.key,
       provider: run?.provider ?? job.provider ?? null,
       model: run?.model ?? job.model ?? null,
-      effort: run?.effort ?? job.effort ?? resolveRepoConfig(ctx.config, job.repoPath).effort,
+      effort: run?.effort ?? job.effort ?? null,
       kind: run?.kind ?? "feature",
       trigger: run?.trigger ?? null,
       gate: run?.gate ?? null,

@@ -102,6 +102,18 @@ export async function addJob(
     throw new ApiError(400, check.error);
   }
 
+  const provider = request.provider ?? (action === "updated" ? job?.provider : null) ?? null;
+  const model = request.model ?? (action === "updated" ? job?.model : null) ?? null;
+  const effort = request.effort ?? (action === "updated" ? job?.effort : null) ?? null;
+
+  if (provider !== null && model === null) {
+    throw new ApiError(400, "--provider requires --model");
+  }
+
+  if (effort !== null && (provider === null || model === null)) {
+    throw new ApiError(400, "--effort requires --provider and --model");
+  }
+
   if (job && action === "requeued") {
     const run = latestRun(db, job.key);
 
@@ -148,6 +160,9 @@ export async function addJob(
     } else {
       updateJob(tx, job.key, {
         ...fields,
+        provider: request.provider ?? null,
+        model: request.model ?? null,
+        effort: request.effort ?? null,
         state: "queued",
         baseBranch: null,
         prBaseBranch: null,

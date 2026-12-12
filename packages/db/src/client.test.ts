@@ -6,7 +6,15 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { openDb, type Db } from "./client.ts";
 import { drizzleMigrations } from "./drizzle-legacy.ts";
 import { migrations } from "./migrations.ts";
-import { getJob, getObservation, insertJob, latestRun, listJobs, updateJob } from "./queries.ts";
+import {
+  getJob,
+  getObservation,
+  insertJob,
+  insertRun,
+  latestRun,
+  listJobs,
+  updateJob,
+} from "./queries.ts";
 
 let dir: string;
 let db: Db | undefined;
@@ -203,4 +211,37 @@ test("migrates a v3 PR observation with no held threads", () => {
   db = openDb(path);
 
   expect(getObservation(db, 1)).toMatchObject({ unresolvedThreads: ["t1"], heldThreads: [] });
+});
+
+test("migrates a v4 database so runs.effort is nullable and preserves existing runs", () => {
+  const path = join(dir, "openmill.db");
+  const v4 = new DatabaseSync(path);
+
+  for (const migration of migrations.slice(0, 4)) {
+    v4.exec(migration);
+  }
+
+  v4.exec(`
+    PRAGMA user_version = 4;
+    INSERT INTO jobs (id, repoPath, branchName, worktreePath)
+      VALUES ('auth', '/repo', 'openmill/auth', '/worktrees/auth');
+    INSERT INTO runs (jobKey, provider, model, effort, threadId, t3RunId)
+      VALUES (1, 'codex', 'gpt-5', 'high', 't-1', 'r-1');
+  `);
+  v4.close();
+
+  db = openDb(path);
+
+  expect(userVersion(db)).toBe(migrations.length);
+  expect(latestRun(db, 1)).toMatchObject({
+    provider: "codex",
+    model: "gpt-5",
+    effort: "high",
+    threadId: "t-1",
+    t3RunId: "r-1",
+  });
+
+  const next = insertRun(db, { jobKey: 1 });
+
+  expect(next).toMatchObject({ provider: null, model: null, effort: null });
 });

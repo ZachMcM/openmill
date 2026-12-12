@@ -1,12 +1,19 @@
 import * as p from "@clack/prompts";
-import { validateJobId, type IdSource, type JobSummary } from "@openmill/core";
+import {
+  EFFORTS,
+  parseEffort,
+  parseProvider,
+  validateJobId,
+  type IdSource,
+  type JobSummary,
+} from "@openmill/core";
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import {
   configValidator,
-  promptEffort,
-  promptModel,
-  promptProvider,
+  selectValue,
+  type ResetOption,
+  type SelectOption,
 } from "../../lib/config-prompts.ts";
 import { resolveTargetInput, type ResolvedTargetInput } from "../../lib/target.ts";
 import { answer, state } from "../../lib/ui.ts";
@@ -26,7 +33,32 @@ export interface AddOptions {
 
 type TargetKind = "target" | "prompt" | "session";
 
-const JOB_DEFAULT = { label: "Default", hint: "use the configured value" };
+const OTHER = "other";
+
+const T3_DEFAULT: ResetOption = {
+  label: "T3 Code default",
+  hint: "use the T3 Code project default",
+};
+
+const MODEL_DEFAULT: ResetOption = {
+  label: "Model default",
+  hint: "use the model's default effort",
+};
+
+const PROVIDERS: SelectOption[] = [
+  { value: "claudeAgent", label: "Claude" },
+  { value: "codex", label: "Codex" },
+  { value: "antigravity", label: "Antigravity" },
+  { value: OTHER, label: "Other", hint: "type a provider instance id" },
+];
+
+const EFFORT_OPTIONS: SelectOption[] = [
+  ...EFFORTS.map((value) => ({ value })),
+  { value: OTHER, label: "Other", hint: "type a provider-specific effort" },
+];
+
+const MODEL_REQUIRED =
+  "t3 thread start only passes the provider and effort along with a model, so a provider needs a model.";
 
 function targetError(value: string): string | undefined {
   try {
@@ -96,6 +128,56 @@ async function promptBase(): Promise<string | undefined> {
   return base === "" ? undefined : base;
 }
 
+async function promptProvider(): Promise<string | undefined> {
+  const provider = await selectValue("T3 Code provider", PROVIDERS, undefined, T3_DEFAULT);
+
+  if (provider !== OTHER) {
+    return provider;
+  }
+
+  return answer(
+    await p.text({
+      message: "Provider instance id",
+      validate: (input = "") => {
+        const parsed = parseProvider(input);
+
+        return parsed.ok ? undefined : parsed.error;
+      },
+    }),
+  ).trim();
+}
+
+async function promptModel(required: boolean): Promise<string | undefined> {
+  const model = answer(
+    await p.text({
+      message: "Model",
+      placeholder: required ? "required with a provider" : "blank uses the T3 Code project default",
+      validate: (input = "") => (required && input.trim() === "" ? MODEL_REQUIRED : undefined),
+    }),
+  ).trim();
+
+  return model === "" ? undefined : model;
+}
+
+async function promptEffort(): Promise<string | undefined> {
+  const effort = await selectValue("Effort", EFFORT_OPTIONS, undefined, MODEL_DEFAULT);
+
+  if (effort !== OTHER) {
+    return effort;
+  }
+
+  return answer(
+    await p.text({
+      message: "Effort",
+      validate: (input = "") => {
+        const parsed = parseEffort(input);
+
+        return parsed.ok ? undefined : parsed.error;
+      },
+    }),
+  ).trim();
+}
+
 async function promptOverrides(stacked: boolean): Promise<Partial<AddOptions>> {
   const override = answer(
     await p.confirm({
@@ -109,9 +191,9 @@ async function promptOverrides(stacked: boolean): Promise<Partial<AddOptions>> {
   }
 
   const base = stacked ? undefined : await promptBase();
-  const provider = await promptProvider(undefined, { reset: JOB_DEFAULT });
-  const model = await promptModel(undefined, { blank: "uses the configured model" });
-  const effort = await promptEffort(undefined, { reset: JOB_DEFAULT });
+  const provider = await promptProvider();
+  const model = await promptModel(provider !== undefined);
+  const effort = provider !== undefined && model !== undefined ? await promptEffort() : undefined;
 
   return { base, provider, model, effort };
 }

@@ -178,7 +178,10 @@ export class Mill {
     return this.ctx.config;
   }
 
-  async setConfig(key: ConfigKey, value: Config[ConfigKey]): Promise<{ config: Config }> {
+  async setConfig(
+    key: ConfigKey,
+    value: Config[ConfigKey] | undefined,
+  ): Promise<{ config: Config }> {
     this.ctx.config = await writeConfigValue(this.ctx.paths.config, key, value);
 
     this.schedule();

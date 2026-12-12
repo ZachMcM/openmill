@@ -99,7 +99,7 @@ export function configCommand(): Command {
       console.log(
         table(
           ["KEY", "VALUE"],
-          CONFIG_KEYS.map((key) => [key, display(values[key], "(T3 Code default)")]),
+          CONFIG_KEYS.map((key) => [key, display(values[key], "(default)")]),
         ),
       );
 

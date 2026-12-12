@@ -26,7 +26,7 @@ export async function ensureConfigSchema(schemaPath: string): Promise<void> {
 export function writeConfigValue(
   path: string,
   key: ConfigKey,
-  value: Config[ConfigKey],
+  value: Config[ConfigKey] | undefined,
 ): Promise<Config> {
   return update(path, (stored) => setIn(stored, [key], value));
 }

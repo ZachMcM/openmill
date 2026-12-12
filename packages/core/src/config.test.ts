@@ -16,11 +16,6 @@ describe("config", () => {
     expect(parseConfigValue("concurrency", "4")).toEqual({ ok: true, value: 4 });
     expect(parseConfigValue("concurrency", "0").ok).toBe(false);
     expect(parseConfigValue("concurrency", "1.5").ok).toBe(false);
-    expect(parseConfigValue("effort", "xhigh")).toEqual({ ok: true, value: "xhigh" });
-    expect(parseConfigValue("effort", " ").ok).toBe(false);
-    expect(parseConfigValue("provider", "codex")).toEqual({ ok: true, value: "codex" });
-    expect(parseConfigValue("provider", "").ok).toBe(false);
-    expect(parseConfigValue("model", "opus")).toEqual({ ok: true, value: "opus" });
     expect(parseConfigValue("notify_desktop", "false")).toEqual({ ok: true, value: false });
     expect(parseConfigValue("notify_desktop", "no").ok).toBe(false);
     expect(parseConfigValue("review_push", "auto")).toEqual({ ok: true, value: "auto" });
@@ -37,23 +32,16 @@ describe("config", () => {
     expect(
       resolveConfig({
         concurrency: 3,
-        effort: " ",
-        extra: 1,
+        provider: "codex",
         model: "sonnet",
+        effort: "high",
+        extra: 1,
         trusted_bots: ["a[bot]", "b[bot]"],
       }),
     ).toEqual({
       ...DEFAULT_CONFIG,
       concurrency: 3,
-      model: "sonnet",
       trusted_bots: ["a[bot]", "b[bot]"],
-    });
-  });
-
-  it("passes provider-specific efforts through", () => {
-    expect(resolveConfig({ provider: "codex", effort: "ultra" })).toMatchObject({
-      provider: "codex",
-      effort: "ultra",
     });
   });
 
@@ -91,14 +79,14 @@ describe("config", () => {
   it("merges repo overrides over global defaults", () => {
     const config = resolveConfig({
       concurrency: 4,
-      model: "opus",
+      followup_attempts: 5,
       prompts: { feature: "Global feature.", followup: "Global followup." },
       repos: { "/work/app": { concurrency: 1, base: "develop", prompts: { followup: "Repo." } } },
     });
 
     expect(resolveRepoConfig(config, "/work/app")).toMatchObject({
       concurrency: 1,
-      model: "opus",
+      followup_attempts: 5,
       base: "develop",
       review_push: DEFAULT_CONFIG.review_push,
       prompts: { feature: "Global feature.", followup: "Repo." },

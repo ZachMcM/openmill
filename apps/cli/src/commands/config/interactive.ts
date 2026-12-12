@@ -15,11 +15,7 @@ import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import {
   configValidator,
-  MODEL_REQUIRED,
   pickScope,
-  promptEffort,
-  promptModel,
-  promptProvider,
   scopeRepo,
   selectValue,
   type Scope,
@@ -42,9 +38,6 @@ const DONE = "done";
 const DESCRIPTIONS: Record<Key, string> = {
   base: "base branch for jobs with no dependency",
   concurrency: "maximum jobs running at once",
-  provider: "T3 Code provider for new jobs",
-  model: "model for new jobs",
-  effort: "reasoning effort for new jobs",
   notify_desktop: "native desktop notifications",
   trusted_bots: "bot logins whose reviews trigger follow-ups",
   review_push: "push mode for review follow-ups",
@@ -104,10 +97,7 @@ function keyState({ config, repo }: Snapshot, key: Key): KeyState {
 }
 
 function currentValue(snapshot: Snapshot, key: Key): string {
-  return formatValue(
-    keyState(snapshot, key).value,
-    snapshot.repo ? "(default)" : "(T3 Code default)",
-  );
+  return formatValue(keyState(snapshot, key).value, "(default)");
 }
 
 function keyOption(snapshot: Snapshot, key: Key, width: number) {
@@ -147,22 +137,10 @@ async function promptText(
 async function promptValue(snapshot: Snapshot, key: Key): Promise<string | undefined> {
   const { value, explicit, inherited, overridden } = keyState(snapshot, key);
   const inRepo = snapshot.repo !== undefined;
-  const globalLabel = formatValue(inherited, "project default");
+  const globalLabel = formatValue(inherited, "default");
   const reset = inRepo && overridden ? { label: `Reset to global (${globalLabel})` } : undefined;
 
   switch (key) {
-    case "provider":
-      return promptProvider(
-        text(explicit),
-        inRepo ? { reset: { label: `Inherit global (${globalLabel})` } } : {},
-      );
-    case "model":
-      return promptModel(text(explicit), {
-        required: keyState(snapshot, "provider").value !== undefined && inherited === undefined,
-        ...(inRepo ? { blank: `inherits global (${globalLabel})` } : {}),
-      });
-    case "effort":
-      return promptEffort(text(value), { reset });
     case "review_push":
     case "ci_push":
       return selectValue(
@@ -214,18 +192,7 @@ async function saveKey(
 
   p.log.success(`${key}: ${currentValue(snapshot, key)}`);
 
-  if (hasProviderWithoutModel(snapshot)) {
-    p.log.warn(`${MODEL_REQUIRED} Jobs use the T3 Code project default until you set one.`);
-  }
-
   return snapshot;
-}
-
-function hasProviderWithoutModel(snapshot: Snapshot): boolean {
-  return (
-    keyState(snapshot, "provider").value !== undefined &&
-    keyState(snapshot, "model").value === undefined
-  );
 }
 
 async function saveEdit(
@@ -234,18 +201,7 @@ async function saveEdit(
   snapshot: Snapshot,
   key: Key,
 ): Promise<Snapshot> {
-  const value = await promptValue(snapshot, key);
-
-  if (
-    key === "provider" &&
-    value !== undefined &&
-    keyState(snapshot, "model").value === undefined
-  ) {
-    p.log.info(MODEL_REQUIRED);
-    await saveKey(client, scope, "model", await promptModel(undefined, { required: true }));
-  }
-
-  return saveKey(client, scope, key, value);
+  return saveKey(client, scope, key, await promptValue(snapshot, key));
 }
 
 function scopedKey(scope: Scope, key: string): Key {
