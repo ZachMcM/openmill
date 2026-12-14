@@ -53,7 +53,7 @@ export function writePromptOverride(
 
 export function writeSetupState(
   path: string,
-  fields: Pick<Config, "setupComplete" | "skills">,
+  fields: Pick<Config, "setupComplete">,
 ): Promise<Config> {
   return update(path, (stored) => {
     for (const [key, value] of Object.entries(fields)) {

@@ -10,7 +10,7 @@ thread to a draft PR.
 | ----------------- | ------------------ | ------------------------------------------------------------------------------------------ |
 | `packages/core`   | `@openmill/core`   | Pure logic: target parsing, DAG, state machine, scheduling, config, prompts, API, paths    |
 | `packages/db`     | `@openmill/db`     | `node:sqlite` (`DatabaseSync`) schema, `PRAGMA user_version` migrations, queries           |
-| `packages/assets` | `@openmill/assets` | Bundled `openmill-verify` skill (`skills/openmill-verify/SKILL.md`) and notification icon  |
+| `packages/assets` | `@openmill/assets` | Bundled notification icon                                                                  |
 | `apps/server`     | `@openmill/server` | Hono + SSE unix socket daemon, scheduler, T3 Code runner, `git`/`gh`, PR watcher, notifier |
 | `apps/cli`        | `openmill`         | Commander CLI, typed server client, SSE watch view, `install`, `update`, `uninstall`       |
 
@@ -59,7 +59,6 @@ Use `pnpm` across the workspace.
 - **Tests and CI.** Keep Vitest tests co-located (`*.test.ts`) and cross-platform (`node:path`,
   `os.tmpdir()`, since CI runs on Ubuntu). Write tests only for pure logic with non-obvious edge
   cases (`packages/core`, `versions.ts`, `pr-query.ts`), real SQLite migrations and round-trips
-  (`packages/db`), filesystem safety guards (`skills.ts`), and regressions for real bugs hit in
-  practice. Do not write mock-heavy unit tests for CLI wiring, thin process or shell wrappers, or
-  orchestration glue that mirror the implementation or assert mock calls; rely on the `verify`
-  skill and smoke tests for those.
+  (`packages/db`), and regressions for real bugs hit in practice. Do not write mock-heavy unit tests
+  for CLI wiring, thin process or shell wrappers, or orchestration glue that mirror the
+  implementation or assert mock calls; rely on the `verify` skill and smoke tests for those.

@@ -2,12 +2,10 @@ import { readlink, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import * as p from "@clack/prompts";
-import { SKILL_TARGETS, resolvePaths, type Paths } from "@openmill/core";
-import { readConfig } from "@openmill/server/config";
+import { resolvePaths, type Paths } from "@openmill/core";
 import { Command } from "commander";
 import pc from "picocolors";
 import { localClient, serverStatus, stopServer } from "../lib/connect.ts";
-import { uninstallVerifySkill } from "../lib/skills.ts";
 import { answer, handleCancel, step } from "../lib/ui.ts";
 import { isInside } from "../lib/versions.ts";
 
@@ -45,18 +43,6 @@ async function uninstall(options: UninstallOptions): Promise<void> {
       await stopServer(client);
     });
 
-    const { skills } = await readConfig(paths.config);
-
-    let conflicts: string[] = [];
-
-    await step("Removing the openmill-verify skill", async () => {
-      conflicts = await uninstallVerifySkill({ targets: skills?.targets ?? SKILL_TARGETS });
-    });
-
-    for (const path of conflicts) {
-      p.log.warn(`Kept ${path}: openmill didn't create it.`);
-    }
-
     await rm(paths.notifierApp, { recursive: true, force: true });
     await rm(paths.notifierAppHash, { force: true });
     await step("Removing the openmill launcher", async () => {
@@ -91,7 +77,7 @@ async function uninstall(options: UninstallOptions): Promise<void> {
 
 export function uninstallCommand(): Command {
   return new Command("uninstall")
-    .description("remove the openmill-verify skill, the notifier app, and the openmill launcher")
+    .description("remove the notifier app and the openmill launcher")
     .option("--purge", "also delete the openmill home directory", false)
     .option("-y, --yes", "don't ask before deleting", false)
     .action(uninstall);

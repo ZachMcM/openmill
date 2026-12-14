@@ -2,17 +2,8 @@ import { DEFAULT_PROMPTS, PROMPT_KINDS, type PromptKind } from "./prompts.ts";
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const PUSH_MODES = ["wait", "auto"] as const;
-export const SKILL_INSTALL_METHODS = ["symlink", "copy"] as const;
-export const SKILL_TARGETS = ["claude", "codex", "antigravity"] as const;
 
 export type PushMode = (typeof PUSH_MODES)[number];
-export type SkillInstallMethod = (typeof SKILL_INSTALL_METHODS)[number];
-export type SkillTarget = (typeof SKILL_TARGETS)[number];
-
-export interface SkillInstallConfig {
-  method: SkillInstallMethod;
-  targets: SkillTarget[];
-}
 
 export type PromptOverrides = Partial<Record<PromptKind, string>>;
 
@@ -34,7 +25,6 @@ export interface Config {
   review_push: PushMode;
   ci_push: PushMode;
   followup_attempts: number;
-  skills?: SkillInstallConfig;
   prompts?: PromptOverrides;
   repos?: Record<string, RepoConfig>;
 }
@@ -185,17 +175,6 @@ function parsePrompts(stored: unknown): PromptOverrides | undefined {
   return prompts;
 }
 
-function parseSkills(stored: unknown): SkillInstallConfig | undefined {
-  if (!isRecord(stored) || !Array.isArray(stored.targets)) {
-    return undefined;
-  }
-
-  const method = SKILL_INSTALL_METHODS.find((candidate) => candidate === stored.method);
-  const targets = SKILL_TARGETS.filter((target) => (stored.targets as unknown[]).includes(target));
-
-  return method ? { method, targets } : undefined;
-}
-
 function parseRepos(stored: unknown): Record<string, RepoConfig> | undefined {
   if (!isRecord(stored)) {
     return undefined;
@@ -228,7 +207,6 @@ export function resolveConfig(stored: unknown): Config {
 
   config.setupComplete =
     typeof stored.setupComplete === "boolean" ? stored.setupComplete : undefined;
-  config.skills = parseSkills(stored.skills);
   config.prompts = parsePrompts(stored.prompts);
   config.repos = parseRepos(stored.repos);
 
@@ -307,16 +285,6 @@ export const CONFIG_JSON_SCHEMA = {
     setupComplete: { type: "boolean", description: "Whether openmill install finished." },
     ...overridableProperties,
     notify_desktop: { type: "boolean", description: "Send desktop notifications." },
-    skills: {
-      type: "object",
-      description: "How openmill installed its skills.",
-      properties: {
-        method: { enum: SKILL_INSTALL_METHODS },
-        targets: { type: "array", items: { enum: SKILL_TARGETS }, uniqueItems: true },
-      },
-      required: ["method", "targets"],
-      additionalProperties: false,
-    },
     repos: {
       type: "object",
       description: "Overrides keyed by absolute repo path.",

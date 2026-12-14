@@ -38,12 +38,12 @@ To track prereleases (`-rc.<n>`), pass `--prerelease`:
 curl -fsSL https://raw.githubusercontent.com/ZachMcM/openmill/main/install.sh | sh -s -- --prerelease
 ```
 
-The first install runs `openmill install`, a setup wizard that configures job concurrency, installs
-the `openmill-verify` skill, and compiles the native macOS notification helper (`Openmill.app`).
-Provider, model, and effort defaults come from your T3 Code project settings and can be overridden
-per job on `openmill add`. Later installs and updates skip the wizard. Run
-`openmill install --reconfigure` to change those answers, `openmill update` to upgrade, and
-`openmill uninstall` to remove openmill.
+The first install runs `openmill install`, a setup wizard that configures job concurrency, lets you
+use the built-in workflow prompts or customize them, and compiles the native macOS notification
+helper (`Openmill.app`). Provider, model, and effort defaults come from your T3 Code project
+settings and can be overridden per job on `openmill add`. Later installs and updates skip the
+wizard. Run `openmill install --reconfigure` to change those answers, `openmill update` to upgrade,
+and `openmill uninstall` to remove openmill.
 
 See [Installation](docs/installation.md) for details.
 
@@ -82,9 +82,8 @@ openmill open eng-142
 openmill prune --dry-run
 ```
 
-Each job runs in its own git worktree and T3 Code thread. Before committing, the agent runs the
-`openmill-verify` skill, which spins up two parallel read-only subagents to check correctness and
-simplicity. The agent opens a draft PR and never marks it ready or merges it.
+Each job runs in its own git worktree and T3 Code thread. The agent implements the task, runs the
+repository's checks, and opens a draft PR without marking it ready or merging it.
 
 Once the draft PR is up, openmill polls GitHub with conditional ETag requests and batched
 GraphQL queries. If CI fails or a trusted reviewer leaves unresolved threads, openmill queues a
@@ -119,8 +118,8 @@ closed and cancelled jobs as long as nothing would be lost.
 - [Usage](docs/usage.md): queueing targets, stacked `--deps`, interactive mode, watching jobs, and
   customizing prompts
 - [CLI reference](docs/cli.md): every command, flag, and environment variable
-- [How it works](docs/how-it-works.md): T3 Code polling, the `openmill-verify` skill, ETag and GraphQL PR
-  watching, restacking, and job states
+- [How it works](docs/how-it-works.md): T3 Code polling, ETag and GraphQL PR watching, restacking,
+  and job states
 - [Configuration](docs/configuration.md): `~/.openmill/config.json`, JSON Schema autocomplete,
   per-repo overrides, and prompt templates
 - [Contributing](CONTRIBUTING.md): local development setup

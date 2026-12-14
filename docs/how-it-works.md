@@ -1,7 +1,7 @@
 # How it works
 
-How the openmill server runs jobs through T3 Code, checks diffs before committing, watches GitHub
-PRs, restacks dependent branches, and tracks job state.
+How the openmill server runs jobs through T3 Code, watches GitHub PRs, restacks dependent branches,
+and tracks job state.
 
 ## Server and storage
 
@@ -42,26 +42,6 @@ thread another turn on its own. Open the thread with `openmill open <id>` and an
 or ask it to open the PR. Once a draft PR exists on the branch, openmill picks it up and moves the
 job to `done`. A `needs_input` job doesn't count against `concurrency`.
 
-## Pre-commit verification (`openmill-verify` skill)
-
-openmill ships a single `openmill-verify` skill, installed by symlink or copy into your Claude,
-Codex, and Antigravity skill directories. There are no Claude or Codex plugins and no static
-subagent files. openmill marks every copy it writes with a `.openmill-managed` file and never
-replaces or deletes an `openmill-verify` folder it didn't create. See
-[Installation](./installation.md#first-run-wizard).
-
-Before committing, the default `feature` and `followup` prompts tell the agent to run the
-`openmill-verify` skill. The skill spins up two fresh-context, read-only subagents in parallel:
-
-1. **Correctness and regressions.** Checks behavior, edge cases, types, and potential regressions
-   strictly.
-2. **Simplicity, readability, and anti-patterns.** Checks clarity, scope, and maintainability
-   strictly.
-
-Each subagent returns `CONFIRMED`, `REFUTED`, or `INCONCLUSIVE`. If a code change is needed, both
-verifiers rerun after the fix. The agent commits only when repository checks pass and both
-verifiers return `CONFIRMED`.
-
 ## PR watching
 
 Once a job has an open draft PR, the PR watcher tracks it through three layers:
@@ -93,7 +73,7 @@ Whether a follow-up pushes automatically depends on [`review_push` and `ci_push`
   - Run `openmill requeue <id>` to let the agent push and post its replies.
   - Push the branch yourself, or reply in the T3 Code thread and have the agent push it. Once the
     thread is idle and the branch is pushed with a clean worktree, the job moves to `done`.
-- **`auto` (default for `ci_push`).** The agent pushes as soon as checks and `openmill-verify` pass.
+- **`auto` (default for `ci_push`).** The agent pushes as soon as checks pass.
 
 If [`followup_attempts`](./configuration.md) runs in a row (3 by default) fail to resolve the same
 threads or checks, the job moves to `needs_input` and notifies you.

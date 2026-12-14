@@ -4,7 +4,6 @@ import { readConfig } from "@openmill/server/config";
 import { Command } from "commander";
 import pc from "picocolors";
 import { localClient, serverStatus } from "../lib/connect.ts";
-import { targetSkillDir } from "../lib/skills.ts";
 import { hasCommand, run } from "../lib/system.ts";
 import { meetsNodeVersion, MIN_NODE_MAJOR } from "../lib/versions.ts";
 
@@ -119,47 +118,21 @@ function t3ProjectProblem(stderr: string, root: string): string {
   return stderr.trim().split("\n")[0] || "t3 thread list failed";
 }
 
-async function loadConfig(paths: Paths): Promise<{ config?: Config; checks: Check[] }> {
+async function loadConfig(paths: Paths): Promise<Check[]> {
   let config: Config;
 
   try {
     config = await readConfig(paths.config);
   } catch (error) {
-    return {
-      checks: [
-        { level: "fail", label: "config", detail: `${paths.config}: ${(error as Error).message}` },
-      ],
-    };
-  }
-
-  const checks: Check[] = [
-    config.setupComplete
-      ? { level: "pass", label: "config", detail: paths.config }
-      : { level: "warn", label: "config", detail: "setup isn't complete, run openmill install" },
-  ];
-
-  return { config, checks };
-}
-
-function checkSkill(config: Config | undefined): Check[] {
-  const targets = config?.skills?.targets ?? [];
-
-  if (targets.length === 0) {
     return [
-      { level: "warn", label: "openmill-verify skill", detail: "not installed for any agent" },
+      { level: "fail", label: "config", detail: `${paths.config}: ${(error as Error).message}` },
     ];
   }
 
-  const missing = targets.filter((target) => !existsSync(targetSkillDir(target)));
-
   return [
-    missing.length === 0
-      ? { level: "pass", label: "openmill-verify skill", detail: targets.join(", ") }
-      : {
-          level: "warn",
-          label: "openmill-verify skill",
-          detail: `missing for ${missing.join(", ")}, run openmill install`,
-        },
+    config.setupComplete
+      ? { level: "pass", label: "config", detail: paths.config }
+      : { level: "warn", label: "config", detail: "setup isn't complete, run openmill install" },
   ];
 }
 
@@ -202,14 +175,12 @@ function print({ level, label, detail }: Check): void {
 
 async function doctor(): Promise<void> {
   const paths = resolvePaths();
-  const { config, checks: configChecks } = await loadConfig(paths);
   const groups = await Promise.all([
     checkNode(),
     checkGit(),
     checkGh(),
     checkT3(),
-    configChecks,
-    checkSkill(config),
+    loadConfig(paths),
     checkMacosNotifier(paths),
     checkServer(paths),
   ]);

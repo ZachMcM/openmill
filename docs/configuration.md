@@ -20,10 +20,6 @@ Schema give autocomplete and inline validation automatically.
   "review_push": "wait",
   "ci_push": "auto",
   "followup_attempts": 3,
-  "skills": {
-    "method": "symlink",
-    "targets": ["claude", "codex", "antigravity"]
-  },
   "prompts": {
     "feature": "Follow the repo style guide and keep diffs minimal."
   },
@@ -45,18 +41,17 @@ Schema give autocomplete and inline validation automatically.
 
 ## Global keys
 
-| Key                 | Default | Meaning                                                                                                                           |
-| ------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `setupComplete`     | `false` | Set to `true` after `openmill install` completes so future updates skip the wizard                                                |
-| `concurrency`       | `2`     | Maximum jobs running at once. `needs_input` jobs don't count                                                                      |
-| `notify_desktop`    | `true`  | Enable native desktop notifications (`Openmill.app` on macOS, `notify-send` on Linux)                                             |
-| `trusted_bots`      | `[]`    | Bot GitHub logins whose reviews and comments trigger follow-ups                                                                   |
-| `review_push`       | `wait`  | `wait` or `auto` for pushes from review follow-ups and conflict reconciliation runs                                               |
-| `ci_push`           | `auto`  | `wait` or `auto` for pushes from CI follow-ups                                                                                    |
-| `followup_attempts` | `3`     | Consecutive follow-up or conflict runs on the same issue before moving to `needs_input`                                           |
-| `skills`            | object  | `openmill-verify` skill install settings: `method` (`"symlink"` or `"copy"`) and `targets` (`["claude", "codex", "antigravity"]`) |
-| `prompts`           | `{}`    | Global instruction overrides for `feature` and `followup` runs                                                                    |
-| `repos`             | `{}`    | Per-repo overrides keyed by absolute git repository root path                                                                     |
+| Key                 | Default | Meaning                                                                                 |
+| ------------------- | ------- | --------------------------------------------------------------------------------------- |
+| `setupComplete`     | `false` | Set to `true` after `openmill install` completes so future updates skip the wizard      |
+| `concurrency`       | `2`     | Maximum jobs running at once. `needs_input` jobs don't count                            |
+| `notify_desktop`    | `true`  | Enable native desktop notifications (`Openmill.app` on macOS, `notify-send` on Linux)   |
+| `trusted_bots`      | `[]`    | Bot GitHub logins whose reviews and comments trigger follow-ups                         |
+| `review_push`       | `wait`  | `wait` or `auto` for pushes from review follow-ups and conflict reconciliation runs     |
+| `ci_push`           | `auto`  | `wait` or `auto` for pushes from CI follow-ups                                          |
+| `followup_attempts` | `3`     | Consecutive follow-up or conflict runs on the same issue before moving to `needs_input` |
+| `prompts`           | `{}`    | Global instruction overrides for `feature` and `followup` runs                          |
+| `repos`             | `{}`    | Per-repo overrides keyed by absolute git repository root path                           |
 
 Provider, model, and effort defaults come from T3 Code's project settings rather than `config.json`.
 Override them for a single job with `--provider`, `--model`, and `--effort` on `openmill add`.

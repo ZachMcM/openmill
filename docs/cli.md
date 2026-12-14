@@ -126,7 +126,8 @@ picked back up when the server starts again.
 
 ### `openmill install`
 
-Run the setup wizard and install the `openmill-verify` skill and macOS `Openmill.app` helper.
+Run the setup wizard to configure concurrency, workflow prompts, and the macOS `Openmill.app`
+helper.
 
 | Flag            | Description                                              |
 | --------------- | -------------------------------------------------------- |
@@ -136,9 +137,8 @@ Run the setup wizard and install the `openmill-verify` skill and macOS `Openmill
 ### `openmill doctor`
 
 Check prerequisites and setup: Node version, `git`, the current repo's `origin` remote, `gh auth
-status`, `t3 --version`, `config.json`, the `openmill-verify` skill, `Openmill.app` on macOS, and
-whether the server is running. Prints the socket and log paths. Exits with code 1 if any check
-fails.
+status`, `t3 --version`, `config.json`, `Openmill.app` on macOS, and whether the server is running.
+Prints the socket and log paths. Exits with code 1 if any check fails.
 
 ### `openmill update`
 
@@ -152,8 +152,7 @@ Download and install a release through `install.sh`.
 
 ### `openmill uninstall`
 
-Stop the server and remove installed versions, CLI symlinks, `Openmill.app`, and `openmill-verify` skill
-links or copies.
+Stop the server and remove installed versions, CLI symlinks, and `Openmill.app`.
 
 | Flag        | Description                                                    |
 | ----------- | -------------------------------------------------------------- |

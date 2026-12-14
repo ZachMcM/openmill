@@ -8,5 +8,5 @@ export default defineConfig({
   target: "node24",
   format: "esm",
   deps: { alwaysBundle: [/^[^.]/], onlyBundle: false },
-  copy: [`${assets}/skills`, `${assets}/icon`, { from: "../../README.md", to: "." }],
+  copy: [`${assets}/icon`, { from: "../../README.md", to: "." }],
 });

@@ -2,19 +2,18 @@ import { mkdir } from "node:fs/promises";
 import * as p from "@clack/prompts";
 import { iconPath } from "@openmill/assets";
 import {
-  SKILL_INSTALL_METHODS,
-  SKILL_TARGETS,
+  DEFAULT_PROMPTS,
+  PROMPT_KINDS,
   resolvePaths,
   type Config,
   type Paths,
-  type SkillInstallConfig,
-  type SkillInstallMethod,
-  type SkillTarget,
+  type PromptKind,
 } from "@openmill/core";
 import {
   ensureConfigSchema,
   readConfig,
   writeConfigValue,
+  writePromptOverride,
   writeSetupState,
 } from "@openmill/server/config";
 import { Command } from "commander";
@@ -22,8 +21,8 @@ import pc from "picocolors";
 import pkg from "../../package.json" with { type: "json" };
 import { configValidator } from "../lib/config-prompts.ts";
 import { localClient, serverStatus, stopServer } from "../lib/connect.ts";
+import { editInEditor } from "../lib/editor.ts";
 import { ensureMacosNotifierApp } from "../lib/macos-notifier.ts";
-import { detectSkillTargets, installVerifySkill } from "../lib/skills.ts";
 import { hasCommand, run } from "../lib/system.ts";
 import { answer, handleCancel, step } from "../lib/ui.ts";
 import { meetsNodeVersion, MIN_NODE_MAJOR } from "../lib/versions.ts";
@@ -32,17 +31,6 @@ interface InstallOptions {
   yes: boolean;
   reconfigure: boolean;
 }
-
-const SKILL_TARGET_LABELS: Record<SkillTarget, string> = {
-  claude: "Claude (~/.claude/skills)",
-  codex: "Codex (~/.codex/skills)",
-  antigravity: "Antigravity (~/.gemini/config/skills)",
-};
-
-const SKILL_METHOD_LABELS: Record<SkillInstallMethod, { label: string; hint: string }> = {
-  symlink: { label: "Symlink", hint: "one copy in ~/.agents/skills, linked into each agent" },
-  copy: { label: "Copy", hint: "a separate copy in each agent's folder" },
-};
 
 async function checkPrerequisites(): Promise<void> {
   if (!meetsNodeVersion(process.versions.node)) {
@@ -66,7 +54,7 @@ async function checkPrerequisites(): Promise<void> {
   }
 }
 
-async function promptConfig(path: string, current: Config): Promise<SkillInstallConfig> {
+async function promptConfig(path: string, current: Config): Promise<void> {
   const concurrency = answer(
     await p.text({
       message: "How many jobs can run at once?",
@@ -74,42 +62,73 @@ async function promptConfig(path: string, current: Config): Promise<SkillInstall
       validate: configValidator("concurrency"),
     }),
   );
-  const method = answer(
+
+  const customKinds = PROMPT_KINDS.filter((kind) => current.prompts?.[kind] !== undefined);
+  const hasCustomPrompts = customKinds.length > 0;
+  const promptMode = answer(
     await p.select({
-      message: "How should openmill install its openmill-verify skill?",
-      options: SKILL_INSTALL_METHODS.map((value) => ({ value, ...SKILL_METHOD_LABELS[value] })),
-      initialValue: current.skills?.method ?? "symlink",
+      message: "Which workflow prompts should openmill use?",
+      options: [
+        {
+          value: "default",
+          label: "Default",
+          hint: "use openmill's built-in feature and followup instructions",
+        },
+        {
+          value: "custom",
+          label: "Custom",
+          hint: "customize feature or followup instructions in your editor",
+        },
+      ],
+      initialValue: hasCustomPrompts ? "custom" : "default",
     }),
   );
-  const targets = answer(
-    await p.multiselect({
-      message: "Which agents should get the openmill-verify skill?",
-      options: SKILL_TARGETS.map((value) => ({ value, label: SKILL_TARGET_LABELS[value] })),
-      initialValues: current.skills?.targets ?? detectSkillTargets(),
-      required: false,
-    }),
-  );
+
+  const promptUpdates = new Map<PromptKind, string | undefined>();
+
+  if (promptMode === "default") {
+    for (const kind of customKinds) {
+      promptUpdates.set(kind, undefined);
+    }
+  } else {
+    const selected = answer(
+      await p.multiselect({
+        message: "Which prompts do you want to customize?",
+        options: PROMPT_KINDS.map((kind) => ({
+          value: kind,
+          label: kind,
+          hint: current.prompts?.[kind] !== undefined ? "customized" : "default",
+        })),
+        initialValues: hasCustomPrompts ? customKinds : [...PROMPT_KINDS],
+        required: false,
+      }),
+    );
+
+    for (const kind of selected) {
+      p.log.step(`Opening ${kind} prompt in your editor...`);
+      const initial = current.prompts?.[kind] ?? DEFAULT_PROMPTS[kind];
+      const edited = await editInEditor(initial, `${kind}-prompt.md`);
+
+      if (edited === undefined) {
+        p.log.info(`No changes to ${kind} prompt.`);
+      } else {
+        promptUpdates.set(kind, edited);
+      }
+    }
+  }
 
   await writeConfigValue(path, "concurrency", Number(concurrency));
 
-  return { method, targets };
-}
+  for (const [kind, value] of promptUpdates) {
+    await writePromptOverride(path, kind, value);
 
-async function setUpSkill(skills: SkillInstallConfig | undefined): Promise<void> {
-  if (!skills || skills.targets.length === 0) {
-    return;
+    if (value !== undefined) {
+      p.log.success(`Saved custom ${kind} prompt.`);
+    }
   }
 
-  let conflicts: string[] = [];
-
-  await step("Installing the openmill-verify skill", async () => {
-    conflicts = (await installVerifySkill(skills)).conflicts;
-
-    return `${skills.method}: ${skills.targets.join(", ")}`;
-  });
-
-  for (const path of conflicts) {
-    p.log.warn(`Skipped ${path}: it exists and openmill didn't create it.`);
+  if (promptMode === "default" && hasCustomPrompts) {
+    p.log.info("Reset global prompt overrides to defaults.");
   }
 }
 
@@ -153,7 +172,7 @@ async function setUpMacosNotifier(paths: Paths): Promise<void> {
   }
 }
 
-async function stopStaleServer(): Promise<void> {
+async function stopStaleServer(reconfigured: boolean): Promise<void> {
   await step("Checking the server", async () => {
     const client = localClient();
     const status = await serverStatus(client);
@@ -162,13 +181,15 @@ async function stopStaleServer(): Promise<void> {
       return "not running";
     }
 
-    if (status.version === pkg.version) {
+    if (status.version === pkg.version && !reconfigured) {
       return "up to date";
     }
 
     await stopServer(client);
 
-    return `stopped ${status.version ?? "an old version"}`;
+    return status.version === pkg.version
+      ? "stopped to pick up new config"
+      : `stopped ${status.version ?? "an old version"}`;
   });
 }
 
@@ -187,19 +208,13 @@ async function install(options: InstallOptions): Promise<void> {
       (!config.setupComplete || options.reconfigure) &&
       !options.yes &&
       Boolean(process.stdin.isTTY);
-    let skills = config.skills;
 
     if (wizard) {
-      skills = await promptConfig(paths.config, config);
-      await writeSetupState(paths.config, { skills });
-    } else if (!config.setupComplete) {
-      skills = { method: "symlink", targets: detectSkillTargets() };
-      await writeSetupState(paths.config, { skills });
+      await promptConfig(paths.config, config);
     }
 
-    await setUpSkill(skills);
     await setUpMacosNotifier(paths);
-    await stopStaleServer();
+    await stopStaleServer(wizard);
     await writeSetupState(paths.config, { setupComplete: true });
 
     p.note("openmill add <url-or-file>\nopenmill watch\nopenmill open <id>", "Next steps");
@@ -211,7 +226,7 @@ async function install(options: InstallOptions): Promise<void> {
 
 export function installCommand(): Command {
   return new Command("install")
-    .description("check prerequisites, set up config, and install the openmill-verify skill")
+    .description("check prerequisites and set up openmill")
     .option("-y, --yes", "accept defaults without prompting", false)
     .option("--reconfigure", "run the setup wizard again", false)
     .action(install);

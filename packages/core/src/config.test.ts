@@ -45,11 +45,10 @@ describe("config", () => {
     });
   });
 
-  it("parses repos, prompts, and skills and drops invalid entries", () => {
+  it("parses repos and prompts and drops invalid entries", () => {
     const config = resolveConfig({
       $schema: "./config.schema.json",
       setupComplete: true,
-      skills: { method: "symlink", targets: ["claude", "vim"] },
       prompts: { feature: "Global feature.", followup: " ", other: "x" },
       repos: {
         "/work/app": {
@@ -64,7 +63,6 @@ describe("config", () => {
     });
 
     expect(config.setupComplete).toBe(true);
-    expect(config.skills).toEqual({ method: "symlink", targets: ["claude"] });
     expect(config.prompts).toEqual({ feature: "Global feature." });
     expect(config.repos).toEqual({
       "/work/app": {
@@ -121,7 +119,7 @@ describe("config", () => {
 
     expect(CONFIG_JSON_SCHEMA.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
     expect(Object.keys(properties)).toEqual(
-      expect.arrayContaining([...CONFIG_KEYS, "setupComplete", "skills", "prompts", "repos"]),
+      expect.arrayContaining([...CONFIG_KEYS, "setupComplete", "prompts", "repos"]),
     );
     expect(Object.keys(repoProperties)).toEqual(
       expect.arrayContaining([...REPO_CONFIG_KEYS, "prompts"]),

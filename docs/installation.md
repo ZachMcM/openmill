@@ -45,8 +45,8 @@ At the end, `install.sh` runs `openmill install`.
 On first install, `openmill install` runs an interactive wizard that configures:
 
 1. Maximum concurrent jobs (`concurrency`).
-2. Installation of the `openmill-verify` skill via symlink or copy into your Claude, Codex, and Antigravity
-   skill directories.
+2. Workflow prompts: keep the built-in `feature` and `followup` prompts or customize them in your
+   editor.
 3. On macOS, compilation and local ad-hoc signing of `~/.openmill/Openmill.app` for native desktop
    notifications.
 
@@ -60,13 +60,7 @@ To rerun the wizard at any time:
 openmill install --reconfigure
 ```
 
-Pass `--yes` to accept defaults without interactive prompts. Without the wizard, openmill installs
-the skill only for agents whose folder (`~/.claude`, `~/.codex`, or `~/.gemini`) already exists.
-
-openmill marks every skill copy it writes with a `.openmill-managed` file. Install, update, and
-uninstall never replace or delete an `openmill-verify` folder without that marker, or a symlink
-pointing somewhere other than `~/.agents/skills/openmill-verify`. They skip it with a warning
-instead.
+Pass `--yes` to accept defaults without interactive prompts.
 
 ## Native desktop notifications
 
@@ -94,9 +88,9 @@ openmill update --force
 ```
 
 `openmill update` fetches `install.sh` from GitHub Releases and runs it with the flags you passed.
-It keeps your `config.json`, skips the setup wizard when `setupComplete` is `true`, refreshes the
-`openmill-verify` skill and `Openmill.app` when their sources change, and stops a running server from an
-older version so the next command starts the new one.
+It keeps your `config.json`, skips the setup wizard when `setupComplete` is `true`, refreshes
+`Openmill.app` when its sources change, and stops a running server from an older version so the next
+command starts the new one.
 
 With `--prerelease`, openmill picks the highest semver tag across both stable releases and
 `-rc.<n>` prereleases.
@@ -112,11 +106,10 @@ openmill uninstall --purge
 openmill uninstall --purge --yes
 ```
 
-`openmill uninstall` stops the background server and removes installed versions, CLI symlinks,
-`~/.openmill/Openmill.app`, and the installed `openmill-verify` skill links or copies. It leaves
-your config and database under `~/.openmill` alone unless you pass `--purge`. `--purge` asks
-before deleting `~/.openmill`. Add `--yes` to skip the prompt (required when stdin isn't a
-terminal).
+`openmill uninstall` stops the background server and removes installed versions, CLI symlinks, and
+`~/.openmill/Openmill.app`. It leaves your config and database under `~/.openmill` alone unless you
+pass `--purge`. `--purge` asks before deleting `~/.openmill`. Add `--yes` to skip the prompt
+(required when stdin isn't a terminal).
 
 Next: [Usage](./usage.md), [CLI reference](./cli.md), [How it works](./how-it-works.md), or
 [Configuration](./configuration.md).
