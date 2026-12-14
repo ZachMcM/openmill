@@ -124,7 +124,6 @@ closed and cancelled jobs as long as nothing would be lost.
   per-repo overrides, and prompt templates
 - [Contributing](CONTRIBUTING.md): local development setup
 - [Security](SECURITY.md): reporting vulnerabilities and the trust model
-- [Changelog](CHANGELOG.md)
 
 ## License
 
