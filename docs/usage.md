@@ -5,13 +5,15 @@ and customize prompts.
 
 ## Queueing targets
 
-openmill doesn't use YAML frontmatter, read your markdown files itself, or call the Linear, Jira,
-or Notion APIs. Instead, `openmill add` drops the target path, URL, or inline prompt into a
-built-in prompt preamble and starts a T3 Code thread. The agent reads local files from disk and
-pulls tickets through the MCP servers you configured in T3 Code.
+openmill doesn't use YAML frontmatter, read your markdown files itself, or fetch issues from
+GitHub, Linear, Jira, or Notion. Instead, `openmill add` drops the target path, URL, or inline
+prompt into a built-in prompt preamble and starts a T3 Code thread. The agent reads local files
+from disk, reads GitHub issues with `gh`, and pulls Linear, Jira, and Notion tickets through the
+MCP servers you configured in T3 Code.
 
 | Target type    | Example                                                                              | Derived ID                 |
 | -------------- | ------------------------------------------------------------------------------------ | -------------------------- |
+| GitHub issue   | `openmill add https://github.com/acme/app/issues/123`                                | `gh-123`                   |
 | Linear issue   | `openmill add https://linear.app/acme/issue/ENG-142/oauth-login`                     | `eng-142`                  |
 | Jira issue     | `openmill add https://acme.atlassian.net/browse/PLAT-889`                            | `plat-889`                 |
 | Local markdown | `openmill add docs/auth.md`                                                          | `auth`                     |
@@ -21,9 +23,9 @@ pulls tickets through the MCP servers you configured in T3 Code.
 
 Pass `--id <name>` on any target to pick your own ID. If a derived ID collides with an unrelated
 job or a leftover local `openmill/<id>` branch, openmill appends `-2`, `-3`, and so on. IDs with
-a random suffix get a new suffix on collision. Adding the same local file or Linear or Jira issue
-reuses its existing job. For reused IDs and explicit `--id` values, unstarted jobs update in place
-and started jobs need `--force`.
+a random suffix get a new suffix on collision. Adding the same local file or GitHub, Linear, or Jira
+issue reuses its existing job. For reused IDs and explicit `--id` values, unstarted jobs update in
+place and started jobs need `--force`.
 
 You can override defaults for a single job with `--base`, `--provider`, `--model`, and `--effort`.
 Jobs without `--provider`, `--model`, or `--effort` use the T3 Code project's defaults. Because

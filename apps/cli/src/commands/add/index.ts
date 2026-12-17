@@ -88,9 +88,9 @@ async function addInteractively(options: AddOptions): Promise<void> {
 export function addCommand(): Command {
   return new Command("add")
     .description(
-      "queue a Linear/Jira/Notion URL, local file, inline prompt, or interactive session",
+      "queue a GitHub/Linear/Jira/Notion URL, local file, inline prompt, or interactive session",
     )
-    .argument("[target]", "Linear, Jira, or Notion URL, or a local file path")
+    .argument("[target]", "GitHub issue, Linear, Jira, or Notion URL, or a local file path")
     .option("--id <id>", "job ID (auto-derived if omitted)")
     .option(
       "--deps <ids>",

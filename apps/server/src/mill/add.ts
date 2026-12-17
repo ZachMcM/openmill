@@ -202,7 +202,8 @@ function derivedBase(target: AddRequest["target"]): string | undefined {
       return deriveFileId(target.path);
     case "linear":
     case "jira":
-    case "notion": {
+    case "notion":
+    case "github": {
       const parsed = parseTarget({ target: target.url });
 
       return parsed.ok ? parsed.value.id : undefined;
@@ -215,7 +216,12 @@ function matchingJobId(
   base: string | undefined,
   existing: ReadonlyMap<string, Job>,
 ): string | undefined {
-  if (target.kind !== "file" && target.kind !== "linear" && target.kind !== "jira") {
+  if (
+    target.kind !== "file" &&
+    target.kind !== "linear" &&
+    target.kind !== "jira" &&
+    target.kind !== "github"
+  ) {
     return undefined;
   }
 
@@ -248,21 +254,43 @@ function matchingJobId(
   return undefined;
 }
 
+function normalizeGitHubHost(host: string): string {
+  return host === "www.github.com" ? "github.com" : host;
+}
+
 function sameIssue(
   current: string,
-  target: { kind: "linear" | "jira"; url: string },
+  target: { kind: "linear" | "jira" | "github"; url: string },
   base: string | undefined,
 ): boolean {
   const parsed = parseTarget({ target: current });
   const currentUrl = URL.parse(current);
   const requestedUrl = URL.parse(target.url);
 
-  if (!base || !parsed.ok || parsed.value.id !== base || !currentUrl || !requestedUrl) {
+  if (
+    !base ||
+    !parsed.ok ||
+    parsed.value.target.kind !== target.kind ||
+    parsed.value.id !== base ||
+    !currentUrl ||
+    !requestedUrl
+  ) {
     return false;
   }
 
   if (target.kind === "linear") {
     return currentUrl.pathname.split("/issue/")[0] === requestedUrl.pathname.split("/issue/")[0];
+  }
+
+  if (target.kind === "github") {
+    const [, currentOwner, currentRepo] = currentUrl.pathname.split("/");
+    const [, requestedOwner, requestedRepo] = requestedUrl.pathname.split("/");
+
+    return (
+      normalizeGitHubHost(currentUrl.host) === normalizeGitHubHost(requestedUrl.host) &&
+      currentOwner?.toLowerCase() === requestedOwner?.toLowerCase() &&
+      currentRepo?.toLowerCase() === requestedRepo?.toLowerCase()
+    );
   }
 
   return currentUrl.host === requestedUrl.host;
@@ -311,6 +339,7 @@ function targetRef(target: AddRequest["target"]): string | null {
     case "linear":
     case "jira":
     case "notion":
+    case "github":
       return target.url;
     case "prompt":
       return target.text;

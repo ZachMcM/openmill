@@ -1,8 +1,8 @@
 # AGENTS.md
 
-openmill is a local job runner for coding agents, built on T3 Code. The CLI queues Linear, Jira, or Notion URLs,
-local markdown files, or inline prompts, and a background server drives each job through a T3 Code
-thread to a draft PR.
+openmill is a local job runner for coding agents, built on T3 Code. The CLI queues GitHub issue,
+Linear, Jira, or Notion URLs, local markdown files, or inline prompts, and a background server
+drives each job through a T3 Code thread to a draft PR.
 
 ## Layout
 

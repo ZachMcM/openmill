@@ -6,7 +6,7 @@ export interface ChecksRecord {
 
 export type RunKindRecord = "feature" | "followup" | "restack";
 
-export type TargetKindRecord = "file" | "linear" | "jira" | "notion" | "prompt" | "none";
+export type TargetKindRecord = "file" | "linear" | "jira" | "notion" | "github" | "prompt" | "none";
 
 export type GateRecord = "closed" | "open";
 

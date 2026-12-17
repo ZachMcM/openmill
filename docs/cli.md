@@ -6,8 +6,8 @@ Every `openmill` command, flag, and environment variable.
 
 ### `openmill add [target]`
 
-Queue a Linear URL, Jira URL, Notion URL, local markdown file, inline prompt, or interactive
-session.
+Queue a GitHub issue URL, Linear URL, Jira URL, Notion URL, local markdown file, inline prompt, or
+interactive session.
 
 | Flag                  | Description                                                                  |
 | --------------------- | ---------------------------------------------------------------------------- |

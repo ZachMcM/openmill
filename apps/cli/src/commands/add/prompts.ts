@@ -210,7 +210,7 @@ export async function promptAdd(
         {
           value: "target",
           label: "URL or file",
-          hint: "Linear, Jira, Notion URL, or local file path",
+          hint: "GitHub issue, Linear, Jira, Notion URL, or local file path",
         },
         { value: "prompt", label: "Inline prompt", hint: "short task description" },
         {

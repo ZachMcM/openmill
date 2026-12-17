@@ -179,6 +179,7 @@ function promptTarget(job: Job): PromptTarget | undefined {
     case "linear":
     case "jira":
     case "notion":
+    case "github":
       return { kind: job.targetKind, url: job.targetRef };
     case "prompt":
       return { kind: "prompt", text: job.targetRef };
