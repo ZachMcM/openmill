@@ -2,11 +2,11 @@ export const PROMPT_KINDS = ["feature", "followup"] as const;
 
 export type PromptKind = (typeof PROMPT_KINDS)[number];
 
-export const DEFAULT_FEATURE_PROMPT = `Implement the spec or task above and open it as a draft pull request.
+export const DEFAULT_FEATURE_PROMPT = `Implement the task above and open it as a draft pull request.
 
 1. Read the repository's guidance first: AGENTS.md, CLAUDE.md, and CONTRIBUTING.md wherever they exist. Follow it over these instructions when they disagree.
-2. Read the spec. Read a file from the local filesystem, read a GitHub issue with \`gh issue view\`, and read a Linear, Jira, or Notion link through the configured MCP server. Don't edit or commit design docs.
-3. Implement the change cleanly and keep it within the spec's scope.
+2. Inspect the codebase before making changes. When details are left open, choose a clean design that fits existing conventions.
+3. Implement the change cleanly and stay within scope.
 4. Run the repository's checks until they pass.
 5. Commit, push the branch, and open a draft PR against the PR base above. Never mark it ready for review, merge it, or deploy.
 
@@ -85,7 +85,10 @@ function context(target: PromptTarget | undefined, facts: Array<string | undefin
     case "prompt":
       return `${bullets(facts)}\n\nTask:\n\n${target.text.trim()}`;
     case "file":
-      return bullets([`Spec: the file at ${target.path}`, ...facts]);
+      return bullets([
+        `Spec: the file at \`${target.path}\`. Read it from the local filesystem. Don't edit or commit design docs.`,
+        ...facts,
+      ]);
     case "github":
       return bullets([
         `Spec: the GitHub issue at ${target.url}. Read it with \`gh issue view\`.`,
@@ -94,7 +97,10 @@ function context(target: PromptTarget | undefined, facts: Array<string | undefin
     case "linear":
     case "jira":
     case "notion":
-      return bullets([`Spec: the ${TICKET_LABELS[target.kind]} at ${target.url}`, ...facts]);
+      return bullets([
+        `Spec: the ${TICKET_LABELS[target.kind]} at ${target.url}. Read it through the configured MCP server.`,
+        ...facts,
+      ]);
   }
 }
 
@@ -168,9 +174,15 @@ export function buildInteractivePrompt({
   branch,
   prBaseBranch,
 }: InteractivePromptInput): string {
-  const instructions = target
-    ? "Read the repository's guidance and the spec, then wait for the user to tell you what to do. The user drives this session."
-    : "Read the repository's guidance, then wait for the user to tell you what to do. The user drives this session.";
+  let subject = "";
+
+  if (target?.kind === "prompt") {
+    subject = " and the task";
+  } else if (target) {
+    subject = " and the spec";
+  }
+
+  const instructions = `Read the repository's guidance${subject}, then wait for the user to tell you what to do. The user drives this session.`;
 
   return compose([
     ["Context", context(target, [inWorktree(branch), `PR base: \`${prBaseBranch}\``])],

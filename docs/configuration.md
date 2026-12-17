@@ -101,8 +101,8 @@ openmill prompt reset feature --repo .
 ```
 
 Prompt overrides only change the workflow instructions section. openmill always generates the
-context preamble (target path, URL, or inline prompt, branch name, base branch, and PR review/CI
-details) itself.
+context preamble itself, including target-specific read instructions for local files and tickets,
+the branch and base branch, and PR review or CI details.
 
 See [CLI reference](./cli.md), [Usage](./usage.md), [Installation](./installation.md), and
 [How it works](./how-it-works.md).
