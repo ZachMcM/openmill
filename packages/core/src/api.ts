@@ -32,7 +32,26 @@ export const addRequestSchema = suggestIdSchema.extend({
 
 export type AddRequest = z.infer<typeof addRequestSchema>;
 
+export const addBatchRequestSchema = z.object({
+  jobs: z.array(addRequestSchema).min(1, "batch must contain at least one job"),
+});
+
+export type AddBatchRequest = z.infer<typeof addBatchRequestSchema>;
+
 export type AddAction = "added" | "updated" | "requeued";
+
+export interface AddResult {
+  id: string;
+  action: AddAction;
+}
+
+export interface AddBatchJobResult extends AddResult {
+  dependsOn: string[];
+}
+
+export interface AddBatchResult {
+  jobs: AddBatchJobResult[];
+}
 
 export interface JobSummary {
   id: string;

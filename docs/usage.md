@@ -56,6 +56,49 @@ When `eng-140` merges, openmill rebases `eng-141` onto the base branch, force-pu
 and retargets `eng-141`'s PR. See [How it works](./how-it-works.md) for conflict handling and
 restacking details.
 
+### Batch and stack queueing
+
+Queue multiple jobs and their `deps` tree in one command with `--batch <path>`, or pass `--batch -`
+to read JSON from stdin:
+
+```sh
+openmill add --batch stack.json
+cat stack.json | openmill add --batch -
+```
+
+The JSON input can be an object with a `jobs` array and optional shared defaults, or a bare array of
+job objects:
+
+```json
+{
+  "base": "main",
+  "jobs": [
+    { "target": "https://linear.app/acme/issue/ENG-140/session-store" },
+    { "target": "https://linear.app/acme/issue/ENG-141/oauth-flow", "deps": ["eng-140"] },
+    { "target": "docs/login-ui.md", "deps": ["eng-141"] },
+    { "id": "rate-limit", "prompt": "Add rate limiting to POST /login", "deps": ["login-ui"] }
+  ]
+}
+```
+
+Each entry mirrors `openmill add`:
+
+- Target fields: `target` (GitHub, Linear, Jira, or Notion URL, or a local file path resolved
+  relative to the current working directory), `prompt`, and `interactive`.
+- Identity and graph fields: `id` (auto-derived if omitted) and `deps` (array of dependency job IDs;
+  entries can appear in any order and can depend on jobs already in openmill).
+- Optional overrides on either the top-level object or individual jobs: `repo`, `base`, `provider`,
+  `model`, `effort`, and `force`.
+
+CLI flags (`--repo`, `--base`, `--provider`, `--model`, `--effort`, `--force`) apply to the batch
+when a job does not set its own value, and override top-level JSON defaults. Passing `--force` on
+the CLI forces every job in the batch.
+
+openmill validates the JSON schema, unknown keys, target files, duplicate IDs, started-job
+conflicts, and the combined dependency DAG up front. If anything fails, it queues no jobs and leaves
+existing jobs unchanged. When validation passes, openmill writes the entire batch in one transaction
+and prints each job's action, ID, and dependencies.
+
 ## Interactive mode
 
 Pass `--interactive` when you want to drive the T3 Code session yourself. It derives an ID from any

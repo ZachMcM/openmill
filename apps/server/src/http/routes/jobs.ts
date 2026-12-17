@@ -1,4 +1,5 @@
 import {
+  addBatchRequestSchema,
   addRequestSchema,
   jobListQuerySchema,
   jobQuerySchema,
@@ -13,6 +14,9 @@ export function jobRoutes(mill: Mill) {
   return new Hono()
     .post("/", validate("json", addRequestSchema), async (c) =>
       c.json(await mill.add(c.req.valid("json"))),
+    )
+    .post("/batch", validate("json", addBatchRequestSchema), async (c) =>
+      c.json(await mill.addBatch(c.req.valid("json"))),
     )
     .post("/suggest-id", validate("json", suggestIdSchema), async (c) =>
       c.json({ id: await mill.suggestId(c.req.valid("json")) }),

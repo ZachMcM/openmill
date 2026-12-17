@@ -21,6 +21,17 @@ interactive session.
 | `--model <name>`      | Override the model for this job                                              |
 | `--effort <level>`    | Override the effort level for this job (requires `--provider` and `--model`) |
 | `--force`             | Replace an existing job with the same ID from scratch                        |
+| `--batch <path>`      | Queue multiple jobs and their `deps` from a JSON file, or `-` to read stdin  |
+
+`--batch` accepts either a JSON array of job objects or an object with a `jobs` array and optional
+defaults (`repo`, `base`, `provider`, `model`, `effort`, `force`). Each job object supports
+`target`, `prompt`, `id`, `deps`, `interactive`, `repo`, `base`, `provider`, `model`, `effort`, and
+`force`. CLI flags (`--repo`, `--base`, `--provider`, `--model`, `--effort`, `--force`) act as
+defaults for the batch; per-job JSON fields override them, except `--force`, which applies to every
+job in the batch. `--batch` cannot be combined with `[target]`, `--id`, `--deps`, `--prompt`, or
+`--interactive`. openmill validates the JSON schema, targets, conflicts, and dependency DAG up front
+and writes nothing if any check fails. See [Usage](./usage.md#batch-and-stack-queueing) for
+examples.
 
 ### `openmill ls`
 

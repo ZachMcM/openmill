@@ -68,6 +68,7 @@ openmill add https://linear.app/acme/issue/ENG-142/oauth-login
 openmill add https://acme.atlassian.net/browse/PLAT-889 --deps eng-142
 openmill add docs/auth.md
 openmill add -p "Add rate limiting to POST /login"
+openmill add --batch stack.json
 ```
 
 Every target type derives a job ID automatically (pass `--id <name>` to override it). Pass
