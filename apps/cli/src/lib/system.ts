@@ -49,3 +49,26 @@ export function runInherited(command: string, args: string[]): Promise<number> {
       .on("close", (code) => resolve(code ?? 1));
   });
 }
+
+export function openUrl(url: string): Promise<void> {
+  const parsed = new URL(url);
+
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(`refusing to open non-http URL: ${url}`);
+  }
+
+  const command = process.platform === "darwin" ? "open" : "xdg-open";
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, [parsed.toString()], { stdio: "ignore" });
+
+    child.once("error", (error) => reject(new Error(`${command} failed: ${error.message}`)));
+    child.once("exit", (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`${command} exited with code ${code ?? 1}`));
+      }
+    });
+  });
+}

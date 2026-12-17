@@ -1,7 +1,7 @@
 import { stripVTControlCharacters as visible } from "node:util";
 import pc from "picocolors";
 
-export function fitLastColumn(header: string[], rows: string[][]): string[][] {
+export function fitLastColumn(header: string[], rows: string[][], reserved = 0): string[][] {
   const columns = process.stdout.isTTY ? process.stdout.columns : undefined;
   const last = header.length - 1;
   const used = header
@@ -11,7 +11,7 @@ export function fitLastColumn(header: string[], rows: string[][]): string[][] {
         sum + Math.max(title.length, ...rows.map((row) => visible(row[column] ?? "").length)) + 2,
       0,
     );
-  const room = columns ? Math.max(columns - used, header[last]?.length ?? 0) : Infinity;
+  const room = columns ? Math.max(columns - used - reserved, header[last]?.length ?? 0) : Infinity;
 
   return rows.map((row) => {
     const text = (row[last] ?? "").replace(/\s+/g, " ").trim();

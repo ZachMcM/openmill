@@ -1,10 +1,16 @@
 import { basename } from "node:path";
 import * as p from "@clack/prompts";
-import { REQUEUEABLE_STATES, canTransition, type JobState, type JobSummary } from "@openmill/core";
+import type { JobSummary } from "@openmill/core";
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import { connect } from "./connect.ts";
-import { listQuery, type ListOptions } from "./jobs.ts";
+import {
+  isCancellableJob,
+  isOpenableJob,
+  isRequeueableJob,
+  listQuery,
+  type ListOptions,
+} from "./jobs.ts";
 import { age, answer, isInteractive, state } from "./ui.ts";
 
 type PickCommand = "show" | "open" | "cancel" | "requeue";
@@ -13,21 +19,6 @@ interface JobRef {
   id: string;
   repo: string;
   state?: string;
-}
-
-function isOpenableJob(job: JobSummary): boolean {
-  return job.threadId !== null;
-}
-
-function isCancellableJob(job: JobSummary): boolean {
-  return canTransition(job.state as JobState, "cancelled");
-}
-
-function isRequeueableJob(job: JobSummary): boolean {
-  return (
-    REQUEUEABLE_STATES.includes(job.state as JobState) &&
-    (job.state !== "needs_input" || job.prUrl !== null)
-  );
 }
 
 const EMPTY_MESSAGES: Record<PickCommand, string> = {

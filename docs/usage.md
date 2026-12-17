@@ -79,7 +79,7 @@ openmill ls                             # fast one-shot table of active jobs
 openmill ls --all                       # include merged, cancelled, and closed jobs
 openmill ls --since 2d --state failed   # failed jobs updated in the last 2 days
 openmill ls --repo .                    # jobs in the current git repo
-openmill watch                          # persistent live terminal view over SSE
+openmill watch                          # live interactive terminal view over SSE
 openmill show eng-142                   # worktree, branch, PR, and T3 thread details
 openmill open eng-142                   # open the job's T3 Code thread
 openmill cancel eng-142                 # cancel locally and print active T3 thread info
@@ -91,7 +91,9 @@ openmill prune --older-than 1w          # delete finished jobs untouched for a w
 Plain `openmill ls` hides `merged`, `cancelled`, and `closed` jobs and reports how many it hid.
 `openmill watch` accepts the same filter flags as `openmill ls`, subscribes to the server's SSE
 stream (`GET /events`) on the Unix socket, updates in place as jobs transition, and reconnects if
-the server restarts.
+the server restarts. In a terminal, move through jobs with `↑`/`↓` or `j`/`k`, then press `o` to
+open the T3 Code thread, `p` to open the PR, `r` to requeue or approve a push, `c` to cancel
+(with confirmation), or `q` to exit.
 
 `openmill cancel <id>` cancels the job in openmill and, if a T3 Code thread is still active, prints
 the thread info so you can stop or inspect it in T3 Code.

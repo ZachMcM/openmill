@@ -35,8 +35,23 @@ Print a fast, one-shot table of jobs. Hides `merged`, `cancelled`, and `closed` 
 
 ### `openmill watch`
 
-Open a persistent live terminal view streamed over SSE (`GET /events`) from the local server's Unix
-socket. Press `q` or `Ctrl-C` to exit.
+Stream jobs over SSE (`GET /events`) from the local server's Unix socket and update the table in
+place. Accepts the same filter flags as [`openmill ls`](#openmill-ls) (`-a, --all`, `--since`,
+`--state`, `--repo`).
+
+In an interactive terminal, select a job and run single-key actions without leaving watch:
+
+| Key                | Action                                                                     |
+| ------------------ | -------------------------------------------------------------------------- |
+| `↑` / `↓`, `j`/`k` | Move selection up or down                                                  |
+| `o`                | Open the selected job's T3 Code thread                                     |
+| `p`                | Open the selected job's pull request in your browser                       |
+| `r`                | Requeue a `failed` or `needs_input` job, or approve an `awaiting_push` job |
+| `c`                | Cancel the selected job (prompts `[y/N]` to confirm)                       |
+| `q`, `Ctrl-C`      | Exit                                                                       |
+
+When stdout or stdin is not a terminal, `openmill watch` prints updates without selection or key
+actions.
 
 ### `openmill show <id>`
 
