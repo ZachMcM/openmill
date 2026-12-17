@@ -1,10 +1,143 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_FEATURE_PROMPT,
   buildFeaturePrompt,
   buildFollowupPrompt,
   buildInteractivePrompt,
-  DEFAULT_FEATURE_PROMPT,
 } from "./prompts.ts";
+
+const base = {
+  branch: "openmill/example",
+  prBaseBranch: "main",
+};
+
+describe("buildFeaturePrompt", () => {
+  it("puts filesystem read rules in Context for file targets", () => {
+    const prompt = buildFeaturePrompt({
+      ...base,
+      target: { kind: "file", path: "/repo/docs/auth.md" },
+    });
+
+    expect(prompt).toContain(
+      "- Spec: the file at `/repo/docs/auth.md`. Read it from the local filesystem. Don't edit or commit design docs.",
+    );
+    expect(prompt).not.toMatch(/\bMCP\b/i);
+    expect(prompt).toContain(DEFAULT_FEATURE_PROMPT);
+  });
+
+  it.each([
+    ["linear", "Linear issue", "https://linear.app/acme/issue/ENG-142/oauth-login"],
+    ["jira", "Jira issue", "https://acme.atlassian.net/browse/PLAT-889"],
+    ["notion", "Notion page", "https://www.notion.so/acme/Auth-Spec-123"],
+  ] as const)("puts MCP read rules in Context for %s targets", (kind, label, url) => {
+    const prompt = buildFeaturePrompt({
+      ...base,
+      target: { kind, url },
+    });
+
+    expect(prompt).toContain(
+      `- Spec: the ${label} at ${url}. Read it through the configured MCP server.`,
+    );
+    expect(prompt).not.toMatch(/local filesystem|design docs/i);
+    expect(prompt).toContain(DEFAULT_FEATURE_PROMPT);
+  });
+
+  it("omits spec, design doc, and MCP wording for inline prompt targets", () => {
+    const prompt = buildFeaturePrompt({
+      ...base,
+      target: { kind: "prompt", text: "  Add a health check endpoint  " },
+    });
+
+    expect(prompt).toContain("\n\nTask:\n\nAdd a health check endpoint\n\n## Instructions");
+    expect(prompt).toContain(
+      "Inspect the codebase before making changes. When details are left open, choose a clean design that fits existing conventions.",
+    );
+    expect(prompt).not.toMatch(/\bspecs?\b|design docs|\bMCP\b/i);
+  });
+
+  it("keeps target fetch rules in Context when feature instructions are overridden", () => {
+    const prompt = buildFeaturePrompt({
+      ...base,
+      target: { kind: "linear", url: "https://linear.app/acme/issue/ENG-142" },
+      instructions: "Run pnpm check before committing.",
+    });
+
+    expect(prompt).toContain("Read it through the configured MCP server.");
+    expect(prompt).toContain("## Instructions\n\nRun pnpm check before committing.\n");
+  });
+});
+
+describe("buildInteractivePrompt", () => {
+  it("refers to the task and omits spec, design doc, and MCP wording for inline prompt targets", () => {
+    const prompt = buildInteractivePrompt({
+      ...base,
+      target: { kind: "prompt", text: "Investigate flaky tests" },
+    });
+
+    expect(prompt).toContain("\n\nTask:\n\nInvestigate flaky tests\n\n## Instructions");
+    expect(prompt).toContain(
+      "Read the repository's guidance and the task, then wait for the user to tell you what to do. The user drives this session.",
+    );
+    expect(prompt).not.toMatch(/\bspecs?\b|design docs|\bMCP\b/i);
+  });
+
+  it("refers to the spec and includes target fetch rules for file and ticket targets", () => {
+    const filePrompt = buildInteractivePrompt({
+      ...base,
+      target: { kind: "file", path: "/repo/docs/spec.md" },
+    });
+    const linearPrompt = buildInteractivePrompt({
+      ...base,
+      target: { kind: "linear", url: "https://linear.app/acme/issue/ENG-142" },
+    });
+
+    expect(filePrompt).toContain(
+      "- Spec: the file at `/repo/docs/spec.md`. Read it from the local filesystem. Don't edit or commit design docs.",
+    );
+    expect(filePrompt).toContain("Read the repository's guidance and the spec, then wait");
+
+    expect(linearPrompt).toContain(
+      "- Spec: the Linear issue at https://linear.app/acme/issue/ENG-142. Read it through the configured MCP server.",
+    );
+    expect(linearPrompt).toContain("Read the repository's guidance and the spec, then wait");
+  });
+
+  it("omits both spec and task when no target is given", () => {
+    const prompt = buildInteractivePrompt(base);
+
+    expect(prompt).toContain(
+      "Read the repository's guidance, then wait for the user to tell you what to do. The user drives this session.",
+    );
+    expect(prompt).not.toMatch(/\bspecs?\b|Task:|design docs|\bMCP\b/i);
+  });
+});
+
+describe("buildFollowupPrompt", () => {
+  it("keeps Context target-aware for file and inline prompt targets", () => {
+    const common = {
+      prUrl: "https://github.com/acme/repo/pull/42",
+      branch: base.branch,
+      threads: ["t1"],
+      checks: [],
+      push: false,
+    };
+
+    const filePrompt = buildFollowupPrompt({
+      ...common,
+      target: { kind: "file", path: "/repo/docs/spec.md" },
+    });
+    const promptTarget = buildFollowupPrompt({
+      ...common,
+      target: { kind: "prompt", text: "Add rate limiting" },
+    });
+
+    expect(filePrompt).toContain(
+      "Read it from the local filesystem. Don't edit or commit design docs.",
+    );
+    expect(promptTarget).toContain("\n\nTask:\n\nAdd rate limiting\n\n## Instructions");
+    expect(promptTarget).not.toMatch(/\bspecs?\b|design docs|\bMCP\b/i);
+  });
+});
 
 describe("GitHub issue prompts", () => {
   const target = {
@@ -24,7 +157,6 @@ describe("GitHub issue prompts", () => {
       "- Spec: the GitHub issue at https://github.com/owner/repo/issues/123. Read it with `gh issue view`.",
     );
     expect(prompt).toContain("Custom instructions.");
-    expect(DEFAULT_FEATURE_PROMPT).toContain("read a GitHub issue with `gh issue view`");
   });
 
   it("includes the gh issue view hint in interactive and follow-up prompts", () => {

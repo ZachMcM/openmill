@@ -111,8 +111,8 @@ openmill ignores bot reviewers such as Copilot or CodeRabbit until you add their
 
 openmill splits every run prompt into two parts:
 
-1. A built-in context preamble with the target path, URL, or prompt, plus branch and base branch
-   details (and PR threads or failing checks on follow-ups).
+1. A built-in context preamble with the target, target-specific read instructions for files and
+   tickets, branch and base branch details, and PR threads or failing checks on follow-ups.
 2. Configurable workflow instructions for `feature` and `followup` runs.
 
 Inspect and edit instructions globally or per repo:
