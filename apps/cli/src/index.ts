@@ -16,7 +16,7 @@ import { serverCommand } from "./commands/server.ts";
 import { showCommand } from "./commands/show.ts";
 import { uninstallCommand } from "./commands/uninstall.ts";
 import { updateCommand } from "./commands/update.ts";
-import { watchCommand } from "./commands/watch.ts";
+import { watchCommand } from "./commands/watch/index.ts";
 import { Cancelled, fail } from "./lib/ui.ts";
 
 const program = new Command()

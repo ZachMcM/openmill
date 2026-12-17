@@ -1,10 +1,13 @@
 import { resolve } from "node:path";
 import {
   JOB_STATES,
+  REQUEUEABLE_STATES,
+  canTransition,
   parseSince,
   type JobList,
   type JobListQuery,
   type JobState,
+  type JobSummary,
 } from "@openmill/core";
 import type { Command } from "commander";
 import pc from "picocolors";
@@ -25,6 +28,26 @@ export interface ListFlags {
   state?: string[];
   repo?: string;
   all?: boolean;
+}
+
+export interface FormatJobsOptions {
+  selectedIndex?: number;
+  window?: { start: number; end: number };
+}
+
+export function isOpenableJob(job: JobSummary): boolean {
+  return job.threadId !== null || job.threadLink !== null;
+}
+
+export function isCancellableJob(job: JobSummary): boolean {
+  return canTransition(job.state as JobState, "cancelled");
+}
+
+export function isRequeueableJob(job: JobSummary): boolean {
+  return (
+    REQUEUEABLE_STATES.includes(job.state as JobState) &&
+    (job.state !== "needs_input" || job.prUrl !== null)
+  );
 }
 
 function jobStateArg(value: string): JobState {
@@ -60,25 +83,56 @@ export function listQuery(options: ListOptions): JobListQuery {
   };
 }
 
-export function formatJobs({ jobs, hidden }: JobList): string {
-  const lines = [
-    jobs.length === 0
-      ? pc.dim("no matching jobs")
-      : table(
-          HEADER,
-          fitLastColumn(
-            HEADER,
-            jobs.map((job) => [
-              pc.bold(job.id),
-              state(job.state),
-              age(job.updatedAt),
-              pc.dim(job.threadId ?? ""),
-              job.prUrl ?? "",
-              job.reason ?? "",
-            ]),
-          ),
-        ),
-  ];
+function formatTable(jobs: readonly JobSummary[], options: FormatJobsOptions): string {
+  const { selectedIndex, window } = options;
+  const start = window?.start ?? 0;
+  const end = window?.end ?? jobs.length;
+  const visibleJobs = jobs.slice(start, end);
+  const selectable = selectedIndex !== undefined;
+  const rows = fitLastColumn(
+    HEADER,
+    visibleJobs.map((job, offset) => {
+      const selected = selectable && start + offset === selectedIndex;
+
+      return [
+        selected ? pc.cyan(pc.bold(job.id)) : pc.bold(job.id),
+        state(job.state),
+        age(job.updatedAt),
+        pc.dim(job.threadId ?? ""),
+        job.prUrl ?? "",
+        job.reason ?? "",
+      ];
+    }),
+    selectable ? 2 : 0,
+  );
+  const rendered = table(HEADER, rows);
+
+  if (!selectable) {
+    return rendered;
+  }
+
+  return rendered
+    .split("\n")
+    .map((line, index) => {
+      if (index === 0) {
+        return `  ${line}`;
+      }
+
+      const selected = start + index - 1 === selectedIndex;
+
+      return `${selected ? pc.cyan("❯") : " "} ${line}`;
+    })
+    .join("\n");
+}
+
+export function formatJobs({ jobs, hidden }: JobList, options: FormatJobsOptions = {}): string {
+  const lines = [jobs.length === 0 ? pc.dim("no matching jobs") : formatTable(jobs, options)];
+
+  if (options.window && (options.window.start > 0 || options.window.end < jobs.length)) {
+    lines.push(
+      pc.dim(`showing ${options.window.start + 1}-${options.window.end} of ${jobs.length}`),
+    );
+  }
 
   if (hidden > 0) {
     lines.push(pc.dim(`${hidden} finished ${hidden === 1 ? "job" : "jobs"} hidden (use --all)`));
