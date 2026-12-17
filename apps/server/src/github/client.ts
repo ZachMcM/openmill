@@ -1,9 +1,28 @@
 import { homedir } from "node:os";
-import { exec } from "../sys/exec.ts";
+import { z } from "zod";
+import { errorDetail, exec } from "../sys/exec.ts";
 import { pickDiscoveredPr, type DiscoveredPr, type ListedPr } from "./discover.ts";
+
+const viewedPrSchema = z.object({
+  url: z.string(),
+  number: z.number(),
+  state: z.enum(["OPEN", "CLOSED", "MERGED"]),
+  isDraft: z.boolean(),
+  headRefName: z.string(),
+  baseRefName: z.string(),
+  headRefOid: z.string(),
+  isCrossRepository: z.boolean(),
+});
+
+export type ViewedPr = z.infer<typeof viewedPrSchema>;
+
+const VIEW_PR_FIELDS =
+  "url,number,state,isDraft,headRefName,baseRefName,headRefOid,isCrossRepository";
 
 export interface GitHub {
   findPr(repo: string, branch: string, since: Date): Promise<DiscoveredPr | undefined>;
+  viewPr(repo: string, ref: string): Promise<ViewedPr>;
+  findOpenPr(repo: string, branch: string): Promise<ViewedPr | undefined>;
   graphql(
     repo: string,
     host: string,
@@ -27,12 +46,29 @@ export const ghCli: GitHub = {
         "--state",
         "all",
         "--json",
-        "url,state,isDraft,headRefOid,updatedAt",
+        "url,state,isDraft,headRefOid,baseRefName,updatedAt",
       ],
       repo,
     );
 
     return pickDiscoveredPr(JSON.parse(stdout) as ListedPr[], since);
+  },
+
+  async viewPr(repo, ref) {
+    const stdout = await exec("gh", ["pr", "view", ref, "--json", VIEW_PR_FIELDS], repo);
+
+    return viewedPrSchema.parse(JSON.parse(stdout) as unknown);
+  },
+
+  async findOpenPr(repo, branch) {
+    const stdout = await exec(
+      "gh",
+      ["pr", "list", "--head", branch, "--state", "open", "--json", VIEW_PR_FIELDS],
+      repo,
+    );
+    const prs = z.array(viewedPrSchema).parse(JSON.parse(stdout) as unknown);
+
+    return prs.find((pr) => !pr.isCrossRepository) ?? prs[0];
   },
 
   async graphql(repo, host, query, variables) {
@@ -46,10 +82,7 @@ export const ghCli: GitHub = {
       return JSON.parse(await exec("gh", args, repo));
     } catch (error) {
       // The default message repeats the whole query, which buries the reason in the log.
-      throw new Error(
-        `gh api graphql failed: ${(error as { detail?: string }).detail ?? String(error)}`,
-        { cause: error },
-      );
+      throw new Error(`gh api graphql failed: ${errorDetail(error)}`, { cause: error });
     }
   },
 

@@ -16,7 +16,7 @@ import {
   type NewRun,
   type Run,
 } from "@openmill/db";
-import { branchState, git, withRepoLock } from "../sys/git.ts";
+import { branchState, git, samePath, withRepoLock } from "../sys/git.ts";
 import type { DiscoveredPr } from "../github/discover.ts";
 import type { ThreadState } from "../runner/types.ts";
 import type { MillContext } from "./context.ts";
@@ -61,7 +61,7 @@ export async function applyThread(
 
   switch (job.state) {
     case "running":
-      if (run) {
+      if (run || job.prUrl !== null) {
         await onRunning(ctx, job, run, thread);
       }
 
@@ -98,7 +98,11 @@ function syncThread(ctx: MillContext, job: Job, thread: ThreadState): Job {
     fields.threadLink = thread.link;
   }
 
-  if (thread.worktreePath && thread.worktreePath !== job.worktreePath) {
+  if (
+    thread.worktreePath &&
+    thread.worktreePath !== job.worktreePath &&
+    !samePath(thread.worktreePath, job.repoPath)
+  ) {
     fields.worktreePath = thread.worktreePath;
   }
 
@@ -117,7 +121,11 @@ function busy(thread: ThreadState): boolean {
 }
 
 // T3 can report a thread idle for a moment after start or send, before the new run registers.
-function settled(run: Run, thread: ThreadState): boolean {
+function settled(run: Run | undefined, thread: ThreadState): boolean {
+  if (!run) {
+    return !busy(thread) && thread.pendingBackgroundTasks === 0;
+  }
+
   const registered = run.t3RunId !== null && thread.latestRunId === run.t3RunId;
   const elapsed = Date.now() - run.startedAt.getTime();
 
@@ -142,9 +150,14 @@ function syncRunId(ctx: MillContext, run: Run, thread: ThreadState): Run {
   return { ...run, t3RunId: thread.latestRunId };
 }
 
-async function onRunning(ctx: MillContext, job: Job, run: Run, thread: ThreadState): Promise<void> {
+async function onRunning(
+  ctx: MillContext,
+  job: Job,
+  run: Run | undefined,
+  thread: ThreadState,
+): Promise<void> {
   if (thread.pendingRequestCount > 0) {
-    if (thread.activeRunId !== null && thread.activeRunId !== run.t3RunId) {
+    if (run && thread.activeRunId !== null && thread.activeRunId !== run.t3RunId) {
       updateRun(ctx.db, run.id, { t3RunId: thread.activeRunId });
     }
 
@@ -157,10 +170,15 @@ async function onRunning(ctx: MillContext, job: Job, run: Run, thread: ThreadSta
     return;
   }
 
-  await finishRun(ctx, job, syncRunId(ctx, run, thread), thread);
+  await finishRun(ctx, job, run ? syncRunId(ctx, run, thread) : undefined, thread);
 }
 
-async function finishRun(ctx: MillContext, job: Job, run: Run, thread: ThreadState): Promise<void> {
+async function finishRun(
+  ctx: MillContext,
+  job: Job,
+  run: Run | undefined,
+  thread: ThreadState,
+): Promise<void> {
   if (thread.error || FAILED_STATUSES.includes(thread.status)) {
     fail(ctx, job.key, run, thread.error ?? `the T3 Code thread ${thread.status}`);
 
@@ -174,6 +192,10 @@ async function finishRun(ctx: MillContext, job: Job, run: Run, thread: ThreadSta
       waitForInput(ctx, job, run, EDIT_UNPUSHED_REASON);
     }
 
+    return;
+  }
+
+  if (!run) {
     return;
   }
 
@@ -265,10 +287,10 @@ async function onFailed(
   }
 
   const t3RunId = thread.activeRunId ?? thread.latestRunId;
-  let resumed: Run;
+  let resumed: Run | undefined;
 
-  if (job.prUrl !== null && run?.kind === "feature") {
-    if (t3RunId && t3RunId !== run.t3RunId) {
+  if (job.prUrl !== null && (run === undefined || run.kind === "feature")) {
+    if (run && t3RunId && t3RunId !== run.t3RunId) {
       updateRun(ctx.db, run.id, { t3RunId });
       resumed = { ...run, t3RunId };
     } else {
@@ -313,7 +335,15 @@ async function onNeedsInput(
     return;
   }
 
-  if (!inSession(job) || thread.pendingRequestCount > 0) {
+  if (!inSession(job)) {
+    if (!job.prUrl && !busy(thread) && thread.pendingRequestCount === 0) {
+      await adoptThreadPr(ctx, job, thread);
+    }
+
+    return;
+  }
+
+  if (thread.pendingRequestCount > 0) {
     return;
   }
 
@@ -364,7 +394,7 @@ async function adoptThreadPr(ctx: MillContext, job: Job, thread: ThreadState): P
   return pr !== undefined && (await adoptPr(ctx, job, pr));
 }
 
-function pauseForInput(ctx: MillContext, job: Job, run: Run, reason: string): boolean {
+function pauseForInput(ctx: MillContext, job: Job, run: Run | undefined, reason: string): boolean {
   if (
     !transition(ctx, job.key, {
       from: ["running"],
@@ -375,14 +405,14 @@ function pauseForInput(ctx: MillContext, job: Job, run: Run, reason: string): bo
     return false;
   }
 
-  if (!run.endedAt) {
+  if (run && !run.endedAt) {
     updateRun(ctx.db, run.id, { result: { status: "needs_input", reason } });
   }
 
   return true;
 }
 
-function waitForInput(ctx: MillContext, job: Job, run: Run, reason: string): void {
+function waitForInput(ctx: MillContext, job: Job, run: Run | undefined, reason: string): void {
   if (pauseForInput(ctx, job, run, reason)) {
     notify(ctx, job.key, "running", "needs_input", reason);
   }
@@ -391,7 +421,7 @@ function waitForInput(ctx: MillContext, job: Job, run: Run, reason: string): voi
 async function readOutcome<T extends string>(
   ctx: MillContext,
   job: Job,
-  run: Run,
+  run: Run | undefined,
   decide: (branch: BranchState) => T | "needs_input",
 ): Promise<T | "needs_input"> {
   try {
@@ -399,7 +429,7 @@ async function readOutcome<T extends string>(
       git(job.worktreePath, ["fetch", "origin", job.branchName]),
     ).catch((error: unknown) => ctx.log(`fetching ${job.branchName} failed: ${String(error)}`));
 
-    return decide(await branchState(job.worktreePath, job.branchName, run.startSha));
+    return decide(await branchState(job.worktreePath, job.branchName, run?.startSha ?? null));
   } catch (error) {
     ctx.log(`reading the branch of ${job.id} failed: ${String(error)}`);
 

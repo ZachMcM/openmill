@@ -3,6 +3,7 @@ import {
   diffObservation,
   isTrusted,
   observe,
+  parsePrUrl,
   resolveRepoConfig,
   stackedOn,
   type Config,
@@ -10,6 +11,7 @@ import {
   type PrAuthor,
   type PrEvent,
   type PrObservation,
+  type PrRef,
   type PrSnapshot,
   type PrState,
 } from "@openmill/core";
@@ -25,14 +27,7 @@ import {
 import { FastLane, type LaneTarget } from "./fast-lane.ts";
 import { DEFAULT_PAUSE, classifyError, ssoMessage } from "./limits.ts";
 import type { GitHub } from "./client.ts";
-import {
-  appendPage,
-  pageQuery,
-  parsePrUrl,
-  parseWatchResponse,
-  watchQuery,
-  type PrRef,
-} from "./pr-query.ts";
+import { appendPage, pageQuery, parseWatchResponse, watchQuery } from "./pr-query.ts";
 
 const LOW_BUDGET = 0.1;
 const SAFETY_NET_INTERVAL = 120_000;

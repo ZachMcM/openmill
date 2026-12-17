@@ -73,7 +73,9 @@ openmill add --batch stack.json
 
 Every target type derives a job ID automatically (pass `--id <name>` to override it). Pass
 `--interactive` when you want to drive the T3 Code thread yourself, then let openmill take over PR
-watching and downstream jobs once you open a draft PR.
+watching and downstream jobs once you open a draft PR. Already have an open PR or branch? Run
+`openmill adopt <pr-or-branch>` to bring it into the dependency tree, PR watcher, follow-ups, and
+restacking loop.
 
 Watch jobs from the terminal:
 

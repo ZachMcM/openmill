@@ -368,15 +368,10 @@ function planRepoBatch(
     const model = item.request.model ?? (action === "updated" ? job?.model : null) ?? null;
     const effort = item.request.effort ?? (action === "updated" ? job?.effort : null) ?? null;
 
-    if (provider !== null && model === null) {
-      throw new ApiError(400, formatError(item.index, id, "--provider requires --model"));
-    }
+    const overrideError = modelOverrideError(provider, model, effort);
 
-    if (effort !== null && (provider === null || model === null)) {
-      throw new ApiError(
-        400,
-        formatError(item.index, id, "--effort requires --provider and --model"),
-      );
+    if (overrideError) {
+      throw new ApiError(400, formatError(item.index, id, overrideError));
     }
 
     plans.push({
@@ -402,6 +397,22 @@ function planRepoBatch(
   }
 
   return { repoPath, existing, plans };
+}
+
+export function modelOverrideError(
+  provider: string | null,
+  model: string | null,
+  effort: string | null,
+): string | undefined {
+  if (provider !== null && model === null) {
+    return "--provider requires --model";
+  }
+
+  if (effort !== null && (provider === null || model === null)) {
+    return "--effort requires --provider and --model";
+  }
+
+  return undefined;
 }
 
 function jobFields(request: AddRequest) {

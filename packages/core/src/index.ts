@@ -1,3 +1,4 @@
+export * from "./adopt.ts";
 export * from "./api.ts";
 export * from "./batch.ts";
 export * from "./config.ts";

@@ -9,6 +9,8 @@ export const TARGET_KINDS = [
   "github",
   "prompt",
   "none",
+  "pr",
+  "branch",
 ] as const;
 
 export type TargetKind = (typeof TARGET_KINDS)[number];
@@ -190,6 +192,10 @@ export function fallbackIdPrefix(kind: TargetKind): string {
     case "jira":
     case "github":
       return "job";
+    case "pr":
+      return "pr";
+    case "branch":
+      return "branch";
   }
 }
 

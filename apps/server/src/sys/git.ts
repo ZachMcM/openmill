@@ -1,8 +1,13 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { BranchState } from "@openmill/core";
 import { exec } from "./exec.ts";
+
+interface WorktreeInfo {
+  path: string;
+  branch: string | null;
+}
 
 const repoLocks = new Map<string, Promise<unknown>>();
 
@@ -25,6 +30,73 @@ export async function gitRoot(dir: string): Promise<string> {
   return resolve(stdout.trim());
 }
 
+function parseWorktreeList(stdout: string): WorktreeInfo[] {
+  const entries: WorktreeInfo[] = [];
+  let current: WorktreeInfo | undefined;
+
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+
+    if (line === "") {
+      if (current) {
+        entries.push(current);
+        current = undefined;
+      }
+
+      continue;
+    }
+
+    if (line.startsWith("worktree ")) {
+      if (current) {
+        entries.push(current);
+      }
+
+      current = { path: resolve(line.slice("worktree ".length)), branch: null };
+    } else if (current && line.startsWith("branch refs/heads/")) {
+      current.branch = line.slice("branch refs/heads/".length);
+    }
+  }
+
+  if (current) {
+    entries.push(current);
+  }
+
+  return entries;
+}
+
+async function listWorktrees(repo: string): Promise<WorktreeInfo[]> {
+  return parseWorktreeList(await exec("git", ["worktree", "list", "--porcelain"], repo));
+}
+
+export async function findBranchWorktree(
+  repo: string,
+  branch: string,
+): Promise<string | undefined> {
+  const worktrees = await listWorktrees(repo);
+
+  return worktrees.find((entry) => entry.branch === branch)?.path;
+}
+
+export async function currentBranch(dir: string): Promise<string | undefined> {
+  try {
+    const branch = await git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+
+    return branch === "" ? undefined : branch;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function remoteOriginUrl(repo: string): Promise<string | undefined> {
+  try {
+    const url = await git(repo, ["remote", "get-url", "origin"]);
+
+    return url === "" ? undefined : url;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function fetchDefaultBranch(repo: string): Promise<string> {
   await exec("git", ["fetch", "origin"], repo);
 
@@ -38,9 +110,19 @@ export async function fetchDefaultBranch(repo: string): Promise<string> {
   return match[1];
 }
 
-async function branchExists(repo: string, branch: string): Promise<boolean> {
+export async function branchExists(repo: string, branch: string): Promise<boolean> {
   try {
     await exec("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repo);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function remoteBranchExists(repo: string, branch: string): Promise<boolean> {
+  try {
+    await exec("git", ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`], repo);
 
     return true;
   } catch {
@@ -69,14 +151,36 @@ export async function ensureWorktree(
   await exec("git", ["worktree", "prune"], repo);
 
   if (await branchExists(repo, branch)) {
+    const checkedOut = await findBranchWorktree(repo, branch);
+
+    if (checkedOut) {
+      throw new Error(
+        `${branch} is checked out at ${checkedOut}; switch branches there so openmill can open a worktree for it`,
+      );
+    }
+
     await exec("git", ["worktree", "add", path, branch], repo);
   } else {
     await exec("git", ["worktree", "add", "--no-track", path, "-b", branch, start], repo);
   }
 }
 
+export function samePath(a: string, b: string): boolean {
+  return canonicalPath(a) === canonicalPath(b);
+}
+
+function canonicalPath(path: string): string {
+  const resolved = resolve(path);
+
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
 export async function removeWorktree(repo: string, path: string, branch: string): Promise<void> {
-  if (existsSync(path)) {
+  if (!samePath(path, repo) && existsSync(path)) {
     await exec("git", ["worktree", "remove", "--force", path], repo);
   }
 
@@ -93,6 +197,16 @@ export async function removalRisk(
   branch: string,
   pushedSha: string | undefined,
 ): Promise<string | undefined> {
+  if (samePath(path, repo)) {
+    return "the worktree is the main repository";
+  }
+
+  const checkedOut = await findBranchWorktree(repo, branch).catch(() => undefined);
+
+  if (checkedOut && !samePath(checkedOut, path)) {
+    return `${branch} is checked out in ${checkedOut}`;
+  }
+
   const tips: string[] = [];
 
   if (existsSync(path)) {
@@ -124,21 +238,73 @@ export async function removalRisk(
   return count === "0" ? undefined : `${branch} or its worktree has ${count} commits not on origin`;
 }
 
+export async function fetchOriginHead(repoPath: string, branchName: string): Promise<string> {
+  await git(repoPath, ["fetch", "origin"]);
+
+  return git(repoPath, ["rev-parse", `origin/${branchName}`]);
+}
+
 export async function fetchBranch(job: {
   repoPath: string;
   worktreePath: string;
   branchName: string;
-  baseBranch: string | null;
 }): Promise<string> {
-  await ensureWorktree(
-    job.repoPath,
-    job.worktreePath,
-    job.branchName,
-    job.baseBranch ?? job.branchName,
-  );
-  await git(job.worktreePath, ["fetch", "origin"]);
+  const head = await fetchOriginHead(job.repoPath, job.branchName);
 
-  return git(job.worktreePath, ["rev-parse", `origin/${job.branchName}`]);
+  await ensureWorktree(job.repoPath, job.worktreePath, job.branchName, `origin/${job.branchName}`);
+
+  return head;
+}
+
+function isInsideDir(parent: string, child: string): boolean {
+  const rel = relative(canonicalPath(parent), canonicalPath(child));
+
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+// Clears an openmill-owned temporary worktree or clean local ref so T3 Code can check out the branch.
+export async function prepareBranchForNewThread(
+  repo: string,
+  branch: string,
+  worktreesDir: string,
+): Promise<void> {
+  await fetchOriginHead(repo, branch);
+
+  const checkedOut = await findBranchWorktree(repo, branch);
+
+  if (checkedOut) {
+    if (!isInsideDir(worktreesDir, checkedOut)) {
+      throw new Error(
+        `${branch} is checked out at ${checkedOut}; switch branches there so T3 Code can open a worktree for it`,
+      );
+    }
+
+    const risk = await removalRisk(repo, checkedOut, branch, undefined);
+
+    if (risk) {
+      throw new Error(risk);
+    }
+
+    await removeWorktree(repo, checkedOut, branch);
+
+    return;
+  }
+
+  if (await branchExists(repo, branch)) {
+    const count = await git(repo, [
+      "rev-list",
+      "--count",
+      `refs/heads/${branch}`,
+      "--not",
+      "--remotes=origin",
+    ]);
+
+    if (count !== "0") {
+      throw new Error(`${branch} has ${count} local commits not on origin`);
+    }
+
+    await exec("git", ["branch", "-D", branch], repo);
+  }
 }
 
 export async function fastForward(

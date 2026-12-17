@@ -1,17 +1,16 @@
 import { resolve } from "node:path";
 import * as p from "@clack/prompts";
-import {
-  fallbackIdPrefix,
-  parseEffort,
-  parseModel,
-  parseProvider,
-  type ParsedValue,
-} from "@openmill/core";
+import { fallbackIdPrefix, parseEffort, parseModel, parseProvider } from "@openmill/core";
 import { ApiClientError, type Client } from "@openmill/server/client";
-import { Command, InvalidArgumentError } from "commander";
+import { Command } from "commander";
 import pc from "picocolors";
 import { connect } from "../../lib/connect.ts";
-import { resolveTargetInput, type ResolvedTargetInput } from "../../lib/target.ts";
+import {
+  collectOption,
+  parseOption,
+  resolveTargetInput,
+  type ResolvedTargetInput,
+} from "../../lib/target.ts";
 import { answer, Cancelled, isInteractive, spin } from "../../lib/ui.ts";
 import { addBatchFromInput } from "./batch.ts";
 import { promptAdd, type AddOptions } from "./prompts.ts";
@@ -33,22 +32,6 @@ Batch JSON example:
     ]
   }
 `;
-
-function collectOption(value: string, previous: string[]): string[] {
-  return [...previous, value];
-}
-
-function option<T>(parse: (value: string) => ParsedValue<T>) {
-  return (value: string): T => {
-    const parsed = parse(value);
-
-    if (!parsed.ok) {
-      throw new InvalidArgumentError(parsed.error);
-    }
-
-    return parsed.value;
-  };
-}
 
 async function fetchActiveJobs(client: Client, repo: string) {
   const { jobs } = await client.jobs.list({ repo: resolve(repo) });
@@ -128,13 +111,13 @@ export function addCommand(): Command {
     .option(
       "--provider <name>",
       "T3 Code provider for this job (requires --model)",
-      option(parseProvider),
+      parseOption(parseProvider),
     )
-    .option("--model <name>", "model for this job", option(parseModel))
+    .option("--model <name>", "model for this job", parseOption(parseModel))
     .option(
       "--effort <level>",
       "effort for this job (requires --provider and --model)",
-      option(parseEffort),
+      parseOption(parseEffort),
     )
     .option("--force", "re-queue a job that already started", false)
     .option("--batch <path>", "queue multiple jobs from a JSON file, or - to read stdin")

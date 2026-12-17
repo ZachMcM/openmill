@@ -1,8 +1,7 @@
-import { fastLaneInterval } from "@openmill/core";
+import { fastLaneInterval, type PrRef } from "@openmill/core";
 import type { Job } from "@openmill/db";
 import { z } from "zod";
 import { classifyResponse, ssoMessage } from "./limits.ts";
-import type { PrRef } from "./pr-query.ts";
 
 const REQUEST_TIMEOUT = 5_000;
 const CONCURRENCY = 8;

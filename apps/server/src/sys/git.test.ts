@@ -1,9 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { removalRisk } from "./git.ts";
+import {
+  branchExists,
+  fetchBranch,
+  findBranchWorktree,
+  prepareBranchForNewThread,
+  removalRisk,
+} from "./git.ts";
 
 function run(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -65,5 +71,72 @@ describe("removalRisk", () => {
     const head = commit(worktree, "squashed");
 
     expect(await removalRisk(repo, worktree, branch, head)).toBeUndefined();
+  });
+
+  it("refuses to treat the main repo as a removable worktree or delete a branch checked out elsewhere", async () => {
+    expect(await removalRisk(repo, repo, "main", undefined)).toMatch(/main repository/);
+    expect(await removalRisk(repo, join(root, "other-wt"), branch, undefined)).toMatch(
+      /checked out in/,
+    );
+  });
+
+  it("finds the worktree a branch is checked out in", async () => {
+    expect(realpathSync((await findBranchWorktree(repo, branch)) as string)).toBe(
+      realpathSync(worktree),
+    );
+  });
+
+  it("checks out a remote-only branch at origin/<branch> in fetchBranch", async () => {
+    const remoteBranch = "feat/adopted";
+    const remoteWt = join(root, "adopted-wt");
+
+    run(repo, "checkout", "-q", "-b", remoteBranch);
+
+    const tip = commit(repo, "adopted");
+
+    run(repo, "push", "-q", "origin", remoteBranch);
+    run(repo, "checkout", "-q", "main");
+    run(repo, "branch", "-D", remoteBranch);
+    commit(repo, "main-ahead");
+    run(repo, "push", "-q", "origin", "main");
+
+    const head = await fetchBranch({
+      repoPath: repo,
+      worktreePath: remoteWt,
+      branchName: remoteBranch,
+    });
+
+    expect(head).toBe(tip);
+    expect(run(remoteWt, "rev-parse", "HEAD")).toBe(tip);
+  });
+
+  it("prepares a clean local branch or openmill-owned worktree for a new T3 thread", async () => {
+    const ownedDir = join(root, "openmill-worktrees");
+    const ownedWt = join(ownedDir, "job");
+    const adoptedBranch = "feat/clean";
+
+    run(repo, "worktree", "add", "-q", "-b", adoptedBranch, ownedWt, "main");
+    commit(ownedWt, "published");
+    run(ownedWt, "push", "-q", "origin", adoptedBranch);
+
+    await prepareBranchForNewThread(repo, adoptedBranch, ownedDir);
+    expect(existsSync(ownedWt)).toBe(false);
+    expect(await branchExists(repo, adoptedBranch)).toBe(false);
+
+    // Refuses to touch a worktree outside openmill's worktrees directory.
+    run(worktree, "push", "-q", "origin", branch);
+    await expect(prepareBranchForNewThread(repo, branch, ownedDir)).rejects.toThrow(
+      /checked out at/,
+    );
+
+    // Refuses to drop a local branch with unpushed commits.
+    run(repo, "checkout", "-q", "-b", "feat/unpushed");
+    commit(repo, "local-only");
+    run(repo, "checkout", "-q", "main");
+    run(repo, "push", "-q", "origin", "main:refs/heads/feat/unpushed");
+
+    await expect(prepareBranchForNewThread(repo, "feat/unpushed", ownedDir)).rejects.toThrow(
+      /1 local commits not on origin/,
+    );
   });
 });

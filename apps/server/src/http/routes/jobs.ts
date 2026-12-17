@@ -1,6 +1,7 @@
 import {
   addBatchRequestSchema,
   addRequestSchema,
+  adoptRequestSchema,
   jobListQuerySchema,
   jobQuerySchema,
   pruneRequestSchema,
@@ -17,6 +18,9 @@ export function jobRoutes(mill: Mill) {
     )
     .post("/batch", validate("json", addBatchRequestSchema), async (c) =>
       c.json(await mill.addBatch(c.req.valid("json"))),
+    )
+    .post("/adopt", validate("json", adoptRequestSchema), async (c) =>
+      c.json(await mill.adopt(c.req.valid("json"))),
     )
     .post("/suggest-id", validate("json", suggestIdSchema), async (c) =>
       c.json({ id: await mill.suggestId(c.req.valid("json")) }),

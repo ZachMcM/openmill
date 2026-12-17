@@ -53,6 +53,29 @@ export interface AddBatchResult {
   jobs: AddBatchJobResult[];
 }
 
+export const adoptRequestSchema = z.object({
+  repo: z.string().min(1),
+  target: z.string().min(1).optional(),
+  id: z.string().min(1).optional(),
+  dependsOn: z.array(z.string().min(1)).default([]),
+  base: z.string().min(1).optional(),
+  provider: z.string().min(1).optional(),
+  model: z.string().min(1).optional(),
+  effort: z.string().min(1).optional(),
+});
+
+export type AdoptRequest = z.infer<typeof adoptRequestSchema>;
+
+export interface AdoptResult {
+  id: string;
+  state: JobState;
+  branch: string;
+  prBaseBranch: string;
+  prUrl: string | null;
+  dependsOn: string[];
+  threadId: string | null;
+}
+
 export interface JobSummary {
   id: string;
   repo: string;

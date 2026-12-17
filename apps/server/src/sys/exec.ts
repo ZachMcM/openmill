@@ -38,3 +38,7 @@ export function exec(
     }
   });
 }
+
+export function errorDetail(error: unknown): string {
+  return (error as { detail?: string }).detail ?? String(error);
+}

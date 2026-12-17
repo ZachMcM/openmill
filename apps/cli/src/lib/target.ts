@@ -1,6 +1,13 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseTarget, validateJobId, type IdSource, type JobTarget } from "@openmill/core";
+import {
+  parseTarget,
+  validateJobId,
+  type IdSource,
+  type JobTarget,
+  type ParsedValue,
+} from "@openmill/core";
+import { InvalidArgumentError } from "commander";
 
 export interface TargetInputOptions {
   id?: string;
@@ -17,7 +24,23 @@ export interface ResolvedTargetInput {
   interactive: boolean;
 }
 
-function parseDeps(raw: string[] | undefined): string[] {
+export function collectOption(value: string, previous: string[]): string[] {
+  return [...previous, value];
+}
+
+export function parseOption<T>(parse: (value: string) => ParsedValue<T>) {
+  return (value: string): T => {
+    const parsed = parse(value);
+
+    if (!parsed.ok) {
+      throw new InvalidArgumentError(parsed.error);
+    }
+
+    return parsed.value;
+  };
+}
+
+export function parseDeps(raw: string[] | undefined): string[] {
   if (!raw) {
     return [];
   }

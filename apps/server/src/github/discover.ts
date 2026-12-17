@@ -5,6 +5,7 @@ export interface ListedPr {
   state: PrState;
   isDraft: boolean;
   headRefOid?: string;
+  baseRefName?: string;
   updatedAt: string;
 }
 
@@ -12,6 +13,7 @@ export interface DiscoveredPr {
   url: string;
   state: PrState;
   headSha?: string;
+  baseRefName?: string;
 }
 
 const newestFirst = (a: ListedPr, b: ListedPr) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
@@ -27,5 +29,12 @@ export function pickDiscoveredPr(prs: ListedPr[], since: Date): DiscoveredPr | u
       .toSorted(newestFirst);
   const pr = open[0] ?? ended("MERGED")[0] ?? ended("CLOSED")[0];
 
-  return pr && { url: pr.url, state: pr.state, headSha: pr.headRefOid };
+  return (
+    pr && {
+      url: pr.url,
+      state: pr.state,
+      headSha: pr.headRefOid,
+      baseRefName: pr.baseRefName,
+    }
+  );
 }

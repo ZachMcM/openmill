@@ -49,6 +49,10 @@ function createRepo(): string {
 function makeContext(onSchedule = () => {}): MillContext {
   const github: GitHub = {
     findPr: async () => undefined,
+    findOpenPr: async () => undefined,
+    viewPr: async () => {
+      throw new Error("unexpected viewPr");
+    },
     graphql: async () => {
       throw new Error("unexpected graphql");
     },

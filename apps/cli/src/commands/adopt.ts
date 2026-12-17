@@ -1,0 +1,95 @@
+import { resolve } from "node:path";
+import {
+  parseAdoptTarget,
+  parseEffort,
+  parseModel,
+  parseProvider,
+  validateJobId,
+} from "@openmill/core";
+import { Command } from "commander";
+import pc from "picocolors";
+import { connect } from "../lib/connect.ts";
+import { collectOption, parseDeps, parseOption } from "../lib/target.ts";
+import { spin, state } from "../lib/ui.ts";
+
+interface AdoptOptions {
+  id?: string;
+  deps: string[];
+  repo?: string;
+  base?: string;
+  provider?: string;
+  model?: string;
+  effort?: string;
+}
+
+export function adoptCommand(): Command {
+  return new Command("adopt")
+    .description("adopt an existing open GitHub PR or branch into openmill")
+    .argument("[target]", "GitHub PR URL, PR number, or branch name (default: current branch)")
+    .option("--id <id>", "job ID (auto-derived from the branch or PR if omitted)")
+    .option(
+      "--deps <ids>",
+      "dependency job IDs to stack on top of (comma-separated or repeated)",
+      collectOption,
+      [],
+    )
+    .option("--repo <path>", "target repo (default: the git root of the current directory)")
+    .option("--base <branch>", "base branch when adopting a branch with no open PR and no --deps")
+    .option(
+      "--provider <name>",
+      "T3 Code provider for follow-ups and restacks (requires --model)",
+      parseOption(parseProvider),
+    )
+    .option("--model <name>", "model for follow-ups and restacks", parseOption(parseModel))
+    .option(
+      "--effort <level>",
+      "effort for follow-ups and restacks (requires --provider and --model)",
+      parseOption(parseEffort),
+    )
+    .action(async (target: string | undefined, options: AdoptOptions) => {
+      if (target !== undefined) {
+        const parsed = parseAdoptTarget(target);
+
+        if (!parsed.ok) {
+          throw new Error(parsed.error);
+        }
+      }
+
+      let id: string | undefined;
+
+      if (options.id !== undefined) {
+        const valid = validateJobId(options.id);
+
+        if (!valid.ok) {
+          throw new Error(valid.error);
+        }
+
+        id = valid.value;
+      }
+
+      const dependsOn = parseDeps(options.deps);
+      const client = await connect();
+      const label = target ?? "current branch";
+      const job = await spin(`adopting ${label}`, () =>
+        client.jobs.adopt({
+          repo: resolve(options.repo ?? process.cwd()),
+          target,
+          id,
+          dependsOn,
+          base: options.base,
+          provider: options.provider,
+          model: options.model,
+          effort: options.effort,
+        }),
+      );
+      const details = [
+        `${job.branch} -> ${job.prBaseBranch}`,
+        job.prUrl ?? "waiting for an open PR",
+        job.dependsOn.length > 0 ? `deps: ${job.dependsOn.join(", ")}` : undefined,
+      ].filter((part): part is string => part !== undefined);
+
+      console.log(
+        `${pc.green("adopted")} ${pc.bold(job.id)} ${state(job.state)} ${pc.dim(`(${details.join(", ")})`)}`,
+      );
+    });
+}
