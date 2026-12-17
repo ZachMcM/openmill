@@ -103,6 +103,13 @@ export async function adoptPr(ctx: MillContext, job: Job, pr: DiscoveredPr): Pro
       endRun(ctx, run, { status: "done" });
     }
 
+    if (pr.baseRefName && pr.baseRefName !== job.prBaseBranch) {
+      updateJob(ctx.db, job.key, {
+        baseBranch: `origin/${pr.baseRefName}`,
+        prBaseBranch: pr.baseRefName,
+      });
+    }
+
     return finish(ctx, job.key, pr.url);
   }
 

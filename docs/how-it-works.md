@@ -36,7 +36,10 @@ Doing it this way gives you two nice guarantees:
    `done` job's thread and ask for a change, openmill sees the thread go active, holds follow-ups
    and restacks until the turn finishes, and starts watching again once commits are pushed.
 
-A job is `done` once its branch has an open draft PR. If the thread finishes without opening a PR,
+A job is `done` once its branch has an open draft PR, or right away when you run `openmill adopt`
+on an existing open PR. If an adopted job has no T3 Code thread yet, openmill waits to start one
+until a follow-up or a conflicting rebase needs an agent, and starts that thread from
+`origin/<branch>` instead of the base branch. If a running thread finishes without opening a PR,
 the job moves to `needs_input` and openmill sends a desktop notification. openmill won't send the
 thread another turn on its own. Open the thread with `openmill open <id>` and answer its question
 or ask it to open the PR. Once a draft PR exists on the branch, openmill picks it up and moves the

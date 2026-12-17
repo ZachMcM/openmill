@@ -1,13 +1,6 @@
 import type { PrAuthor, PrCheck, PrSnapshot } from "@openmill/core";
 import { z } from "zod";
 
-export interface PrRef {
-  host: string;
-  owner: string;
-  name: string;
-  number: number;
-}
-
 type PagedConnection = "reviewThreads" | "reviews";
 
 interface WatchedPr {
@@ -67,24 +60,6 @@ export function pageQuery(connection: PagedConnection): string {
     connectionField(connection, ", after: $after"),
     "} } }",
   ].join(" ");
-}
-
-export function parsePrUrl(url: string): PrRef | undefined {
-  const match = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?$/.exec(url);
-
-  if (!match) {
-    return undefined;
-  }
-
-  const [, host, owner, name, number] = match as unknown as [
-    string,
-    string,
-    string,
-    string,
-    string,
-  ];
-
-  return { host, owner, name, number: Number(number) };
 }
 
 const authorSchema = z.object({ type: z.string(), login: z.string() }).nullable();

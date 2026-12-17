@@ -8,6 +8,8 @@ import {
   type AddBatchResult,
   type AddRequest,
   type AddResult,
+  type AdoptRequest,
+  type AdoptResult,
   type CancelResult,
   type Config,
   type ConfigKey,
@@ -50,6 +52,7 @@ import {
   showJob,
 } from "./actions.ts";
 import { addBatch, addJob, suggestJobId } from "./add.ts";
+import { adoptJob } from "./adopt.ts";
 import type { MillContext } from "./context.ts";
 import { followUp } from "./followups.ts";
 import { fail } from "./lifecycle.ts";
@@ -76,6 +79,7 @@ export class Mill {
   private readonly threads: ThreadWatcher;
   private readonly events: EventBus;
   private readonly handOffCheckedAt = new Map<number, number>();
+  private handOffTimer: NodeJS.Timeout | undefined;
   private handOffCheck: Promise<void> | undefined;
   private closed = false;
 
@@ -131,6 +135,10 @@ export class Mill {
 
   addBatch(request: AddBatchRequest): Promise<AddBatchResult> {
     return addBatch(this.ctx, request);
+  }
+
+  adopt(request: AdoptRequest): Promise<AdoptResult> {
+    return adoptJob(this.ctx, request);
   }
 
   list(query: JobListQuery): Promise<JobList> {
@@ -300,7 +308,29 @@ export class Mill {
     followUp(this.ctx);
     this.watcher.wake();
     this.threads.wake();
+    this.scheduleHandOffCheck(jobs);
     this.events.emit();
+  }
+
+  private scheduleHandOffCheck(jobs: Job[]): void {
+    const waiting = jobs.some(awaitsHandOff);
+
+    if (!waiting) {
+      clearTimeout(this.handOffTimer);
+      this.handOffTimer = undefined;
+
+      return;
+    }
+
+    if (this.closed || this.handOffTimer) {
+      return;
+    }
+
+    this.handOffTimer = setTimeout(() => {
+      this.handOffTimer = undefined;
+      this.checkHandOffs();
+      this.scheduleHandOffCheck(listJobs(this.ctx.db));
+    }, HAND_OFF_CHECK_MS);
   }
 
   // Finding hand-off PRs shells out to gh per job, so ls runs it in the background.
@@ -363,6 +393,7 @@ export class Mill {
 
   async close(): Promise<void> {
     this.closed = true;
+    clearTimeout(this.handOffTimer);
     await Promise.all([
       this.watcher.close(),
       this.threads.close(),

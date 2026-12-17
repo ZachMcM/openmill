@@ -33,6 +33,10 @@ const PR_URL = "https://github.com/org/repo/pull/42";
 function makeContext(pr?: DiscoveredPr, notified: NotificationPayload[] = []): MillContext {
   const github: GitHub = {
     findPr: async () => pr,
+    viewPr: async () => {
+      throw new Error("unexpected viewPr");
+    },
+    findOpenPr: async () => undefined,
     graphql: async () => {
       throw new Error("unexpected graphql");
     },

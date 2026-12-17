@@ -3,6 +3,7 @@ import * as p from "@clack/prompts";
 import { Command } from "commander";
 import pkg from "../package.json" with { type: "json" };
 import { addCommand } from "./commands/add/index.ts";
+import { adoptCommand } from "./commands/adopt.ts";
 import { cancelCommand } from "./commands/cancel.ts";
 import { configCommand } from "./commands/config/index.ts";
 import { doctorCommand } from "./commands/doctor.ts";
@@ -24,6 +25,7 @@ const program = new Command()
   .description(pkg.description)
   .version(pkg.version, "-v, --version")
   .addCommand(addCommand())
+  .addCommand(adoptCommand())
   .addCommand(lsCommand())
   .addCommand(watchCommand())
   .addCommand(showCommand())

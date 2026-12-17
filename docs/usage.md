@@ -1,7 +1,7 @@
 # Usage
 
-How to queue work with `openmill add`, stack dependent PRs, run interactive sessions, watch jobs,
-and customize prompts.
+How to queue work with `openmill add`, adopt existing PRs or branches with `openmill adopt`, stack
+dependent PRs, run interactive sessions, watch jobs, and customize prompts.
 
 ## Queueing targets
 
@@ -98,6 +98,40 @@ openmill validates the JSON schema, unknown keys, target files, duplicate IDs, s
 conflicts, and the combined dependency DAG up front. If anything fails, it queues no jobs and leaves
 existing jobs unchanged. When validation passes, openmill writes the entire batch in one transaction
 and prints each job's action, ID, and dependencies.
+
+## Adopting an existing PR or branch
+
+Bring work you started outside openmill into the queue with `openmill adopt`:
+
+```sh
+openmill adopt https://github.com/acme/app/pull/42
+openmill adopt #42 --id oauth
+openmill adopt feat/login-ui --deps oauth
+openmill adopt                           # adopt the branch checked out in this directory
+```
+
+Pass a GitHub PR URL, a PR number, or a branch name, or omit the argument to adopt your current
+branch. openmill derives a job ID from the branch name (stripping any `openmill/` prefix) unless
+you pass `--id`.
+
+If the target has an open same-repo PR, the job starts in `done`:
+
+- The PR watcher tracks its checks, reviews, and mergeability right away, and triggers review or CI
+  follow-ups using your `review_push` and `ci_push` settings.
+- Other jobs can stack on it immediately with `openmill add ... --deps <id>`.
+- If the PR targets another tracked job's branch and you omit `--deps`, openmill links that parent
+  job automatically. When the parent merges, openmill rebases and retargets the adopted PR.
+- If a T3 Code thread already exists for the PR or branch, openmill attaches it. Otherwise openmill
+  only opens a T3 Code thread when a follow-up or conflicting restack needs an agent.
+
+If you adopt a branch that doesn't have an open PR yet, the job starts in `needs_input` and waits
+for a PR on that branch. Once you open a PR on GitHub, openmill promotes the job to `done`, starts
+watching it, and unblocks any queued children that depend on it. Fork PRs, closed or merged PRs,
+and the repo's default branch can't be adopted.
+
+openmill never takes over your own checkout of an adopted branch. Restacks and follow-ups run in a
+worktree openmill or T3 Code creates, so switch your checkout off the branch before they need to
+run. If it's still checked out, the job moves to `needs_input` with a message saying where.
 
 ## Interactive mode
 

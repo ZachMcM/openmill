@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fixture from "./pr-query.fixture.json" with { type: "json" };
-import { appendPage, parsePrUrl, parseWatchResponse } from "./pr-query.ts";
+import { appendPage, parseWatchResponse } from "./pr-query.ts";
 
 describe("parseWatchResponse", () => {
   it("turns a recorded watch query response into snapshots", () => {
@@ -111,23 +111,5 @@ describe("parseWatchResponse", () => {
       "PRRT_kwDOQ3",
       "PRRT_kwDOQ4",
     ]);
-  });
-});
-
-describe("parsePrUrl", () => {
-  it("reads the host, repo, and number from a PR URL", () => {
-    expect(parsePrUrl("https://github.com/ZachMcM/openmill/pull/2")).toEqual({
-      host: "github.com",
-      owner: "ZachMcM",
-      name: "openmill",
-      number: 2,
-    });
-    expect(parsePrUrl("https://acme.ghe.com/acme/app/pull/7")).toEqual({
-      host: "acme.ghe.com",
-      owner: "acme",
-      name: "app",
-      number: 7,
-    });
-    expect(parsePrUrl("https://github.com/ZachMcM/openmill/issues/2")).toBeUndefined();
   });
 });

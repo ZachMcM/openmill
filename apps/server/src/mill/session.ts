@@ -21,7 +21,14 @@ import {
   type Job,
   type Run,
 } from "@openmill/db";
-import { fetchDefaultBranch, withRepoLock } from "../sys/git.ts";
+import {
+  fetchDefaultBranch,
+  git,
+  prepareBranchForNewThread,
+  remoteBranchExists,
+  samePath,
+  withRepoLock,
+} from "../sys/git.ts";
 import type { MillContext } from "./context.ts";
 import { fail, send, transition } from "./lifecycle.ts";
 import { INTERACTIVE_READY_REASON } from "./threads.ts";
@@ -127,11 +134,23 @@ async function startRun(
 
     updateRun(ctx.db, run.id, { t3RunId: runId });
   } else {
+    const startBase = run.kind === "feature" ? branches.baseBranch : `origin/${job.branchName}`;
+
+    if (run.kind !== "feature") {
+      await withRepoLock(job.repoPath, () =>
+        prepareBranchForNewThread(job.repoPath, job.branchName, ctx.paths.worktreesDir),
+      );
+
+      if (!isCurrentRun()) {
+        return;
+      }
+    }
+
     const started = await ctx.runner.start({
       repoPath: job.repoPath,
       message: text,
       title: job.id,
-      baseBranch: branches.baseBranch,
+      baseBranch: startBase,
       branchName: job.branchName,
       provider: run.provider ?? undefined,
       model: run.model ?? undefined,
@@ -147,7 +166,9 @@ async function startRun(
       updateJob(ctx.db, job.key, {
         threadId: started.threadId,
         threadLink: started.link,
-        ...(started.worktreePath ? { worktreePath: started.worktreePath } : {}),
+        ...(started.worktreePath && !samePath(started.worktreePath, job.repoPath)
+          ? { worktreePath: started.worktreePath }
+          : {}),
       });
     }
 
@@ -169,7 +190,12 @@ async function startRun(
 }
 
 function promptTarget(job: Job): PromptTarget | undefined {
-  if (job.targetKind === "none" || !job.targetRef) {
+  if (
+    job.targetKind === "none" ||
+    job.targetKind === "pr" ||
+    job.targetKind === "branch" ||
+    !job.targetRef
+  ) {
     return undefined;
   }
 
@@ -230,25 +256,42 @@ function prompt(ctx: MillContext, job: Job, run: Run, prBaseBranch: string): str
   });
 }
 
-async function branchBase(
-  ctx: MillContext,
-  job: Job,
-): Promise<{ baseBranch: string; prBaseBranch: string }> {
-  const graph = repoGraph(ctx, job.repoPath);
-  const parentOf = (id: string) => {
-    const parentId = stackParent(graph, id);
+// A merged parent's branch is deleted, so stack on the nearest ancestor that still has one.
+export function liveStackParent(
+  graph: ReadonlyMap<string, readonly string[]>,
+  id: string,
+  lookup: (id: string) => Job | undefined,
+): Job | undefined {
+  const parentOf = (childId: string) => {
+    const parentId = stackParent(graph, childId);
 
-    return parentId ? findJob(ctx.db, job.repoPath, parentId) : undefined;
+    return parentId ? lookup(parentId) : undefined;
   };
-  let parent = parentOf(job.id);
+  let parent = parentOf(id);
 
-  // A merged parent's branch is deleted, so stack on the nearest ancestor that still has one.
   while (parent?.state === "merged") {
     parent = parentOf(parent.id);
   }
 
+  return parent;
+}
+
+async function branchBase(
+  ctx: MillContext,
+  job: Job,
+): Promise<{ baseBranch: string; prBaseBranch: string }> {
+  const parent = liveStackParent(repoGraph(ctx, job.repoPath), job.id, (id) =>
+    findJob(ctx.db, job.repoPath, id),
+  );
+
   if (parent) {
-    return { baseBranch: parent.branchName, prBaseBranch: parent.branchName };
+    await git(job.repoPath, ["fetch", "origin", parent.branchName]).catch(() => {});
+
+    const baseBranch = (await remoteBranchExists(job.repoPath, parent.branchName))
+      ? `origin/${parent.branchName}`
+      : parent.branchName;
+
+    return { baseBranch, prBaseBranch: parent.branchName };
   }
 
   const requested = job.requestedBase ?? resolveRepoConfig(ctx.config, job.repoPath).base;

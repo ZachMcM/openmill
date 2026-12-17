@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import {
   conflictAttempts,
   conflictReason,
@@ -23,7 +24,8 @@ import {
   type RestackRecord,
   type Run,
 } from "@openmill/db";
-import { fastForward, fetchBranch, git, withRepoLock } from "../sys/git.ts";
+import { errorDetail } from "../sys/exec.ts";
+import { fastForward, fetchBranch, fetchOriginHead, git, withRepoLock } from "../sys/git.ts";
 import type { MillContext } from "./context.ts";
 import {
   SESSION_OPEN_REASON,
@@ -118,7 +120,7 @@ function inBackground(ctx: MillContext, job: Job, task: () => Promise<void>): vo
   const pending = task()
     .catch((error: unknown) => {
       ctx.log(`follow-up for ${job.id} failed: ${String(error)}`);
-      needsInput(ctx, job.key, (error as { detail?: string }).detail ?? String(error));
+      needsInput(ctx, job.key, errorDetail(error));
     })
     .finally(() => {
       ctx.preparing.delete(job.key);
@@ -140,7 +142,10 @@ async function prepareFollowup(ctx: MillContext, key: number): Promise<void> {
     return;
   }
 
-  const remoteHead = await withRepoLock(job.repoPath, () => fetchBranch(job));
+  const deferWorktree = job.threadId === null && !existsSync(job.worktreePath);
+  const remoteHead = await withRepoLock(job.repoPath, () =>
+    deferWorktree ? fetchOriginHead(job.repoPath, job.branchName) : fetchBranch(job),
+  );
   const observed = getObservation(ctx.db, key)?.headSha;
 
   if (observed && observed !== remoteHead) {
@@ -166,19 +171,25 @@ async function prepareFollowup(ctx: MillContext, key: number): Promise<void> {
     return;
   }
 
-  const synced = await fastForward(job.worktreePath, job.branchName);
+  let startSha = remoteHead;
 
-  if ("problem" in synced) {
-    needsInput(ctx, key, synced.problem);
+  if (!deferWorktree) {
+    const synced = await fastForward(job.worktreePath, job.branchName);
 
-    return;
+    if ("problem" in synced) {
+      needsInput(ctx, key, synced.problem);
+
+      return;
+    }
+
+    startSha = synced.head;
   }
 
   queueRun(ctx, key, {
     kind: "followup",
     trigger: decision.trigger,
     gate: pushModeFor(decision.trigger, repoConfig(ctx, job)) === "wait" ? "closed" : null,
-    startSha: synced.head,
+    startSha,
     resume: false,
   });
 }

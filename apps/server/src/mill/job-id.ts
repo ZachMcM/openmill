@@ -158,8 +158,10 @@ export function resolveDerivedId(
     return nextAvailableId(base, taken);
   }
 
-  const prefix = fallbackIdPrefix(target.kind);
+  return randomFallbackId(fallbackIdPrefix(target.kind), taken);
+}
 
+export function randomFallbackId(prefix: string, taken: ReadonlySet<string>): string {
   for (let attempt = 0; attempt < 32; attempt += 1) {
     const candidate = `${prefix}-${randomBytes(2).toString("hex")}`;
 

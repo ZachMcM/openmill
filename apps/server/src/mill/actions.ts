@@ -169,7 +169,9 @@ export async function requeueJob(ctx: MillContext, job: Job): Promise<JobState> 
     if (!current.prUrl) {
       throw new ApiError(
         409,
-        `${job.id} is waiting for an answer; reply in its T3 Code thread (openmill open ${job.id})`,
+        current.threadId
+          ? `${job.id} is waiting for an answer; reply in its T3 Code thread (openmill open ${job.id})`
+          : `${job.id} has no open PR yet; open a PR for ${current.branchName} first`,
       );
     }
 
