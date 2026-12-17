@@ -1,4 +1,5 @@
 export * from "./api.ts";
+export * from "./batch.ts";
 export * from "./config.ts";
 export * from "./conflict.ts";
 export * from "./followups.ts";

@@ -45,7 +45,7 @@ function parseDeps(raw: string[] | undefined): string[] {
   return [...deps];
 }
 
-function resolveFileTarget(filePath: string, cwd: string): { kind: "file"; path: string } {
+export function resolveFileTarget(filePath: string, cwd: string): { kind: "file"; path: string } {
   const absPath = resolve(cwd, filePath);
   let stats;
 

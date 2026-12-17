@@ -1,27 +1,61 @@
-import { randomBytes } from "node:crypto";
 import {
   SESSION_STATES,
   UPDATABLE_STATES,
   branchName,
   canTransition,
   checkGraph,
-  deriveFileId,
-  fallbackIdPrefix,
-  nextAvailableId,
-  parseTarget,
-  slugify,
+  formatBatchJobError,
   validateJobId,
   worktreePath,
   type AddAction,
+  type AddBatchJobResult,
+  type AddBatchRequest,
+  type AddBatchResult,
   type AddRequest,
+  type AddResult,
   type JobState,
 } from "@openmill/core";
-import { insertJob, latestRun, listJobs, setDependencies, updateJob, type Job } from "@openmill/db";
+import {
+  insertJob,
+  latestRun,
+  listJobs,
+  setDependencies,
+  updateJob,
+  updateRun,
+  type Job,
+  type Queryable,
+} from "@openmill/db";
 import { ApiError } from "../http/validate.ts";
 import { gitRoot, listJobBranchIds } from "../sys/git.ts";
 import type { MillContext } from "./context.ts";
-import { endRun } from "./lifecycle.ts";
+import { derivedBase, resolveDerivedId, sameReusableTarget, targetRef } from "./job-id.ts";
 import { repoGraph } from "./session.ts";
+
+type JobErrorFormatter = (index: number, id: string | undefined, message: string) => string;
+
+interface NormalizedRequest {
+  index: number;
+  request: AddRequest;
+  repoPath: string;
+  requestedId: string | undefined;
+  explicitId: string | undefined;
+  dependsOn: string[];
+}
+
+interface PlannedJob {
+  index: number;
+  id: string;
+  action: AddAction;
+  job: Job | undefined;
+  request: AddRequest;
+  dependsOn: string[];
+}
+
+interface RepoBatchPlan {
+  repoPath: string;
+  existing: Map<string, Job>;
+  plans: PlannedJob[];
+}
 
 export async function suggestJobId(
   ctx: MillContext,
@@ -29,72 +63,337 @@ export async function suggestJobId(
   target: AddRequest["target"],
 ): Promise<string> {
   const branchIds = await listJobBranchIds(repoPath);
+  const existing = jobsById(ctx.db, repoPath);
+  const taken = new Set([...existing.keys(), ...branchIds]);
 
-  return resolveDerivedId(target, undefined, jobsById(ctx, repoPath), branchIds);
+  return resolveDerivedId(target, undefined, existing, taken);
 }
 
-export async function addJob(
+export async function addJob(ctx: MillContext, request: AddRequest): Promise<AddResult> {
+  const [result] = await addJobs(ctx, [request], (_index, _id, message) => message);
+
+  if (!result) {
+    throw new Error("addJobs returned no result");
+  }
+
+  return { id: result.id, action: result.action };
+}
+
+export async function addBatch(
   ctx: MillContext,
-  request: AddRequest,
-): Promise<{ id: string; action: AddAction }> {
+  request: AddBatchRequest,
+): Promise<AddBatchResult> {
+  return { jobs: await addJobs(ctx, request.jobs, formatBatchJobError) };
+}
+
+async function addJobs(
+  ctx: MillContext,
+  requests: readonly AddRequest[],
+  formatError: JobErrorFormatter,
+): Promise<AddBatchJobResult[]> {
   const { db, paths } = ctx;
-  let requestedId: string | undefined;
+  const normalized = await normalizeRequests(requests, formatError);
+  const byRepo = Map.groupBy(normalized, (item) => item.repoPath);
+  const branchIdsByRepo = new Map<string, string[]>();
 
-  if (request.id !== undefined) {
-    const validId = validateJobId(request.id);
+  for (const [repoPath, items] of byRepo) {
+    const needsBranches = items.some((item) => item.explicitId === undefined);
 
-    if (!validId.ok) {
-      throw new ApiError(400, validId.error);
+    branchIdsByRepo.set(repoPath, needsBranches ? await listJobBranchIds(repoPath) : []);
+  }
+
+  const results = db.transaction((tx) => {
+    const repoBatches: RepoBatchPlan[] = [];
+
+    for (const [repoPath, items] of byRepo) {
+      repoBatches.push(
+        planRepoBatch(ctx, tx, repoPath, items, branchIdsByRepo.get(repoPath) ?? [], formatError),
+      );
     }
 
-    requestedId = validId.value;
-  }
+    for (const { repoPath, existing, plans } of repoBatches) {
+      const keyById = new Map<string, number>();
 
-  if (request.target.kind === "none" && !request.interactive) {
-    throw new ApiError(400, "a target is required unless interactive mode is enabled");
-  }
+      for (const [id, job] of existing) {
+        keyById.set(id, job.key);
+      }
 
-  if (request.target.kind === "prompt" && request.target.text.trim() === "") {
-    throw new ApiError(400, "prompt must not be empty");
-  }
+      const written: Array<{ jobKey: number; plan: PlannedJob }> = [];
 
-  let repoPath: string;
+      for (const plan of plans) {
+        const fields = jobFields(plan.request);
+        let jobKey: number;
 
-  try {
-    repoPath = await gitRoot(request.repo);
-  } catch {
-    throw new ApiError(400, `${request.repo} is not inside a git repository; pass --repo`);
-  }
+        if (!plan.job) {
+          const row = insertJob(tx, {
+            id: plan.id,
+            repoPath,
+            branchName: branchName(plan.id),
+            worktreePath: worktreePath(paths, repoPath, plan.id),
+            ...fields,
+          });
 
-  const dependsOn = [...new Set(request.dependsOn)];
-  const explicitId = request.idSource === "explicit" ? requestedId : undefined;
-  const branchIds = explicitId === undefined ? await listJobBranchIds(repoPath) : [];
-  const existing = jobsById(ctx, repoPath);
-  const id = explicitId ?? resolveDerivedId(request.target, requestedId, existing, branchIds);
-  const job = existing.get(id);
-  let action: AddAction;
+          jobKey = row.key;
+        } else if (plan.action === "updated") {
+          updateJob(tx, plan.job.key, fields);
+          jobKey = plan.job.key;
+        } else {
+          const run = latestRun(tx, plan.job.key);
 
-  if (!job) {
-    action = "added";
-  } else if (
-    UPDATABLE_STATES.includes(job.state as JobState) &&
-    job.threadId === null &&
-    job.prUrl === null
-  ) {
-    action = "updated";
-  } else if (request.force) {
-    if (!canTransition(job.state as JobState, "queued")) {
-      throw new ApiError(409, `${id} is ${job.state} and can't be re-queued`);
+          if (run && !run.endedAt && SESSION_STATES.includes(plan.job.state as JobState)) {
+            updateRun(tx, run.id, {
+              endedAt: run.endedAt ?? new Date(),
+              result: { status: "cancelled", reason: "re-queued with --force" },
+            });
+          }
+
+          updateJob(tx, plan.job.key, {
+            ...fields,
+            provider: plan.request.provider ?? null,
+            model: plan.request.model ?? null,
+            effort: plan.request.effort ?? null,
+            state: "queued",
+            baseBranch: null,
+            prBaseBranch: null,
+            blockedReason: null,
+            prUrl: null,
+            threadId: null,
+            threadLink: null,
+            nextRun: null,
+            restack: null,
+          });
+          jobKey = plan.job.key;
+        }
+
+        keyById.set(plan.id, jobKey);
+        written.push({ jobKey, plan });
+      }
+
+      for (const { jobKey, plan } of written) {
+        const dependsOnKeys = plan.dependsOn.map((depId) => {
+          const depKey = keyById.get(depId);
+
+          if (depKey === undefined) {
+            throw new ApiError(400, `${plan.id} depends on unknown job ${depId}`);
+          }
+
+          return depKey;
+        });
+
+        setDependencies(tx, jobKey, dependsOnKeys);
+      }
     }
 
-    action = "requeued";
-  } else {
-    throw new ApiError(409, `already started: ${id} (${job.state}). Pass --force to re-queue.`);
+    return repoBatches
+      .flatMap((repoBatch) => repoBatch.plans)
+      .toSorted((left, right) => left.index - right.index)
+      .map(({ id, action, dependsOn }) => ({ id, action, dependsOn }));
+  });
+
+  ctx.schedule();
+
+  return results;
+}
+
+async function normalizeRequests(
+  requests: readonly AddRequest[],
+  formatError: JobErrorFormatter,
+): Promise<NormalizedRequest[]> {
+  const repoRoots = new Map<string, string>();
+  const normalized: NormalizedRequest[] = [];
+
+  for (const [index, request] of requests.entries()) {
+    let requestedId: string | undefined;
+
+    if (request.id !== undefined) {
+      const validId = validateJobId(request.id);
+
+      if (!validId.ok) {
+        throw new ApiError(400, formatError(index, request.id, validId.error));
+      }
+
+      requestedId = validId.value;
+    }
+
+    if (request.target.kind === "none" && !request.interactive) {
+      throw new ApiError(
+        400,
+        formatError(index, requestedId, "a target is required unless interactive mode is enabled"),
+      );
+    }
+
+    if (request.target.kind === "prompt" && request.target.text.trim() === "") {
+      throw new ApiError(400, formatError(index, requestedId, "prompt must not be empty"));
+    }
+
+    const dependsOnSet = new Set<string>();
+
+    for (const rawDep of request.dependsOn) {
+      const validDep = validateJobId(rawDep);
+
+      if (!validDep.ok) {
+        throw new ApiError(
+          400,
+          formatError(index, requestedId, `invalid dependency: ${validDep.error}`),
+        );
+      }
+
+      dependsOnSet.add(validDep.value);
+    }
+
+    let repoPath = repoRoots.get(request.repo);
+
+    if (repoPath === undefined) {
+      try {
+        repoPath = await gitRoot(request.repo);
+      } catch {
+        throw new ApiError(
+          400,
+          formatError(
+            index,
+            requestedId,
+            `${request.repo} is not inside a git repository; pass --repo`,
+          ),
+        );
+      }
+
+      repoRoots.set(request.repo, repoPath);
+    }
+
+    normalized.push({
+      index,
+      request,
+      repoPath,
+      requestedId,
+      explicitId: request.idSource === "explicit" ? requestedId : undefined,
+      dependsOn: [...dependsOnSet],
+    });
+  }
+
+  return normalized;
+}
+
+function planRepoBatch(
+  ctx: MillContext,
+  tx: Queryable,
+  repoPath: string,
+  items: readonly NormalizedRequest[],
+  branchIds: readonly string[],
+  formatError: JobErrorFormatter,
+): RepoBatchPlan {
+  const existing = jobsById(tx, repoPath);
+  const explicitIds = new Set<string>();
+
+  for (const item of items) {
+    if (item.explicitId === undefined) {
+      continue;
+    }
+
+    if (explicitIds.has(item.explicitId)) {
+      throw new ApiError(
+        400,
+        formatError(item.index, item.explicitId, `duplicate job id "${item.explicitId}" in batch`),
+      );
+    }
+
+    explicitIds.add(item.explicitId);
+  }
+
+  const taken = new Set([...existing.keys(), ...branchIds, ...explicitIds]);
+  const plannedIds = new Set<string>();
+  const plannedDerived: Array<{ id: string; target: AddRequest["target"] }> = [];
+  const plans: PlannedJob[] = [];
+
+  for (const item of items) {
+    let id: string;
+
+    if (item.explicitId !== undefined) {
+      id = item.explicitId;
+    } else {
+      const base = derivedBase(item.request.target);
+      const duplicate = plannedDerived.find((planned) =>
+        sameReusableTarget(planned.target, item.request.target, base),
+      );
+
+      if (duplicate) {
+        throw new ApiError(
+          400,
+          formatError(item.index, duplicate.id, `duplicate target for ${duplicate.id} in batch`),
+        );
+      }
+
+      id = resolveDerivedId(item.request.target, item.requestedId, existing, taken);
+      taken.add(id);
+      plannedDerived.push({ id, target: item.request.target });
+    }
+
+    if (plannedIds.has(id)) {
+      throw new ApiError(400, formatError(item.index, id, `duplicate job id "${id}" in batch`));
+    }
+
+    plannedIds.add(id);
+
+    const job = existing.get(id);
+    let action: AddAction;
+
+    if (!job) {
+      action = "added";
+    } else if (
+      UPDATABLE_STATES.includes(job.state as JobState) &&
+      job.threadId === null &&
+      job.prUrl === null
+    ) {
+      action = "updated";
+    } else if (item.request.force) {
+      if (!canTransition(job.state as JobState, "queued")) {
+        throw new ApiError(
+          409,
+          formatError(item.index, id, `${id} is ${job.state} and can't be re-queued`),
+        );
+      }
+
+      action = "requeued";
+    } else {
+      throw new ApiError(
+        409,
+        formatError(
+          item.index,
+          id,
+          `already started: ${id} (${job.state}). Pass --force to re-queue.`,
+        ),
+      );
+    }
+
+    const provider = item.request.provider ?? (action === "updated" ? job?.provider : null) ?? null;
+    const model = item.request.model ?? (action === "updated" ? job?.model : null) ?? null;
+    const effort = item.request.effort ?? (action === "updated" ? job?.effort : null) ?? null;
+
+    if (provider !== null && model === null) {
+      throw new ApiError(400, formatError(item.index, id, "--provider requires --model"));
+    }
+
+    if (effort !== null && (provider === null || model === null)) {
+      throw new ApiError(
+        400,
+        formatError(item.index, id, "--effort requires --provider and --model"),
+      );
+    }
+
+    plans.push({
+      index: item.index,
+      id,
+      action,
+      job,
+      request: item.request,
+      dependsOn: item.dependsOn,
+    });
   }
 
   const graph = repoGraph(ctx, repoPath);
 
-  graph.set(id, dependsOn);
+  for (const plan of plans) {
+    graph.set(plan.id, plan.dependsOn);
+  }
 
   const check = checkGraph(graph, graph.keys());
 
@@ -102,36 +401,11 @@ export async function addJob(
     throw new ApiError(400, check.error);
   }
 
-  const provider = request.provider ?? (action === "updated" ? job?.provider : null) ?? null;
-  const model = request.model ?? (action === "updated" ? job?.model : null) ?? null;
-  const effort = request.effort ?? (action === "updated" ? job?.effort : null) ?? null;
+  return { repoPath, existing, plans };
+}
 
-  if (provider !== null && model === null) {
-    throw new ApiError(400, "--provider requires --model");
-  }
-
-  if (effort !== null && (provider === null || model === null)) {
-    throw new ApiError(400, "--effort requires --provider and --model");
-  }
-
-  if (job && action === "requeued") {
-    const run = latestRun(db, job.key);
-
-    if (run && !run.endedAt && SESSION_STATES.includes(job.state as JobState)) {
-      endRun(ctx, run, { status: "cancelled", reason: "re-queued with --force" });
-    }
-  }
-
-  const dependsOnKeys = dependsOn.map((depId) => {
-    const depKey = existing.get(depId)?.key;
-
-    if (depKey === undefined) {
-      throw new ApiError(400, `${id} depends on unknown job ${depId}`);
-    }
-
-    return depKey;
-  });
-  const fields = {
+function jobFields(request: AddRequest) {
+  return {
     targetKind: request.target.kind,
     targetRef: targetRef(request.target),
     interactive: request.interactive,
@@ -140,210 +414,12 @@ export async function addJob(
     ...(request.model ? { model: request.model } : {}),
     ...(request.effort ? { effort: request.effort } : {}),
   };
-
-  db.transaction((tx) => {
-    let jobKey: number;
-
-    if (!job) {
-      const row = insertJob(tx, {
-        id,
-        repoPath,
-        branchName: branchName(id),
-        worktreePath: worktreePath(paths, repoPath, id),
-        ...fields,
-      });
-
-      jobKey = row.key;
-    } else if (action === "updated") {
-      updateJob(tx, job.key, fields);
-      jobKey = job.key;
-    } else {
-      updateJob(tx, job.key, {
-        ...fields,
-        provider: request.provider ?? null,
-        model: request.model ?? null,
-        effort: request.effort ?? null,
-        state: "queued",
-        baseBranch: null,
-        prBaseBranch: null,
-        blockedReason: null,
-        prUrl: null,
-        threadId: null,
-        threadLink: null,
-        nextRun: null,
-        restack: null,
-      });
-      jobKey = job.key;
-    }
-
-    setDependencies(tx, jobKey, dependsOnKeys);
-  });
-
-  ctx.schedule();
-
-  return { id, action };
 }
 
-function jobsById(ctx: MillContext, repoPath: string): Map<string, Job> {
+function jobsById(db: Queryable, repoPath: string): Map<string, Job> {
   return new Map(
-    listJobs(ctx.db)
+    listJobs(db)
       .filter((job) => job.repoPath === repoPath)
       .map((job) => [job.id, job]),
   );
-}
-
-function derivedBase(target: AddRequest["target"]): string | undefined {
-  switch (target.kind) {
-    case "none":
-      return undefined;
-    case "prompt":
-      return slugify(target.text);
-    case "file":
-      return deriveFileId(target.path);
-    case "linear":
-    case "jira":
-    case "notion":
-    case "github": {
-      const parsed = parseTarget({ target: target.url });
-
-      return parsed.ok ? parsed.value.id : undefined;
-    }
-  }
-}
-
-function matchingJobId(
-  target: AddRequest["target"],
-  base: string | undefined,
-  existing: ReadonlyMap<string, Job>,
-): string | undefined {
-  if (
-    target.kind !== "file" &&
-    target.kind !== "linear" &&
-    target.kind !== "jira" &&
-    target.kind !== "github"
-  ) {
-    return undefined;
-  }
-
-  const prefix = base ?? fallbackIdPrefix(target.kind);
-
-  for (const job of existing.values()) {
-    if (job.targetKind !== target.kind || job.targetRef === null) {
-      continue;
-    }
-
-    const suffix = job.id.startsWith(`${prefix}-`) ? job.id.slice(prefix.length + 1) : "";
-    const matchesId =
-      job.id === prefix ||
-      /^(?:[2-9]|[1-9]\d+)$/.test(suffix) ||
-      (base === undefined && /^[0-9a-f]{4}$/.test(suffix));
-
-    if (!matchesId) {
-      continue;
-    }
-
-    if (
-      target.kind === "file"
-        ? job.targetRef === target.path
-        : sameIssue(job.targetRef, target, base)
-    ) {
-      return job.id;
-    }
-  }
-
-  return undefined;
-}
-
-function normalizeGitHubHost(host: string): string {
-  return host === "www.github.com" ? "github.com" : host;
-}
-
-function sameIssue(
-  current: string,
-  target: { kind: "linear" | "jira" | "github"; url: string },
-  base: string | undefined,
-): boolean {
-  const parsed = parseTarget({ target: current });
-  const currentUrl = URL.parse(current);
-  const requestedUrl = URL.parse(target.url);
-
-  if (
-    !base ||
-    !parsed.ok ||
-    parsed.value.target.kind !== target.kind ||
-    parsed.value.id !== base ||
-    !currentUrl ||
-    !requestedUrl
-  ) {
-    return false;
-  }
-
-  if (target.kind === "linear") {
-    return currentUrl.pathname.split("/issue/")[0] === requestedUrl.pathname.split("/issue/")[0];
-  }
-
-  if (target.kind === "github") {
-    const [, currentOwner, currentRepo] = currentUrl.pathname.split("/");
-    const [, requestedOwner, requestedRepo] = requestedUrl.pathname.split("/");
-
-    return (
-      normalizeGitHubHost(currentUrl.host) === normalizeGitHubHost(requestedUrl.host) &&
-      currentOwner?.toLowerCase() === requestedOwner?.toLowerCase() &&
-      currentRepo?.toLowerCase() === requestedRepo?.toLowerCase()
-    );
-  }
-
-  return currentUrl.host === requestedUrl.host;
-}
-
-function resolveDerivedId(
-  target: AddRequest["target"],
-  requestedId: string | undefined,
-  existing: ReadonlyMap<string, Job>,
-  branchIds: string[],
-): string {
-  const base = derivedBase(target);
-  const match = matchingJobId(target, base, existing);
-
-  if (match !== undefined) {
-    return match;
-  }
-
-  const taken = new Set([...existing.keys(), ...branchIds]);
-
-  if (requestedId !== undefined && !taken.has(requestedId)) {
-    return requestedId;
-  }
-
-  if (base !== undefined) {
-    return nextAvailableId(base, taken);
-  }
-
-  const prefix = fallbackIdPrefix(target.kind);
-
-  for (let attempt = 0; attempt < 32; attempt += 1) {
-    const candidate = `${prefix}-${randomBytes(2).toString("hex")}`;
-
-    if (!taken.has(candidate)) {
-      return candidate;
-    }
-  }
-
-  return nextAvailableId(prefix, taken);
-}
-
-function targetRef(target: AddRequest["target"]): string | null {
-  switch (target.kind) {
-    case "file":
-      return target.path;
-    case "linear":
-    case "jira":
-    case "notion":
-    case "github":
-      return target.url;
-    case "prompt":
-      return target.text;
-    case "none":
-      return null;
-  }
 }

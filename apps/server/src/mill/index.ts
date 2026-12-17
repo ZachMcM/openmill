@@ -4,8 +4,10 @@ import {
   resolvePrompt,
   resolveRepoConfig,
   waitingUpdates,
-  type AddAction,
+  type AddBatchRequest,
+  type AddBatchResult,
   type AddRequest,
+  type AddResult,
   type CancelResult,
   type Config,
   type ConfigKey,
@@ -47,7 +49,7 @@ import {
   resolveJob,
   showJob,
 } from "./actions.ts";
-import { addJob, suggestJobId } from "./add.ts";
+import { addBatch, addJob, suggestJobId } from "./add.ts";
 import type { MillContext } from "./context.ts";
 import { followUp } from "./followups.ts";
 import { fail } from "./lifecycle.ts";
@@ -123,8 +125,12 @@ export class Mill {
     return suggestJobId(this.ctx, await repoRoot(repo), target);
   }
 
-  add(request: AddRequest): Promise<{ id: string; action: AddAction }> {
+  add(request: AddRequest): Promise<AddResult> {
     return addJob(this.ctx, request);
+  }
+
+  addBatch(request: AddBatchRequest): Promise<AddBatchResult> {
+    return addBatch(this.ctx, request);
   }
 
   list(query: JobListQuery): Promise<JobList> {

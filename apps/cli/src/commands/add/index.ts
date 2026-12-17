@@ -13,7 +13,26 @@ import pc from "picocolors";
 import { connect } from "../../lib/connect.ts";
 import { resolveTargetInput, type ResolvedTargetInput } from "../../lib/target.ts";
 import { answer, Cancelled, isInteractive, spin } from "../../lib/ui.ts";
+import { addBatchFromInput } from "./batch.ts";
 import { promptAdd, type AddOptions } from "./prompts.ts";
+
+interface AddCommandOptions extends AddOptions {
+  batch?: string;
+}
+
+const BATCH_HELP = `
+Batch JSON example:
+  openmill add --batch stack.json
+  cat stack.json | openmill add --batch -
+
+  {
+    "jobs": [
+      { "target": "https://linear.app/acme/issue/ENG-140/session-store" },
+      { "target": "docs/login-ui.md", "deps": ["eng-140"] },
+      { "id": "rate-limit", "prompt": "Add rate limiting", "deps": ["login-ui"] }
+    ]
+  }
+`;
 
 function collectOption(value: string, previous: string[]): string[] {
   return [...previous, value];
@@ -118,7 +137,27 @@ export function addCommand(): Command {
       option(parseEffort),
     )
     .option("--force", "re-queue a job that already started", false)
-    .action(async (target: string | undefined, options: AddOptions) => {
+    .option("--batch <path>", "queue multiple jobs from a JSON file, or - to read stdin")
+    .addHelpText("after", BATCH_HELP)
+    .action(async (target: string | undefined, options: AddCommandOptions) => {
+      if (options.batch !== undefined) {
+        if (
+          target !== undefined ||
+          options.id !== undefined ||
+          options.prompt !== undefined ||
+          options.deps.length > 0 ||
+          options.interactive
+        ) {
+          throw new Error(
+            "--batch cannot be combined with a target, --id, --deps, --prompt, or --interactive",
+          );
+        }
+
+        await addBatchFromInput(options.batch, options);
+
+        return;
+      }
+
       if (
         target === undefined &&
         options.prompt === undefined &&
