@@ -228,10 +228,83 @@ describe("parseTarget", () => {
     });
   });
 
+  it("parses GitHub issue URLs across github.com and *.ghe.com and derives gh-<number> IDs", () => {
+    expect(
+      parseTarget({
+        target: "https://github.com/owner/repo/issues/123",
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        id: "gh-123",
+        idSource: "derived",
+        target: { kind: "github", url: "https://github.com/owner/repo/issues/123" },
+      },
+    });
+
+    expect(
+      parseTarget({
+        target: "https://www.github.com/owner/repo/issues/42/?tab=comments#issuecomment-99",
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        id: "gh-42",
+        idSource: "derived",
+        target: {
+          kind: "github",
+          url: "https://www.github.com/owner/repo/issues/42/?tab=comments#issuecomment-99",
+        },
+      },
+    });
+
+    expect(
+      parseTarget({
+        target: "https://acme.ghe.com/platform/api/issues/7",
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        id: "gh-7",
+        idSource: "derived",
+        target: { kind: "github", url: "https://acme.ghe.com/platform/api/issues/7" },
+      },
+    });
+  });
+
+  it("allows --id override on GitHub URLs and rejects non-issue GitHub URLs", () => {
+    expect(
+      parseTarget({
+        target: "https://github.com/owner/repo/issues/123",
+        id: "fix-login",
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        id: "fix-login",
+        idSource: "explicit",
+        target: { kind: "github", url: "https://github.com/owner/repo/issues/123" },
+      },
+    });
+
+    for (const invalid of [
+      "https://github.com/owner/repo/pull/123",
+      "https://github.com/owner/repo/issues",
+      "https://github.com/owner/repo/issues/new",
+      "https://github.com/owner/repo/issues/0",
+      "https://github.com/owner/repo/issues/123/extra",
+      "https://github.com/owner/repo",
+      "https://acme.ghe.com/owner/repo/pull/12",
+      "https://.ghe.com/owner/repo/issues/12",
+    ]) {
+      expect(parseTarget({ target: invalid })).toMatchObject({ ok: false });
+    }
+  });
+
   it("rejects unsupported http and https URLs", () => {
-    expect(parseTarget({ target: "https://github.com/org/repo/issues/12" })).toEqual({
+    expect(parseTarget({ target: "https://example.com/org/repo/issues/12" })).toEqual({
       ok: false,
-      error: expect.stringMatching(/Linear, Jira, and Notion/i),
+      error: expect.stringMatching(/GitHub, Linear, Jira, and Notion/i),
     });
   });
 
@@ -392,6 +465,20 @@ describe("parseTarget", () => {
       },
     });
 
+    expect(
+      parseTarget({
+        target: "https://github.com/owner/repo/issues/123",
+        interactive: true,
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        id: "gh-123",
+        idSource: "derived",
+        target: { kind: "github", url: "https://github.com/owner/repo/issues/123" },
+      },
+    });
+
     expect(parseTarget({ prompt: "Explore auth", interactive: true })).toEqual({
       ok: true,
       value: {
@@ -421,6 +508,7 @@ describe("fallbackIdPrefix", () => {
     expect(fallbackIdPrefix("prompt")).toBe("prompt");
     expect(fallbackIdPrefix("notion")).toBe("notion");
     expect(fallbackIdPrefix("file")).toBe("file");
+    expect(fallbackIdPrefix("github")).toBe("job");
   });
 });
 
@@ -430,6 +518,12 @@ describe("targetToPromptTarget", () => {
     expect(targetToPromptTarget({ kind: "file", path: "/a.md" })).toEqual({
       kind: "file",
       path: "/a.md",
+    });
+    expect(
+      targetToPromptTarget({ kind: "github", url: "https://github.com/owner/repo/issues/123" }),
+    ).toEqual({
+      kind: "github",
+      url: "https://github.com/owner/repo/issues/123",
     });
     expect(targetToPromptTarget({ kind: "prompt", text: "Fix bug" })).toEqual({
       kind: "prompt",

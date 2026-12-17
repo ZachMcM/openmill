@@ -5,7 +5,7 @@ export type PromptKind = (typeof PROMPT_KINDS)[number];
 export const DEFAULT_FEATURE_PROMPT = `Implement the spec or task above and open it as a draft pull request.
 
 1. Read the repository's guidance first: AGENTS.md, CLAUDE.md, and CONTRIBUTING.md wherever they exist. Follow it over these instructions when they disagree.
-2. Read the spec. Read a file from the local filesystem, and read a Linear, Jira, or Notion link through the configured MCP server. Don't edit or commit design docs.
+2. Read the spec. Read a file from the local filesystem, read a GitHub issue with \`gh issue view\`, and read a Linear, Jira, or Notion link through the configured MCP server. Don't edit or commit design docs.
 3. Implement the change cleanly and keep it within the spec's scope.
 4. Run the repository's checks until they pass.
 5. Commit, push the branch, and open a draft PR against the PR base above. Never mark it ready for review, merge it, or deploy.
@@ -29,7 +29,7 @@ export const DEFAULT_PROMPTS: Record<PromptKind, string> = {
 
 export type PromptTarget =
   | { kind: "file"; path: string }
-  | { kind: "linear" | "jira" | "notion"; url: string }
+  | { kind: "linear" | "jira" | "notion" | "github"; url: string }
   | { kind: "prompt"; text: string };
 
 export interface FeaturePromptInput {
@@ -81,16 +81,21 @@ function context(target: PromptTarget | undefined, facts: Array<string | undefin
     return bullets(facts);
   }
 
-  if (target.kind === "prompt") {
-    return `${bullets(facts)}\n\nTask:\n\n${target.text.trim()}`;
+  switch (target.kind) {
+    case "prompt":
+      return `${bullets(facts)}\n\nTask:\n\n${target.text.trim()}`;
+    case "file":
+      return bullets([`Spec: the file at ${target.path}`, ...facts]);
+    case "github":
+      return bullets([
+        `Spec: the GitHub issue at ${target.url}. Read it with \`gh issue view\`.`,
+        ...facts,
+      ]);
+    case "linear":
+    case "jira":
+    case "notion":
+      return bullets([`Spec: the ${TICKET_LABELS[target.kind]} at ${target.url}`, ...facts]);
   }
-
-  const spec =
-    target.kind === "file"
-      ? `Spec: the file at ${target.path}`
-      : `Spec: the ${TICKET_LABELS[target.kind]} at ${target.url}`;
-
-  return bullets([spec, ...facts]);
 }
 
 function compose(sections: Array<[title: string, body: string]>): string {

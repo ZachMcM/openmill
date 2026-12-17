@@ -1,7 +1,15 @@
 import type { ParsedValue } from "./config.ts";
 import type { PromptTarget } from "./prompts.ts";
 
-export const TARGET_KINDS = ["file", "linear", "jira", "notion", "prompt", "none"] as const;
+export const TARGET_KINDS = [
+  "file",
+  "linear",
+  "jira",
+  "notion",
+  "github",
+  "prompt",
+  "none",
+] as const;
 
 export type TargetKind = (typeof TARGET_KINDS)[number];
 
@@ -13,6 +21,7 @@ export type JobTarget =
   | { kind: "linear"; url: string }
   | { kind: "jira"; url: string }
   | { kind: "notion"; url: string }
+  | { kind: "github"; url: string }
   | { kind: "file"; path: string }
   | { kind: "prompt"; text: string }
   | { kind: "none" };
@@ -39,6 +48,7 @@ export interface SlugifyOptions {
 // Job IDs become git branch names in `openmill/<id>`, so reject invalid ref-name components.
 const JOB_ID_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
 const ISSUE_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
+const GITHUB_ISSUE_PATH = /^\/([^/]+)\/([^/]+)\/issues\/([1-9]\d*)\/?$/;
 const HTTP_URL_PREFIX = /^https?:\/\//i;
 const NOTION_HEX_ID = /^[0-9a-f]{32}$/i;
 const NOTION_TRAILING_HEX_ID = /-[0-9a-f]{32}$/i;
@@ -178,6 +188,7 @@ export function fallbackIdPrefix(kind: TargetKind): string {
       return "file";
     case "linear":
     case "jira":
+    case "github":
       return "job";
   }
 }
@@ -251,6 +262,24 @@ function parseUrlTarget(raw: string, explicitId: string | undefined): ParsedValu
   }
 
   if (
+    host === "github.com" ||
+    host === "www.github.com" ||
+    (host.endsWith(".ghe.com") && !host.startsWith("."))
+  ) {
+    const match = GITHUB_ISSUE_PATH.exec(url.pathname);
+    const number = match?.[3];
+
+    if (!number) {
+      return {
+        ok: false,
+        error: "unsupported GitHub URL: expected https://github.com/<owner>/<repo>/issues/<number>",
+      };
+    }
+
+    return buildParsedTarget({ kind: "github", url: raw }, explicitId, `gh-${number}`);
+  }
+
+  if (
     host === "notion.so" ||
     host === "www.notion.so" ||
     (host.endsWith(".notion.site") && !host.startsWith("."))
@@ -273,7 +302,7 @@ function parseUrlTarget(raw: string, explicitId: string | undefined): ParsedValu
 
   return {
     ok: false,
-    error: "unsupported URL: only Linear, Jira, and Notion URLs are supported",
+    error: "unsupported URL: only GitHub, Linear, Jira, and Notion URLs are supported",
   };
 }
 
@@ -314,7 +343,7 @@ export function parseTarget({
       return {
         ok: false,
         error:
-          "provide a target (Linear, Jira, or Notion URL, or file path), --prompt, or --interactive",
+          "provide a target (GitHub, Linear, Jira, or Notion URL, or file path), --prompt, or --interactive",
       };
     }
 

@@ -73,6 +73,18 @@ test("round-trips jobs with defaults and JSON columns", () => {
     interactive: false,
   });
 
+  const githubJob = addJob("gh-123", {
+    targetKind: "github",
+    targetRef: "https://github.com/owner/repo/issues/123",
+  });
+
+  expect(getJob(db, githubJob.key)).toMatchObject({
+    id: "gh-123",
+    targetKind: "github",
+    targetRef: "https://github.com/owner/repo/issues/123",
+    interactive: false,
+  });
+
   const nextRun = {
     kind: "followup" as const,
     trigger: { reviewId: null, threads: ["t1"], checks: [], headSha: "abc" },

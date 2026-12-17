@@ -4,10 +4,10 @@
 
 A local job runner for coding agents, built on T3 Code.
 
-Queue a Linear ticket, Jira ticket, Notion page, local markdown file, or inline prompt. Chain
-related tasks with `--deps`. openmill spins up stacked git worktrees, starts T3 Code threads,
-watches GitHub PRs, runs CI and review follow-ups, and sends native desktop notifications when a
-PR needs your attention.
+Queue a GitHub issue, Linear ticket, Jira ticket, Notion page, local markdown file, or inline
+prompt. Chain related tasks with `--deps`. openmill spins up stacked git worktrees, starts T3 Code
+threads, watches GitHub PRs, runs CI and review follow-ups, and sends native desktop notifications
+when a PR needs your attention.
 
 Everything runs on your machine. There's no hosted service, no repo-level config file, and no
 `.gitignore` churn.
@@ -18,10 +18,10 @@ Everything runs on your machine. There's no hosted service, no repo-level config
 Claude Code and Codex in threads. openmill doesn't run agents itself. It starts T3 Code threads,
 polls them, and handles the git, GitHub, and notification work around them.
 
-openmill never calls the Linear, Jira, or Notion APIs itself. The agent inside T3 Code reads
-tickets through MCP servers, so Linear, Jira, and Notion URLs only work once you configure the
-matching MCP server in T3 Code. Local markdown files and inline prompts (`-p`) don't need any MCP
-setup.
+openmill never calls the GitHub, Linear, Jira, or Notion issue APIs itself. The agent inside T3
+Code reads GitHub issues with `gh` and reads Linear, Jira, and Notion links through MCP servers
+configured in T3 Code. GitHub issues, local markdown files, and inline prompts (`-p`) don't need
+any MCP setup.
 
 ## Install
 
@@ -63,6 +63,7 @@ openmill watch                       # follow the job until its draft PR opens
 Queue work from any supported target:
 
 ```sh
+openmill add https://github.com/acme/app/issues/123
 openmill add https://linear.app/acme/issue/ENG-142/oauth-login
 openmill add https://acme.atlassian.net/browse/PLAT-889 --deps eng-142
 openmill add docs/auth.md

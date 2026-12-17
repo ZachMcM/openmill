@@ -8,6 +8,7 @@ export const jobTargetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("linear"), url: z.string().url() }),
   z.object({ kind: z.literal("jira"), url: z.string().url() }),
   z.object({ kind: z.literal("notion"), url: z.string().url() }),
+  z.object({ kind: z.literal("github"), url: z.string().url() }),
   z.object({ kind: z.literal("prompt"), text: z.string().min(1) }),
   z.object({ kind: z.literal("none") }),
 ]);
