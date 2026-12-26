@@ -23,6 +23,8 @@ const restoringShim = {
 };
 const quickFailure = { last_exit: { exit_code: 2, error: "exit status 2" }, home: "/Users/me" };
 
+const missingCommand = { last_exit: { exit_code: 127, error: "exit status 127" } };
+
 const claude = {
   app: "claude-code",
   effective_app: "claude-code",
@@ -68,7 +70,8 @@ describe("parseOccupant", () => {
     expect(parseOccupant(claudeProcess)).toEqual({ kind: "agent", agent: "claude", pid: 50952 });
     expect(parseOccupant(codexProcess)).toEqual({ kind: "agent", agent: "codex", pid: 51020 });
     expect(parseOccupant(restoredShell)).toEqual({ kind: "shell" });
-    expect(parseOccupant(quickFailure)).toEqual({ kind: "exited" });
+    expect(parseOccupant(quickFailure)).toEqual({ kind: "exited", notFound: false });
+    expect(parseOccupant(missingCommand)).toEqual({ kind: "exited", notFound: true });
     expect(parseOccupant(restoringShim)).toEqual({ kind: "other", name: "rex" });
   });
 });

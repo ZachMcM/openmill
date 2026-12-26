@@ -8,7 +8,7 @@ import {
 import { getJob, updateRun, type Job, type Run } from "@openmill/db";
 import type { ThreadState } from "../runner/types.ts";
 import { branchState, git, withRepoLock } from "../sys/git.ts";
-import { runnerLabel, type MillContext } from "./context.ts";
+import { runnerLabel, sessionRef, type MillContext } from "./context.ts";
 import { completeFollowup } from "./followups.ts";
 import { awaitPush, endRun, fail, findPr, inEditTurn, notify, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
@@ -37,11 +37,17 @@ export async function finishRun(
     return;
   }
 
-  const stopShort = (reason: string) => {
-    if (thread === "gone") {
-      fail(ctx, job.key, run, EXITED_REASON);
-    } else {
+  const stopShort = async (reason: string) => {
+    if (thread !== "gone") {
       waitForInput(ctx, job, run, reason);
+
+      return;
+    }
+
+    const exited = await exitReason(ctx, job, run);
+
+    if (onSameSession(ctx, job)) {
+      fail(ctx, job.key, run, exited);
     }
   };
 
@@ -55,7 +61,7 @@ export async function finishRun(
     if (outcome === "done") {
       transition(ctx, job.key, { from: ["running"], to: "done", fields: { blockedReason: null } });
     } else {
-      stopShort(EDIT_UNPUSHED_REASON);
+      await stopShort(EDIT_UNPUSHED_REASON);
     }
 
     return;
@@ -73,7 +79,7 @@ export async function finishRun(
     if (job.interactive && thread !== "gone") {
       pauseForInput(ctx, job, run, interactiveReadyReason(runnerLabel(ctx, job)));
     } else {
-      stopShort(NO_DRAFT_REASON);
+      await stopShort(NO_DRAFT_REASON);
     }
 
     return;
@@ -96,8 +102,19 @@ export async function finishRun(
   } else if (outcome === "awaiting_push") {
     awaitPush(ctx, job.key);
   } else {
-    stopShort(UNPUSHED_REASON);
+    await stopShort(UNPUSHED_REASON);
   }
+}
+
+async function exitReason(ctx: MillContext, job: Job, run: Run | undefined): Promise<string> {
+  const reason =
+    job.threadId === null
+      ? undefined
+      : await ctx.runners[job.runner]
+          ?.exitReason?.(sessionRef(job, job.threadId, run))
+          .catch(() => undefined);
+
+  return reason ?? EXITED_REASON;
 }
 
 // A thread can link PRs from other branches, so only a PR found by the job's branch is adopted.

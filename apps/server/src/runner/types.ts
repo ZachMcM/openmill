@@ -112,6 +112,8 @@ export interface Runner {
   open(input: OpenInput): Promise<OpenedSession>;
   interrupt?(session: SessionRef): Promise<void>;
   close?(session: SessionRef): Promise<void>;
+  // Explains why a gone session's agent exited, when the runner can tell.
+  exitReason?(session: SessionRef): Promise<string | undefined>;
   // Returns a function that stops watching. The listener isn't called after that.
   watch?(listener: WatchListener): () => void;
 }

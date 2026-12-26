@@ -3,8 +3,11 @@ import { z } from "zod";
 import type { ThreadState } from "../types.ts";
 import { isAgent } from "./agents.ts";
 
+// The exit code a shell uses for a command it can't find.
+const NOT_FOUND_EXIT_CODE = 127;
+
 const processSchema = z.object({
-  last_exit: z.unknown(),
+  last_exit: z.object({ exit_code: z.number().optional() }).nullish(),
   foreground: z.object({ pid: z.number(), name: z.string() }).nullish(),
 });
 
@@ -41,14 +44,14 @@ const SHELLS = new Set([
 export type Occupant =
   | { kind: "agent"; agent: AgentName; pid: number }
   | { kind: "shell" }
-  | { kind: "exited" }
+  | { kind: "exited"; notFound: boolean }
   | { kind: "other"; name: string | null };
 
 export function parseOccupant(process: unknown): Occupant {
   const { last_exit: lastExit, foreground } = processSchema.parse(process);
 
-  if (lastExit !== null && lastExit !== undefined) {
-    return { kind: "exited" };
+  if (lastExit) {
+    return { kind: "exited", notFound: lastExit.exit_code === NOT_FOUND_EXIT_CODE };
   }
 
   if (!foreground) {

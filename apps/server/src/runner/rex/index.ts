@@ -367,6 +367,14 @@ export function createRexRunner(
       await closeTab(threadId);
     },
 
+    async exitReason({ threadId, provider, jobId }) {
+      const { occupant } = await readBlock(threadId);
+
+      return occupant.kind === "exited" && occupant.notFound
+        ? `Rex couldn't find ${provider}. Install it so that a new login shell can run it, then run openmill requeue ${jobId}`
+        : undefined;
+    },
+
     watch(listener) {
       return watchEvents(stream, listener);
     },
