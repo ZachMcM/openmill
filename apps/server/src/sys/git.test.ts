@@ -7,6 +7,8 @@ import {
   branchExists,
   fetchBranch,
   findBranchWorktree,
+  openNewBranch,
+  openPublishedBranch,
   prepareBranchForNewThread,
   removalRisk,
 } from "./git.ts";
@@ -138,5 +140,32 @@ describe("removalRisk", () => {
     await expect(prepareBranchForNewThread(repo, "feat/unpushed", ownedDir)).rejects.toThrow(
       /1 local commits not on origin/,
     );
+  });
+
+  it("catches a published branch up with origin without losing local work", async () => {
+    commit(worktree, "published");
+    run(worktree, "push", "-q", "origin", branch);
+    run(worktree, "reset", "-q", "--hard", "HEAD~1");
+
+    await openPublishedBranch(repo, worktree, branch);
+    expect(existsSync(join(worktree, "published"))).toBe(true);
+
+    commit(worktree, "unpushed");
+    writeFileSync(join(worktree, "draft"), "draft");
+    await openPublishedBranch(repo, worktree, branch);
+    expect(existsSync(join(worktree, "unpushed"))).toBe(true);
+
+    run(worktree, "reset", "-q", "--hard", "HEAD~2");
+    await expect(openPublishedBranch(repo, worktree, branch)).rejects.toThrow(
+      /uncommitted changes/,
+    );
+    expect(existsSync(join(worktree, "draft"))).toBe(true);
+  });
+
+  it("refuses to reuse a worktree that left the job's branch", async () => {
+    await openNewBranch(repo, worktree, branch, "main");
+    run(worktree, "checkout", "-q", "-b", "other");
+
+    await expect(openNewBranch(repo, worktree, branch, "main")).rejects.toThrow(/isn't on/);
   });
 });

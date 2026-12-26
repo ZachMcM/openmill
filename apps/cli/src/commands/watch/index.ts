@@ -230,9 +230,12 @@ async function watch(options: ListOptions): Promise<void> {
 
     if (action === "open-thread") {
       runAction(`opening thread for ${job.id}…`, async () => {
-        await activeClient.jobs.open(job.id, job.repo);
+        const { hint } = await activeClient.jobs.open(job.id, job.repo);
 
-        return { tone: "success", text: `opened thread for ${job.id}` };
+        return {
+          tone: "success",
+          text: hint ? `${job.id} is in ${hint}` : `opened thread for ${job.id}`,
+        };
       });
 
       return;

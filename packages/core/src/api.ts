@@ -122,6 +122,10 @@ export interface CancelResult {
   interrupted: boolean;
 }
 
+export interface OpenResult {
+  hint: string | null;
+}
+
 export const pruneRequestSchema = z.object({
   states: z
     .array(

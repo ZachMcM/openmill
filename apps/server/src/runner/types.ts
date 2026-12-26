@@ -69,6 +69,11 @@ export interface SessionReplacement {
   agentSessionId?: string;
 }
 
+export interface OpenedSession extends SessionReplacement {
+  // Where to find the session, for a runner that may not bring it into view.
+  hint?: string;
+}
+
 export interface SendResult extends SessionReplacement {
   runId: string | null;
 }
@@ -89,7 +94,7 @@ export interface Runner {
   send(input: SendInput): Promise<SendResult>;
   list(repoPath: string): Promise<ThreadState[]>;
   show(threadId: string): Promise<ThreadLookup>;
-  open(session: SessionRef): Promise<SessionReplacement>;
+  open(session: SessionRef): Promise<OpenedSession>;
   interrupt?(session: SessionRef): Promise<void>;
   close?(session: SessionRef): Promise<void>;
   watch?(onChange: () => void): () => void;

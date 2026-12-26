@@ -17,6 +17,7 @@ import {
   type JobList,
   type JobListQuery,
   type JobState,
+  type OpenResult,
   type Paths,
   type PruneRequest,
   type PruneResult,
@@ -167,7 +168,7 @@ export class Mill {
     return showJob(this.ctx, job);
   }
 
-  open(job: Job): Promise<void> {
+  open(job: Job): Promise<OpenResult> {
     return openJob(this.ctx, job);
   }
 

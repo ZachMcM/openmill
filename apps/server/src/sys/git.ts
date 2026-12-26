@@ -256,6 +256,52 @@ export async function fetchBranch(job: {
   return head;
 }
 
+async function assertHasBranch(repo: string, path: string, branch: string): Promise<void> {
+  const holder = await findBranchWorktree(repo, branch);
+
+  if (!holder || !samePath(holder, path)) {
+    throw new Error(`the worktree at ${path} isn't on ${branch}; check out ${branch} there first`);
+  }
+}
+
+export async function openNewBranch(
+  repo: string,
+  path: string,
+  branch: string,
+  start: string,
+): Promise<void> {
+  await ensureWorktree(repo, path, branch, start);
+  await assertHasBranch(repo, path, branch);
+}
+
+// Catches the worktree up with origin but keeps local work, so it fails when they conflict.
+export async function openPublishedBranch(
+  repo: string,
+  path: string,
+  branch: string,
+): Promise<void> {
+  await fetchBranch({ repoPath: repo, worktreePath: path, branchName: branch });
+  await assertHasBranch(repo, path, branch);
+
+  if ((await git(path, ["rev-list", "--count", `HEAD..origin/${branch}`])) === "0") {
+    return;
+  }
+
+  const synced = await fastForward(path, branch);
+
+  if ("problem" in synced) {
+    throw new Error(`can't update ${path} to origin/${branch}: ${synced.problem}`);
+  }
+}
+
+export async function gitDirs(worktree: string): Promise<{ gitDir: string; gitCommonDir: string }> {
+  const [gitDir = "", gitCommonDir = ""] = (
+    await git(worktree, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"])
+  ).split("\n");
+
+  return { gitDir, gitCommonDir };
+}
+
 function isInsideDir(parent: string, child: string): boolean {
   const rel = relative(canonicalPath(parent), canonicalPath(child));
 

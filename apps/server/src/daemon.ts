@@ -8,6 +8,7 @@ import { createApp } from "./http/app.ts";
 import { readConfig } from "./sys/config-store.ts";
 import { ghCli } from "./github/client.ts";
 import { Mill } from "./mill/index.ts";
+import { createRexRunner } from "./runner/rex/index.ts";
 import { createT3Runner } from "./runner/t3.ts";
 
 export interface ServerOptions {
@@ -35,7 +36,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       db,
       paths,
       config: await readConfig(paths.config),
-      runners: { t3: createT3Runner(paths.worktreesDir) },
+      runners: {
+        t3: createT3Runner(paths.worktreesDir),
+        rex: createRexRunner(paths.rexSession),
+      },
       github: ghCli,
       log: options.log,
       debug: process.env.OPENMILL_DEBUG ? options.log : undefined,

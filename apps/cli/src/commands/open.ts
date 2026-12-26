@@ -14,6 +14,10 @@ export function openCommand(): Command {
 
       const { client, job } = resolved;
 
-      await client.jobs.open(job.id, job.repo);
+      const { hint } = await client.jobs.open(job.id, job.repo);
+
+      if (hint) {
+        console.log(`${job.id} is in ${hint}`);
+      }
     });
 }

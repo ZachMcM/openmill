@@ -39,9 +39,7 @@ export function jobRoutes(mill: Mill) {
     .post("/:id/open", validate("query", jobQuerySchema), async (c) => {
       const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);
 
-      await mill.open(job);
-
-      return c.json({ ok: true });
+      return c.json(await mill.open(job));
     })
     .post("/:id/cancel", validate("query", jobQuerySchema), async (c) => {
       const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);

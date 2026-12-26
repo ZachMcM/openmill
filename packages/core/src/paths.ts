@@ -13,6 +13,7 @@ export interface Paths {
   pid: string;
   log: string;
   worktreesDir: string;
+  rexSession: string;
 }
 
 export function resolvePaths(): Paths {
@@ -29,6 +30,7 @@ export function resolvePaths(): Paths {
     pid: join(home, "server.pid"),
     log: join(home, "server.log"),
     worktreesDir: join(home, "worktrees"),
+    rexSession: join(home, "rex-session"),
   };
 }
 
