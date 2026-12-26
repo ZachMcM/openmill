@@ -1,9 +1,12 @@
-import type { JobState } from "@openmill/core";
+import type { JobState, RunnerName } from "@openmill/core";
 import type { Job } from "@openmill/db";
 import { justWentIdle, type Runner, type ThreadLookup, type ThreadState } from "./types.ts";
 
 const THREAD_POLL_MS = 2_500;
 const IDLE_POLL_MS = 15_000;
+
+// How often to check sessions whose changes already arrive as events.
+const BACKUP_POLL_MS = 30_000;
 
 const THREAD_STATES: readonly JobState[] = [
   "running",
@@ -24,7 +27,15 @@ export interface ThreadWatcherOptions {
   runnerFor: (job: TrackedJob) => Runner;
   jobs: () => TrackedJob[];
   onThread: (job: TrackedJob, thread: ThreadState | "gone") => Promise<void>;
+  // When to check an unchanged thread again because a time limit passes. Must be after now.
+  recheckAt: (job: TrackedJob, thread: ThreadState, now: number) => number | undefined;
   log: (message: string) => void;
+}
+
+interface GroupCheck {
+  startedAt: number;
+  failed: boolean;
+  recheckAt: number;
 }
 
 export function isTracked(job: Job): job is TrackedJob {
@@ -44,30 +55,58 @@ export class ThreadWatcher {
   private timer: NodeJS.Timeout | undefined;
   private polling: Promise<void> | undefined;
   private closed = false;
+  private woken = false;
+  private readonly changed = new Set<RunnerName>();
+  private readonly watches = new Map<RunnerName, () => void>();
+  private readonly connected = new Set<RunnerName>();
   private readonly seen = new Map<number, string>();
-  private readonly polledAt = new Map<string, number>();
+  private readonly checks = new Map<string, GroupCheck & { finishedAt: number }>();
   private readonly options: ThreadWatcherOptions;
 
   constructor(options: ThreadWatcherOptions) {
     this.options = options;
   }
 
-  wake(): void {
-    if (this.closed || this.polling || this.options.jobs().length === 0) {
+  // Checks every active job, or every job of one runner.
+  wake(runner?: RunnerName): void {
+    if (this.closed) {
       return;
     }
 
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.poll(), 0);
+    if (runner) {
+      this.changed.add(runner);
+    } else {
+      this.woken = true;
+    }
+
+    if (!this.polling) {
+      this.scheduleNext();
+    }
   }
 
   poll(): Promise<void> {
+    this.woken = true;
+
+    return this.run();
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    clearTimeout(this.timer);
+
+    for (const stop of this.watches.values()) {
+      stop();
+    }
+
+    await this.polling;
+  }
+
+  private run(): Promise<void> {
     if (this.closed) {
       return Promise.resolve();
     }
 
     clearTimeout(this.timer);
-    this.timer = undefined;
     this.polling ??= this.sweep().finally(() => {
       this.polling = undefined;
       this.scheduleNext();
@@ -76,82 +115,115 @@ export class ThreadWatcher {
     return this.polling;
   }
 
-  async close(): Promise<void> {
-    this.closed = true;
-    clearTimeout(this.timer);
-    await this.polling;
-  }
-
   private scheduleNext(): void {
-    const tracked = this.options.jobs();
-
-    if (this.closed || tracked.length === 0) {
+    if (this.closed) {
       return;
     }
 
-    const delay = tracked.some(isActive)
-      ? THREAD_POLL_MS
-      : Math.min(...tracked.map((job) => this.idleDue(pollKey(job)))) - Date.now();
+    const tracked = this.options.jobs();
 
-    this.timer = setTimeout(() => void this.poll(), Math.max(THREAD_POLL_MS, delay));
+    this.syncWatches(tracked);
+    clearTimeout(this.timer);
+
+    if (tracked.length === 0) {
+      return;
+    }
+
+    const due =
+      this.woken || this.changed.size > 0
+        ? 0
+        : Math.min(...Array.from(Map.groupBy(tracked, pollKey), (group) => this.dueAt(...group)));
+
+    this.timer = setTimeout(() => void this.run(), Math.max(0, due - Date.now()));
   }
 
-  private idleDue(key: string): number {
-    return (this.polledAt.get(key) ?? -Infinity) + IDLE_POLL_MS;
+  private syncWatches(tracked: TrackedJob[]): void {
+    const jobs = new Map(tracked.map((job) => [job.runner, job]));
+
+    for (const [name, stop] of this.watches) {
+      if (!jobs.has(name)) {
+        stop();
+        this.watches.delete(name);
+        this.connected.delete(name);
+      }
+    }
+
+    for (const [name, job] of jobs) {
+      if (this.watches.has(name)) {
+        continue;
+      }
+
+      const stop = this.options.runnerFor(job).watch?.({
+        isTracked: (threadId) =>
+          this.options.jobs().some((other) => other.runner === name && other.threadId === threadId),
+        onChange: () => this.wake(name),
+        onConnection: (connected) => {
+          if (connected) {
+            this.connected.add(name);
+          } else {
+            this.connected.delete(name);
+          }
+
+          this.wake(name);
+        },
+        log: this.options.log,
+      });
+
+      if (stop) {
+        this.watches.set(name, stop);
+      }
+    }
+  }
+
+  private dueAt(key: string, group: TrackedJob[]): number {
+    const check = this.checks.get(key);
+
+    if (!check) {
+      return 0;
+    }
+
+    const { startedAt, finishedAt, failed, recheckAt } = check;
+
+    if (!failed && group.some((job) => this.connected.has(job.runner))) {
+      return Math.min(finishedAt + BACKUP_POLL_MS, recheckAt);
+    }
+
+    const next = finishedAt + THREAD_POLL_MS;
+
+    return group.some(isActive) ? next : Math.max(next, startedAt + IDLE_POLL_MS);
   }
 
   private async sweep(): Promise<void> {
-    const { runnerFor, jobs, onThread, log } = this.options;
-    const tracked = jobs();
-    const groups = Map.groupBy(tracked, pollKey);
+    const { woken } = this;
+    const changed = new Set(this.changed);
 
-    for (const key of this.polledAt.keys()) {
+    this.woken = false;
+    this.changed.clear();
+
+    const tracked = this.options.jobs();
+    const groups = Map.groupBy(tracked, pollKey);
+    const checked = new Map<string, GroupCheck>();
+
+    for (const key of this.checks.keys()) {
       if (!groups.has(key)) {
-        this.polledAt.delete(key);
+        this.checks.delete(key);
       }
     }
 
     for (const [key, group] of groups) {
-      if (!group.some(isActive) && Date.now() < this.idleDue(key)) {
-        continue;
+      const requested =
+        (woken && group.some(isActive)) || group.some((job) => changed.has(job.runner));
+
+      if (requested || Date.now() >= this.dueAt(key, group)) {
+        checked.set(key, await this.checkGroup(group as [TrackedJob, ...TrackedJob[]]));
       }
+    }
 
-      this.polledAt.set(key, Date.now());
+    // Groups checked together stay due together.
+    const finishedAt = Date.now();
 
-      const [first] = group as [TrackedJob, ...TrackedJob[]];
-      const { repoPath } = first;
-      const runner = runnerFor(first);
-
-      const listed = await runner.list(repoPath).catch((error: unknown) => {
-        log(`${runner.displayName} thread list for ${repoPath} failed: ${String(error)}`);
-
-        return [];
-      });
-      const threads = new Map(listed.map((thread) => [thread.threadId, thread]));
-
-      for (const job of group) {
-        const thread = await this.read(runner, job, threads.get(job.threadId));
-
-        if (!thread) {
-          continue;
-        }
-
-        const idling = thread !== "gone" && justWentIdle(thread, Date.now());
-        const seen = `${job.state} ${idling} ${JSON.stringify(thread)}`;
-
-        if (
-          job.state !== "running" &&
-          job.state !== "awaiting_push" &&
-          this.seen.get(job.key) === seen
-        ) {
-          continue;
-        }
-
-        this.seen.set(job.key, seen);
-        await onThread(job, thread).catch((error: unknown) =>
-          log(`handling thread ${job.threadId} of ${job.id} failed: ${String(error)}`),
-        );
-      }
+    for (const [key, check] of checked) {
+      this.checks.set(key, { ...check, finishedAt });
     }
 
     const keys = new Set(tracked.map((job) => job.key));
@@ -161,6 +233,54 @@ export class ThreadWatcher {
         this.seen.delete(key);
       }
     }
+  }
+
+  private async checkGroup(group: [TrackedJob, ...TrackedJob[]]): Promise<GroupCheck> {
+    const { runnerFor, onThread, log } = this.options;
+    const [first] = group;
+    const { repoPath } = first;
+    const runner = runnerFor(first);
+    const startedAt = Date.now();
+    let failed = false;
+    let recheckAt = Infinity;
+
+    const listed = await runner.list(repoPath).catch((error: unknown) => {
+      log(`${runner.displayName} thread list for ${repoPath} failed: ${String(error)}`);
+
+      return [];
+    });
+    const threads = new Map(listed.map((thread) => [thread.threadId, thread]));
+
+    for (const job of group) {
+      const thread = await this.read(runner, job, threads.get(job.threadId));
+
+      if (!thread) {
+        failed = true;
+        continue;
+      }
+
+      const now = Date.now();
+      const idling = thread !== "gone" && justWentIdle(thread, now);
+      const seen = `${job.state} ${idling} ${JSON.stringify(thread)}`;
+
+      if (
+        job.state === "running" ||
+        job.state === "awaiting_push" ||
+        this.seen.get(job.key) !== seen
+      ) {
+        this.seen.set(job.key, seen);
+        await onThread(job, thread).catch((error: unknown) => {
+          failed = true;
+          log(`handling thread ${job.threadId} of ${job.id} failed: ${String(error)}`);
+        });
+      }
+
+      if (thread !== "gone") {
+        recheckAt = Math.min(recheckAt, this.options.recheckAt(job, thread, now) ?? Infinity);
+      }
+    }
+
+    return { startedAt, failed, recheckAt };
   }
 
   private async read(

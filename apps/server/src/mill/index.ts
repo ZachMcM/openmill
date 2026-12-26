@@ -63,6 +63,7 @@ import { applyMergeable, applyPrEvents } from "./pr-events.ts";
 import { pruneJobs } from "./prune.ts";
 import { graphFor, launch } from "./session.ts";
 import { applyGoneSession, applyThread } from "./threads.ts";
+import { recheckAt } from "./turns.ts";
 
 const HAND_OFF_CHECK_MS = 60_000;
 
@@ -115,8 +116,10 @@ export class Mill {
           await applyThread(this.ctx, job.key, thread);
         }
 
-        this.schedule();
+        // Waking the thread watcher from its own check would make it check forever.
+        this.advanceJobs();
       },
+      recheckAt: (job, thread, now) => recheckAt(latestRun(this.ctx.db, job.key), thread, now),
       log,
     });
     this.watcher = new PrWatcher({
@@ -287,6 +290,11 @@ export class Mill {
   }
 
   schedule(): void {
+    this.advanceJobs();
+    this.threads.wake();
+  }
+
+  private advanceJobs(): void {
     if (this.closed) {
       return;
     }
@@ -333,7 +341,6 @@ export class Mill {
 
     followUp(this.ctx);
     this.watcher.wake();
-    this.threads.wake();
     this.scheduleHandOffCheck(jobs);
     this.events.emit();
   }

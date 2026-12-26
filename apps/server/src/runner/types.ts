@@ -86,6 +86,14 @@ const IDLE_SETTLE_MS = 15_000;
 // "gone" needs positive evidence that the session no longer exists. A failed lookup throws.
 export type ThreadLookup = ThreadState | "gone" | undefined;
 
+export interface WatchListener {
+  isTracked(threadId: string): boolean;
+  // Says only that something changed. The watcher reads the current status itself.
+  onChange(): void;
+  onConnection(connected: boolean): void;
+  log(message: string): void;
+}
+
 export interface Runner {
   displayName: string;
   ready(): Promise<Readiness>;
@@ -97,7 +105,8 @@ export interface Runner {
   open(session: SessionRef): Promise<OpenedSession>;
   interrupt?(session: SessionRef): Promise<void>;
   close?(session: SessionRef): Promise<void>;
-  watch?(onChange: () => void): () => void;
+  // Returns a function that stops watching. The listener isn't called after that.
+  watch?(listener: WatchListener): () => void;
 }
 
 export type Runners = Partial<Record<RunnerName, Runner>>;
@@ -106,10 +115,12 @@ export function liveThread(lookup: ThreadLookup): ThreadState | undefined {
   return lookup === "gone" ? undefined : lookup;
 }
 
-export function justWentIdle({ status, statusUpdatedAt }: ThreadState, now: number): boolean {
-  return (
-    status === "idle" &&
-    statusUpdatedAt instanceof Date &&
-    now - statusUpdatedAt.getTime() < IDLE_SETTLE_MS
-  );
+export function idleSettlesAt({ status, statusUpdatedAt }: ThreadState): number | undefined {
+  return status === "idle" && statusUpdatedAt
+    ? statusUpdatedAt.getTime() + IDLE_SETTLE_MS
+    : undefined;
+}
+
+export function justWentIdle(thread: ThreadState, now: number): boolean {
+  return now < (idleSettlesAt(thread) ?? -Infinity);
 }

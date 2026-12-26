@@ -11,6 +11,7 @@ import { gitDirs, openNewBranch, openPublishedBranch, withRepoLock } from "../..
 import type { Runner, StartThreadInput, ThreadState } from "../types.ts";
 import { launchAgent, requireAgent } from "./agents.ts";
 import { createRex, isNotFound, requireRex, type RexCallOptions } from "./cli.ts";
+import { watchEvents } from "./events.ts";
 import { ownsStatus, parseOccupant, parseThread } from "./status.ts";
 
 const SESSION_LABEL = "openmill";
@@ -45,7 +46,7 @@ const newSessionSchema = z.object({
 const newWindowSchema = z.object({ block_ids: z.tuple([z.string()]) });
 
 export function createRexRunner(sessionFile: string): Runner {
-  const rex = createRex(process.env.OPENMILL_REX_SERVER);
+  const { call: rex, stream } = createRex(process.env.OPENMILL_REX_SERVER);
   const shellSince = new Map<string, number>();
   let opening: Promise<unknown> = Promise.resolve();
 
@@ -320,6 +321,10 @@ export function createRexRunner(sessionFile: string): Runner {
 
     async close({ threadId }) {
       await closeBlock(threadId);
+    },
+
+    watch(listener) {
+      return watchEvents(stream, listener);
     },
   };
 }

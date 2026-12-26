@@ -1,5 +1,5 @@
 import { updateRun, type NewRun, type Run } from "@openmill/db";
-import { justWentIdle, type ThreadState } from "../runner/types.ts";
+import { idleSettlesAt, justWentIdle, type ThreadState } from "../runner/types.ts";
 import type { MillContext } from "./context.ts";
 
 const SETTLE_GRACE_MS = 15_000;
@@ -29,9 +29,13 @@ export function turnStatus(
   return settled(run, thread, now) ? "settled" : "waiting";
 }
 
+function turnStartedAt(run: Run): Date {
+  return run.deliveredAt ?? run.statusAt ?? run.startedAt;
+}
+
 function timedTurnStatus(run: Run | undefined, thread: ThreadState, now: number): TurnStatus {
   const updatedAt = thread.statusUpdatedAt;
-  const startedAt = run && (run.deliveredAt ?? run.statusAt ?? run.startedAt);
+  const startedAt = run && turnStartedAt(run);
   const blocked = thread.pendingRequestCount > 0;
 
   if (!updatedAt || (startedAt && updatedAt < startedAt)) {
@@ -47,6 +51,20 @@ function timedTurnStatus(run: Run | undefined, thread: ThreadState, now: number)
   return busy(thread) || thread.pendingBackgroundTasks > 0 || justWentIdle(thread, now)
     ? "waiting"
     : "settled";
+}
+
+// The next time the turn can read differently even if the runner reports nothing new.
+export function recheckAt(
+  run: Run | undefined,
+  thread: ThreadState,
+  now: number,
+): number | undefined {
+  const times = [
+    idleSettlesAt(thread),
+    run && turnStartedAt(run).getTime() + START_TIMEOUT_MS,
+  ].filter((time) => time !== undefined && time > now) as number[];
+
+  return times.length > 0 ? Math.min(...times) : undefined;
 }
 
 // T3 Code can report a thread idle for a moment after start or send, before the new run registers.

@@ -1,4 +1,7 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { homedir } from "node:os";
+import { createInterface } from "node:readline";
 import { errorDetail, exec } from "../../sys/exec.ts";
 
 const APP_BINARY = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex";
@@ -15,7 +18,11 @@ export interface RexCallOptions {
   startServer?: boolean;
 }
 
-export type Rex = (args: string[], options?: RexCallOptions) => Promise<string>;
+export interface Rex {
+  call(args: string[], options?: RexCallOptions): Promise<string>;
+  // Yields output lines until the command exits, which always throws.
+  stream(args: string[], signal: AbortSignal): AsyncGenerator<string>;
+}
 
 // The daemon may have started inside a Rex tab, whose REX_* variables point commands at that tab.
 function rexEnv(): NodeJS.ProcessEnv {
@@ -52,22 +59,53 @@ export async function requireRex(): Promise<RexBinary> {
 export function createRex(server: string | undefined): Rex {
   let binary: RexBinary | undefined;
 
-  return async (args, { input, startServer = false } = {}) => {
+  async function command(args: string[], startServer: boolean) {
     binary ??= await requireRex();
 
     const flags = [...(server ? ["-S", server] : []), `--autostart=${startServer}`];
 
-    try {
-      return await exec(binary.path, [...flags, ...args], homedir(), { env: rexEnv(), input });
-    } catch (error) {
-      // The exec message repeats every argument, which can include the whole prompt.
-      const detail = errorDetail(error);
+    return { path: binary.path, args: [...flags, ...args] };
+  }
 
-      throw Object.assign(new Error(`rex ${args[0]} failed: ${detail}`, { cause: error }), {
-        detail,
-        code: (error as { code?: unknown }).code,
+  return {
+    async call(args, { input, startServer = false } = {}) {
+      const { path, args: allArgs } = await command(args, startServer);
+
+      try {
+        return await exec(path, allArgs, homedir(), { env: rexEnv(), input });
+      } catch (error) {
+        // The exec message repeats every argument, which can include the whole prompt.
+        const detail = errorDetail(error);
+
+        throw Object.assign(new Error(`rex ${args[0]} failed: ${detail}`, { cause: error }), {
+          detail,
+          code: (error as { code?: unknown }).code,
+        });
+      }
+    },
+
+    async *stream(args, signal) {
+      const { path, args: allArgs } = await command(args, false);
+      const child = spawn(path, allArgs, {
+        cwd: homedir(),
+        env: rexEnv(),
+        signal,
+        stdio: ["ignore", "pipe", "pipe"],
       });
-    }
+      const closed = once(child, "close");
+      let stderr = "";
+
+      closed.catch(() => {});
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+
+      yield* createInterface({ input: child.stdout });
+
+      const [code] = await closed;
+
+      throw new Error(`rex ${args[0]} exited with code ${code}: ${stderr.trim()}`);
+    },
   };
 }
 

@@ -1,7 +1,7 @@
 import type { Run } from "@openmill/db";
 import { describe, expect, it } from "vitest";
 import type { ThreadState } from "../runner/types.ts";
-import { hasNewerTurn, turnStatus } from "./turns.ts";
+import { hasNewerTurn, recheckAt, turnStatus } from "./turns.ts";
 
 const DELIVERED = 1_765_000_000_000;
 
@@ -97,5 +97,18 @@ describe("hasNewerTurn with status times", () => {
   it("ignores statuses from before a prompt whose turn was never seen", () => {
     expect(hasNewerTurn(makeRun(), makeThread("done", -60))).toBe(false);
     expect(hasNewerTurn(makeRun(), makeThread("done", 1))).toBe(true);
+  });
+});
+
+describe("recheckAt", () => {
+  it.each([
+    ["an idle status about to settle", makeThread("idle", 5), 10, 20],
+    ["an idle status that has settled", makeThread("idle", 5), 20, 120],
+    ["a prompt nobody has started", makeThread("idle", null), 10, 120],
+    ["a passed start limit", makeThread("idle", null), 120, undefined],
+  ])("handles %s", (_name, thread, now, expected) => {
+    expect(recheckAt(makeRun(), thread, at(now).getTime())).toBe(
+      expected === undefined ? undefined : at(expected).getTime(),
+    );
   });
 });
