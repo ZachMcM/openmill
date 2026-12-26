@@ -3,13 +3,22 @@ import { AGENTS, type AgentName } from "@openmill/core";
 
 const CODEX_PROFILE = "openmill";
 
-export interface LaunchInput {
-  prompt: string;
-  sessionId: string;
+interface AgentOptions {
   gitDir: string;
   gitCommonDir: string;
-  model?: string;
-  effort?: string;
+  model?: string | null;
+  effort?: string | null;
+}
+
+export interface LaunchInput extends AgentOptions {
+  prompt: string;
+  sessionId: string;
+}
+
+export interface ResumeInput extends AgentOptions {
+  sessionId: string;
+  // Leaving it out reopens the conversation without starting a turn.
+  message?: string;
 }
 
 export interface Launch {
@@ -51,7 +60,7 @@ function codexConfig(key: string, value: unknown): string[] {
 
 // The workspace sandbox keeps a worktree's git data read-only because it lives under the main
 // repo's .git, so every commit would need approval without these write rules.
-function codexPermissions({ gitDir, gitCommonDir }: LaunchInput): string[] {
+function codexPermissions({ gitDir, gitCommonDir }: AgentOptions): string[] {
   return [
     "--ask-for-approval",
     "on-request",
@@ -67,31 +76,60 @@ function codexPermissions({ gitDir, gitCommonDir }: LaunchInput): string[] {
   ];
 }
 
-const PRESETS: Record<AgentName, (input: LaunchInput) => Launch> = {
-  claude: ({ prompt, sessionId, model, effort }) => ({
-    command: [
+function claudeOptions({ model, effort }: AgentOptions): string[] {
+  return [
+    "--permission-mode",
+    "auto",
+    ...(model ? ["--model", model] : []),
+    ...(effort ? ["--effort", effort] : []),
+  ];
+}
+
+function codexOptions(options: AgentOptions): string[] {
+  return [
+    ...codexPermissions(options),
+    ...(options.model ? ["--model", options.model] : []),
+    ...(options.effort ? codexConfig("model_reasoning_effort", options.effort) : []),
+  ];
+}
+
+interface Preset {
+  launch(input: LaunchInput): Launch;
+  resume(input: ResumeInput): string[];
+}
+
+const PRESETS: Record<AgentName, Preset> = {
+  claude: {
+    launch: ({ prompt, sessionId, ...options }) => ({
+      command: ["claude", "--session-id", sessionId, ...claudeOptions(options), prompt],
+      agentSessionId: sessionId,
+    }),
+    resume: ({ message, sessionId, ...options }) => [
       "claude",
-      "--permission-mode",
-      "auto",
-      "--session-id",
+      "--resume",
       sessionId,
-      ...(model ? ["--model", model] : []),
-      ...(effort ? ["--effort", effort] : []),
-      prompt,
+      ...claudeOptions(options),
+      ...(message === undefined ? [] : [message]),
     ],
-    agentSessionId: sessionId,
-  }),
-  codex: (input) => ({
-    command: [
+  },
+  codex: {
+    launch: ({ prompt, ...options }) => ({
+      command: ["codex", ...codexOptions(options), prompt],
+    }),
+    resume: ({ message, sessionId, ...options }) => [
       "codex",
-      ...codexPermissions(input),
-      ...(input.model ? ["--model", input.model] : []),
-      ...(input.effort ? codexConfig("model_reasoning_effort", input.effort) : []),
-      input.prompt,
+      "resume",
+      ...codexOptions(options),
+      sessionId,
+      ...(message === undefined ? [] : [message]),
     ],
-  }),
+  },
 };
 
 export function launchAgent(agent: AgentName, input: LaunchInput): Launch {
-  return PRESETS[agent](input);
+  return PRESETS[agent].launch(input);
+}
+
+export function resumeAgent(agent: AgentName, input: ResumeInput): string[] {
+  return PRESETS[agent].resume(input);
 }

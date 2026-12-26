@@ -57,7 +57,12 @@ export interface SessionRef {
   agentSessionId: string | null;
 }
 
-export interface SendInput extends SessionRef {
+export interface OpenInput extends SessionRef {
+  // Turns false when the job no longer wants its session, which a slow reopen must respect.
+  isCurrent: () => boolean;
+}
+
+export interface SendInput extends OpenInput {
   message: string;
   // The run's full prompt, for starting over when the conversation can't be found. It equals
   // message unless message only continues earlier work, and is null when the job has no target.
@@ -66,7 +71,8 @@ export interface SendInput extends SessionRef {
 
 export interface SessionReplacement {
   threadId?: string;
-  agentSessionId?: string;
+  // Null means the new conversation's ID isn't known yet, so the old one must be forgotten.
+  agentSessionId?: string | null;
 }
 
 export interface OpenedSession extends SessionReplacement {
@@ -99,10 +105,11 @@ export interface Runner {
   ready(): Promise<Readiness>;
   // Resolves to undefined when isCurrent turns false before the thread starts.
   start(input: StartThreadInput): Promise<StartThreadResult | undefined>;
-  send(input: SendInput): Promise<SendResult>;
+  // Resolves to undefined when isCurrent turns false before the message is delivered.
+  send(input: SendInput): Promise<SendResult | undefined>;
   list(repoPath: string): Promise<ThreadState[]>;
   show(threadId: string): Promise<ThreadLookup>;
-  open(session: SessionRef): Promise<OpenedSession>;
+  open(input: OpenInput): Promise<OpenedSession>;
   interrupt?(session: SessionRef): Promise<void>;
   close?(session: SessionRef): Promise<void>;
   // Returns a function that stops watching. The listener isn't called after that.

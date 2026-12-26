@@ -23,7 +23,7 @@ import {
 } from "@openmill/db";
 import { fetchDefaultBranch, git, remoteBranchExists, samePath, withRepoLock } from "../sys/git.ts";
 import type { SessionReplacement } from "../runner/types.ts";
-import { runnerFor, runnerLabel, sessionRef, type Launch, type MillContext } from "./context.ts";
+import { runnerFor, runnerLabel, sessionRef, trackLaunch, type MillContext } from "./context.ts";
 import { fail, send, transition } from "./lifecycle.ts";
 import { interactiveReadyReason } from "./finish-run.ts";
 
@@ -60,19 +60,17 @@ export function launch(ctx: MillContext, key: number): void {
   const resumed = job.threadId !== null && (next === null || next.resume);
   const message = next?.message ?? (resumed ? RESUMED_MESSAGE : undefined);
 
-  const delivery = startRun(ctx, job, run, message)
-    .catch((error: unknown) => {
+  void trackLaunch(ctx, key, async () => {
+    try {
+      // An open that was already running may have replaced the job's session.
+      await startRun(ctx, getJob(ctx.db, key) ?? job, run, message);
+    } catch (error) {
       if (latestRun(ctx.db, key)?.id === run.id) {
         fail(ctx, key, getRun(ctx.db, run.id), (error as Error).message ?? String(error));
         ctx.schedule();
       }
-    })
-    .finally(() => {
-      ctx.launches.delete(pending);
-    });
-  const pending: Launch = Object.assign(delivery, { jobKey: key });
-
-  ctx.launches.add(pending);
+    }
+  });
 }
 
 async function startRun(
@@ -129,11 +127,18 @@ async function startRun(
   updateRun(ctx.db, run.id, { deliveredAt: new Date() });
 
   if (job.threadId) {
-    const { runId, ...replacement } = await runner.send({
+    const sent = await runner.send({
       ...sessionRef(job, job.threadId, run),
+      isCurrent: isCurrentRun,
       message: text,
       prompt,
     });
+
+    if (!sent) {
+      return;
+    }
+
+    const { runId, ...replacement } = sent;
 
     saveReplacement(ctx, job.key, job.threadId, replacement);
 

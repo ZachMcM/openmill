@@ -18,10 +18,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DiscoveredPr } from "../github/discover.ts";
 import type { Runner, ThreadLookup, ThreadState } from "../runner/types.ts";
 import { ThreadWatcher, isTracked } from "../runner/thread-watcher.ts";
-import { cancelJob } from "./actions.ts";
+import { cancelJob, openJob } from "./actions.ts";
 import { addBatch, addJob } from "./add.ts";
 import type { MillContext } from "./context.ts";
 import { SESSION_OPEN_REASON, removeWorktreeIfSafe } from "./lifecycle.ts";
+import { launch } from "./session.ts";
 import { applyGoneSession, applyThread } from "./threads.ts";
 
 const PR_URL = "https://github.com/org/repo/pull/42";
@@ -452,6 +453,65 @@ describe("add --force", () => {
 
     await expect(addJob(ctx, forced())).rejects.toThrow(elsewhere);
     expect(existsSync(elsewhere)).toBe(true);
+  });
+});
+
+describe("reopened sessions", () => {
+  it("sends a follow-up to the session an open just reopened", async () => {
+    const job = addStarted({
+      state: "queued",
+      prUrl: PR_URL,
+      baseBranch: "main",
+      prBaseBranch: "main",
+    });
+    const reopened = Promise.withResolvers<void>();
+    const sentTo: string[] = [];
+    const ctx = makeContext({
+      rex: makeRunner({
+        open: async () => {
+          await reopened.promise;
+
+          return { threadId: "block-2", agentSessionId: "session-2" };
+        },
+        send: async ({ threadId }) => {
+          sentTo.push(threadId);
+
+          return { runId: null };
+        },
+      }),
+    });
+
+    const opening = openJob(ctx, job);
+
+    launch(ctx, job.key);
+    reopened.resolve();
+    await opening;
+    await Promise.all(ctx.launches);
+
+    expect(sentTo).toEqual(["block-2"]);
+    expect(getJob(db, job.key)).toMatchObject({
+      threadId: "block-2",
+      agentSessionId: "session-2",
+      state: "running",
+    });
+    expect(latestRun(db, job.key)?.threadId).toBe("block-2");
+  });
+
+  it("doesn't take a reopened agent's first status for a new turn", async () => {
+    const job = addStarted({ state: "failed" }, { endedAt: new Date() });
+    const firstStatusAt = new Date();
+    const ctx = makeContext({
+      rex: makeRunner({ open: async () => ({ threadId: "block-2" }) }),
+    });
+
+    await openJob(ctx, job);
+    await applyThread(
+      ctx,
+      job.key,
+      makeThread({ threadId: "block-2", statusUpdatedAt: firstStatusAt }),
+    );
+
+    expect(getJob(db, job.key)?.state).toBe("failed");
   });
 });
 

@@ -11,6 +11,7 @@ import {
   openPublishedBranch,
   prepareBranchForNewThread,
   removalRisk,
+  restoreWorktree,
 } from "./git.ts";
 
 function run(cwd: string, ...args: string[]): string {
@@ -160,6 +161,28 @@ describe("removalRisk", () => {
       /uncommitted changes/,
     );
     expect(existsSync(join(worktree, "draft"))).toBe(true);
+  });
+
+  it("restores a missing worktree with its unpushed commits and leaves an existing one alone", async () => {
+    commit(worktree, "unpushed");
+    writeFileSync(join(worktree, "draft"), "draft");
+    await restoreWorktree(repo, worktree, branch);
+    expect(existsSync(join(worktree, "draft"))).toBe(true);
+
+    rmSync(worktree, { recursive: true });
+    await restoreWorktree(repo, worktree, branch);
+    expect(existsSync(join(worktree, "unpushed"))).toBe(true);
+  });
+
+  it("restores a worktree from origin when the local branch is gone too", async () => {
+    commit(worktree, "published");
+    run(worktree, "push", "-q", "origin", branch);
+    run(repo, "worktree", "remove", worktree);
+    run(repo, "branch", "-D", branch);
+    run(repo, "update-ref", "-d", `refs/remotes/origin/${branch}`);
+
+    await restoreWorktree(repo, worktree, branch);
+    expect(existsSync(join(worktree, "published"))).toBe(true);
   });
 
   it("refuses to reuse a worktree that left the job's branch", async () => {
