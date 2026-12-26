@@ -90,7 +90,7 @@ export async function addJob(ctx: MillContext, request: AddRequest): Promise<Add
     throw new Error("addJobs returned no result");
   }
 
-  return { id: result.id, action: result.action };
+  return { id: result.id, action: result.action, runner: result.runner };
 }
 
 export async function addBatch(
@@ -204,7 +204,12 @@ async function addJobs(
     return repoBatches
       .flatMap((repoBatch) => repoBatch.plans)
       .toSorted((left, right) => left.index - right.index)
-      .map(({ id, action, dependsOn }) => ({ id, action, dependsOn }));
+      .map(({ id, action, dependsOn, settings }) => ({
+        id,
+        action,
+        runner: settings.runner,
+        dependsOn,
+      }));
   });
 
   ctx.schedule();

@@ -7,6 +7,7 @@ import {
   type AddRequest,
 } from "@openmill/core";
 import pc from "picocolors";
+import { warnUnusableAgents } from "../../lib/agent-warnings.ts";
 import { connect } from "../../lib/connect.ts";
 import { readStdin } from "../../lib/system.ts";
 import { resolveFileTarget } from "../../lib/target.ts";
@@ -102,4 +103,8 @@ export async function addBatchFromInput(source: string, options: AddOptions): Pr
 
     console.log(`${pc.green(job.action)} ${pc.bold(job.id)}${deps}`);
   }
+
+  await warnUnusableAgents(
+    result.jobs.map(({ runner }, index) => ({ runner, agent: batch.jobs[index]?.provider })),
+  );
 }

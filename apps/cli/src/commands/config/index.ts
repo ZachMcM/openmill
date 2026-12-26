@@ -7,11 +7,12 @@ import {
 } from "@openmill/core";
 import { Command } from "commander";
 import pc from "picocolors";
+import { warnUnusableAgents } from "../../lib/agent-warnings.ts";
 import { repoPath, type RepoOption } from "../../lib/config-prompts.ts";
 import { connect } from "../../lib/connect.ts";
 import { table } from "../../lib/output.ts";
 import { isInteractive } from "../../lib/ui.ts";
-import { display, editKey, editKeys, interactive, unsetKey } from "./interactive.ts";
+import { NOT_SET, display, editKey, editKeys, interactive, unsetKey } from "./interactive.ts";
 
 const REPO_HELP = "the repo whose overrides to use";
 const KEYS_HELP = `${CONFIG_KEYS.join(", ")}; with --repo: ${REPO_CONFIG_KEYS.join(", ")}`;
@@ -61,7 +62,13 @@ export function configCommand(): Command {
         const options = command.optsWithGlobals<RepoOption>();
 
         if (key !== undefined && value !== undefined) {
-          await (await connect()).config.set(key, value, repoPath(options));
+          const { config: saved } = await (
+            await connect()
+          ).config.set(key, value, repoPath(options));
+
+          if (key === "agent") {
+            await warnUnusableAgents([{ runner: saved.runner, agent: value }]);
+          }
 
           return;
         }
@@ -78,7 +85,7 @@ export function configCommand(): Command {
 
   config
     .command("unset")
-    .description("remove a value so the default applies")
+    .description("remove a value and go back to the default, if it has one")
     .argument("[key]", KEYS_HELP)
     .action(async (key: string | undefined, _options: unknown, command: Command) => {
       const options = command.optsWithGlobals<RepoOption>();
@@ -105,7 +112,7 @@ export function configCommand(): Command {
       console.log(
         table(
           ["KEY", "VALUE"],
-          CONFIG_KEYS.map((key) => [key, display(values[key], "(default)")]),
+          CONFIG_KEYS.map((key) => [key, display(values[key], NOT_SET)]),
         ),
       );
 
