@@ -51,6 +51,18 @@ describe("parseThread", () => {
     });
   });
 
+  it("ignores PRs linked only because they share a native GitHub stack", () => {
+    const stacked = { url: "https://github.com/o/r/pull/48", state: "open", source: "stack" };
+    const created = { url: "https://github.com/o/r/pull/49", state: "open", source: "created" };
+
+    expect(parseThread({ ...listed, pullRequests: [stacked, created] })).toMatchObject({
+      linkedPullRequestUrl: created.url,
+    });
+    expect(parseThread({ ...listed, pullRequests: [stacked] })).toMatchObject({
+      linkedPullRequestUrl: null,
+    });
+  });
+
   it("prefers the linked PR and reads errors", () => {
     expect(
       parseThread(

@@ -83,7 +83,12 @@ function pullRequestUrl(thread: Raw): string | null {
   const linked = text(record(thread.linkedPullRequest).url);
   const open = (Array.isArray(thread.pullRequests) ? thread.pullRequests : [])
     .map(record)
-    .find((pr) => text(pr.url) && String(pr.state ?? "open").toLowerCase() === "open");
+    .find(
+      (pr) =>
+        text(pr.url) &&
+        pr.source !== "stack" &&
+        String(pr.state ?? "open").toLowerCase() === "open",
+    );
 
   return linked ?? text(open?.url);
 }
