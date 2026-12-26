@@ -112,6 +112,22 @@ describe("buildInteractivePrompt", () => {
   });
 });
 
+describe("PR context", () => {
+  it("keeps PRs out of native GitHub stacks, even with custom feature instructions", () => {
+    const target = { kind: "prompt", text: "Add rate limiting" } as const;
+    const prompts = [
+      buildFeaturePrompt({ ...base, target, instructions: "Custom instructions." }),
+      buildInteractivePrompt({ ...base, target }),
+    ];
+
+    for (const prompt of prompts) {
+      expect(prompt).toContain(
+        "- PR base: `main`\n- Any PR you open must be a regular PR against that base. Don't add it to a native GitHub stack,",
+      );
+    }
+  });
+});
+
 describe("buildFollowupPrompt", () => {
   it("keeps Context target-aware for file and inline prompt targets", () => {
     const common = {

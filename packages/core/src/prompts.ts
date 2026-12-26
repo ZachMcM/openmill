@@ -104,6 +104,13 @@ function context(target: PromptTarget | undefined, facts: Array<string | undefin
   }
 }
 
+function prFacts(baseBranch: string): string[] {
+  return [
+    `PR base: \`${baseBranch}\``,
+    "Any PR you open must be a regular PR against that base. Don't add it to a native GitHub stack, because openmill handles rebasing and retargeting.",
+  ];
+}
+
 function compose(sections: Array<[title: string, body: string]>): string {
   return `${sections.map(([title, body]) => `## ${title}\n\n${body.trim()}`).join("\n\n")}\n`;
 }
@@ -115,7 +122,7 @@ export function buildFeaturePrompt({
   instructions = DEFAULT_FEATURE_PROMPT,
 }: FeaturePromptInput): string {
   return compose([
-    ["Context", context(target, [inWorktree(branch), `PR base: \`${prBaseBranch}\``])],
+    ["Context", context(target, [inWorktree(branch), ...prFacts(prBaseBranch)])],
     ["Instructions", instructions],
   ]);
 }
@@ -185,7 +192,7 @@ export function buildInteractivePrompt({
   const instructions = `Read the repository's guidance${subject}, then wait for the user to tell you what to do. The user drives this session.`;
 
   return compose([
-    ["Context", context(target, [inWorktree(branch), `PR base: \`${prBaseBranch}\``])],
+    ["Context", context(target, [inWorktree(branch), ...prFacts(prBaseBranch)])],
     ["Instructions", instructions],
   ]);
 }
