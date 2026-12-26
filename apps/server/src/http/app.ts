@@ -4,6 +4,7 @@ import { configRoutes } from "./routes/config.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { jobRoutes } from "./routes/jobs.ts";
 import { promptRoutes } from "./routes/prompts.ts";
+import { runnerRoutes } from "./routes/runner.ts";
 import { systemRoutes } from "./routes/system.ts";
 import { ApiError } from "./validate.ts";
 
@@ -21,6 +22,7 @@ export function createApp(mill: Mill, { version, shutdown, onShutdown }: AppOpti
     .route("/", systemRoutes(mill, version, onShutdown))
     .route("/jobs", jobRoutes(mill))
     .route("/config", configRoutes(mill))
+    .route("/runner", runnerRoutes(mill))
     .route("/prompts", promptRoutes(mill))
     .route("/events", eventRoutes(mill, shutdown));
 }

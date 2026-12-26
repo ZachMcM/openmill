@@ -16,6 +16,8 @@ describe("config", () => {
     expect(parseConfigValue("concurrency", "4")).toEqual({ ok: true, value: 4 });
     expect(parseConfigValue("concurrency", "0").ok).toBe(false);
     expect(parseConfigValue("concurrency", "1.5").ok).toBe(false);
+    expect(parseConfigValue("agent", "codex")).toEqual({ ok: true, value: "codex" });
+    expect(parseConfigValue("agent", "gemini").ok).toBe(false);
     expect(parseConfigValue("notify_desktop", "false")).toEqual({ ok: true, value: false });
     expect(parseConfigValue("notify_desktop", "no").ok).toBe(false);
     expect(parseConfigValue("review_push", "auto")).toEqual({ ok: true, value: "auto" });
@@ -136,14 +138,7 @@ describe("config", () => {
 
     expect(CONFIG_JSON_SCHEMA.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
     expect(Object.keys(properties)).toEqual(
-      expect.arrayContaining([
-        ...CONFIG_KEYS,
-        "setupComplete",
-        "runner",
-        "agent",
-        "prompts",
-        "repos",
-      ]),
+      expect.arrayContaining([...CONFIG_KEYS, "setupComplete", "runner", "prompts", "repos"]),
     );
     expect(Object.keys(repoProperties)).toEqual(
       expect.arrayContaining([...REPO_CONFIG_KEYS, "prompts"]),

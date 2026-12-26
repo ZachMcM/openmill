@@ -8,6 +8,7 @@ import {
   meetsNodeVersion,
   parseVersion,
   pickLatestRelease,
+  supportedAgentVersion,
 } from "./versions.ts";
 
 describe("meetsNodeVersion", () => {
@@ -138,5 +139,18 @@ describe("pickLatestRelease", () => {
         prerelease: false,
       }),
     ).toBeUndefined();
+  });
+});
+
+describe("supportedAgentVersion", () => {
+  it("reads each agent's version output", () => {
+    expect(supportedAgentVersion("claude", "2.1.295 (Claude Code)\n")).toBe("2.1.295");
+    expect(supportedAgentVersion("codex", "codex-cli 0.180.0\n")).toBe("0.180.0");
+  });
+
+  it("rejects versions that can't report status, and output without a version", () => {
+    expect(() => supportedAgentVersion("claude", "2.1.294 (Claude Code)")).toThrow(/2\.1\.295/);
+    expect(() => supportedAgentVersion("codex", "codex-cli 0.99.0")).toThrow(/0\.163\.0/);
+    expect(() => supportedAgentVersion("codex", "")).toThrow(/didn't print a version/);
   });
 });

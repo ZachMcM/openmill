@@ -51,9 +51,9 @@ export function writePromptOverride(
   return update(path, (stored) => setIn(stored, [...owner, "prompts", kind], value));
 }
 
-export function writeSetupState(
+export function writeSetupFields(
   path: string,
-  fields: Pick<Config, "setupComplete">,
+  fields: Pick<Partial<Config>, "setupComplete" | "runner" | "agent">,
 ): Promise<Config> {
   return update(path, (stored) => {
     for (const [key, value] of Object.entries(fields)) {

@@ -5,6 +5,7 @@ import {
   isRepoConfigKey,
   parseConfigValue,
   parseRepoConfigValue,
+  unknownConfigKey,
   type ParsedValue,
 } from "@openmill/core";
 import { Hono } from "hono";
@@ -21,7 +22,7 @@ function repoKey(key: string) {
 
 function globalKey(key: string) {
   if (!isConfigKey(key)) {
-    throw new ApiError(400, `unknown config key ${key}`);
+    throw new ApiError(400, unknownConfigKey(key));
   }
 
   return key;

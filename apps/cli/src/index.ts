@@ -13,6 +13,7 @@ import { openCommand } from "./commands/open.ts";
 import { promptCommand } from "./commands/prompt.ts";
 import { pruneCommand } from "./commands/prune.ts";
 import { requeueCommand } from "./commands/requeue.ts";
+import { runnerCommand } from "./commands/runner.ts";
 import { serverCommand } from "./commands/server.ts";
 import { showCommand } from "./commands/show.ts";
 import { uninstallCommand } from "./commands/uninstall.ts";
@@ -35,6 +36,7 @@ const program = new Command()
   .addCommand(pruneCommand())
   .addCommand(configCommand())
   .addCommand(promptCommand())
+  .addCommand(runnerCommand())
   .addCommand(serverCommand())
   .addCommand(installCommand())
   .addCommand(doctorCommand())

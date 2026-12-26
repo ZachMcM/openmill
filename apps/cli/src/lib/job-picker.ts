@@ -15,15 +15,11 @@ import { age, answer, isInteractive, state } from "./ui.ts";
 
 type PickCommand = "show" | "open" | "cancel" | "requeue";
 
-interface JobRef {
-  id: string;
-  repo: string;
-  state?: string;
-}
+type JobRef = JobSummary | { id: string; repo: string; state?: undefined };
 
 const EMPTY_MESSAGES: Record<PickCommand, string> = {
   show: "no jobs to show",
-  open: "no jobs have a T3 Code thread",
+  open: "no jobs have a thread to open",
   cancel: "no jobs can be cancelled",
   requeue: "no jobs can be requeued",
 };

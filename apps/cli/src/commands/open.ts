@@ -3,7 +3,7 @@ import { resolveJob } from "../lib/job-picker.ts";
 
 export function openCommand(): Command {
   return new Command("open")
-    .description("open a job's T3 Code thread")
+    .description("open a job's agent thread")
     .argument("[id]")
     .action(async (id: string | undefined) => {
       const resolved = await resolveJob(id, "open");

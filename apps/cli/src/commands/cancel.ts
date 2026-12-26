@@ -2,6 +2,7 @@ import * as p from "@clack/prompts";
 import { Command } from "commander";
 import pc from "picocolors";
 import { resolveJob } from "../lib/job-picker.ts";
+import { CANCEL_WARNINGS, cancelNote } from "../lib/jobs.ts";
 import { answer, state } from "../lib/ui.ts";
 
 export function cancelCommand(): Command {
@@ -20,7 +21,7 @@ export function cancelCommand(): Command {
       if (job.state === "running") {
         const ok = answer(
           await p.confirm({
-            message: `${job.id} is running. openmill stops tracking it but can't interrupt its T3 Code turn. Cancel it?`,
+            message: `${job.id} is running. ${CANCEL_WARNINGS[job.runner]} Cancel it?`,
             initialValue: false,
           }),
         );
@@ -36,12 +37,10 @@ export function cancelCommand(): Command {
 
       console.log(`${pc.bold(job.id)} is ${state(result.state)}`);
 
-      if (result.stillRunning) {
-        console.log(
-          pc.dim(
-            `its T3 Code turn is still running because the t3 CLI can't interrupt it; stop it in T3 Code: ${result.threadLink ?? result.threadId}`,
-          ),
-        );
+      const note = cancelNote(job.id, result);
+
+      if (note) {
+        console.log(pc.dim(note));
       }
     });
 }

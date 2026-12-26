@@ -1,12 +1,14 @@
 import { isDeepStrictEqual } from "node:util";
 import * as p from "@clack/prompts";
 import {
+  AGENTS,
   CONFIG_KEYS,
   DEFAULT_CONFIG,
   PUSH_MODES,
   REPO_CONFIG_KEYS,
   isConfigKey,
   isRepoConfigKey,
+  unknownConfigKey,
   type ConfigKey,
   type PushMode,
   type RepoConfigKey,
@@ -37,6 +39,7 @@ const DONE = "done";
 
 const DESCRIPTIONS: Record<Key, string> = {
   base: "base branch for jobs with no dependency",
+  agent: "default agent for Rex jobs",
   concurrency: "maximum jobs running at once",
   notify_desktop: "native desktop notifications",
   trusted_bots: "bot logins whose reviews trigger follow-ups",
@@ -141,6 +144,13 @@ async function promptValue(snapshot: Snapshot, key: Key): Promise<string | undef
   const reset = inRepo && overridden ? { label: `Reset to global (${globalLabel})` } : undefined;
 
   switch (key) {
+    case "agent":
+      return selectValue(
+        DESCRIPTIONS[key],
+        AGENTS.map((agent) => ({ value: agent })),
+        text(value),
+        { label: "None", hint: "pass --provider for each job" },
+      );
     case "review_push":
     case "ci_push":
       return selectValue(
@@ -212,7 +222,7 @@ function scopedKey(scope: Scope, key: string): Key {
   throw new Error(
     scope.scope === "repo" && isConfigKey(key)
       ? `${key} can't be set per repo`
-      : `unknown config key ${key}`,
+      : unknownConfigKey(key),
   );
 }
 

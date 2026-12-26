@@ -21,11 +21,13 @@ export function isAgent(name: string | null | undefined): name is AgentName {
   return (AGENTS as readonly (string | null | undefined)[]).includes(name);
 }
 
+export function unsupportedAgent(name: string | null | undefined): string {
+  return `Rex can't run ${name ? `the agent "${name}"` : "a job without an agent"}; use one of ${AGENTS.join(", ")}`;
+}
+
 export function requireAgent(name: string | null | undefined): AgentName {
   if (!isAgent(name)) {
-    throw new Error(
-      `Rex can't run ${name ? `the agent "${name}"` : "a job without an agent"}; use one of ${AGENTS.join(", ")}`,
-    );
+    throw new Error(unsupportedAgent(name));
   }
 
   return name;

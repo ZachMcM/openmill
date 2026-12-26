@@ -8,6 +8,7 @@ import type {
   JobsEvent,
   PromptKind,
   PruneRequest,
+  RunnerSetRequest,
 } from "@openmill/core";
 import type { AppType } from "./app.ts";
 import { createSseParser } from "./sse.ts";
@@ -161,6 +162,9 @@ export function createClient(socketPath: string) {
         unwrap(api.config[":key"].$put({ param: { key }, query: { repo }, json: { value } })),
       unset: (key: string, repo?: string) =>
         unwrap(api.config[":key"].$delete({ param: { key }, query: { repo } })),
+    },
+    runner: {
+      set: (json: RunnerSetRequest) => unwrap(api.runner.$put({ json })),
     },
     prompts: {
       get: (kind: PromptKind, repo?: string) =>
