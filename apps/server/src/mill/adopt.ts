@@ -128,6 +128,7 @@ export async function adoptJob(ctx: MillContext, request: AdoptRequest): Promise
   return {
     id,
     state,
+    runner: settings.value.runner,
     branch,
     prBaseBranch,
     prUrl: pr?.url ?? null,

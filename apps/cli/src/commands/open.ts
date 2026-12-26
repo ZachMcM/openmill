@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import { resolveJob } from "../lib/job-picker.ts";
+import { spin } from "../lib/ui.ts";
 
 export function openCommand(): Command {
   return new Command("open")
@@ -14,7 +15,7 @@ export function openCommand(): Command {
 
       const { client, job } = resolved;
 
-      const { hint } = await client.jobs.open(job.id, job.repo);
+      const { hint } = await spin(`opening ${job.id}`, () => client.jobs.open(job.id, job.repo));
 
       if (hint) {
         console.log(`${job.id} is in ${hint}`);

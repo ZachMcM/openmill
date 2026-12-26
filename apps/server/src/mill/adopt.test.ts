@@ -209,6 +209,7 @@ describe("adoptJob", () => {
     expect(result).toEqual({
       id: "feat-oauth",
       state: "done",
+      runner: "t3",
       branch: "feat/oauth",
       prBaseBranch: "main",
       prUrl: pr.url,
@@ -285,7 +286,7 @@ describe("adoptJob", () => {
       force: false,
     });
 
-    expect(grandchild).toEqual({ id: "grandchild", action: "added" });
+    expect(grandchild).toEqual({ id: "grandchild", action: "added", runner: "t3" });
 
     const jobs = listJobs(db);
     const graph = graphFor(jobs, new Map(jobs.map((job) => [job.key, job])), listDependencies(db));
@@ -360,6 +361,7 @@ describe("adoptJob", () => {
     expect(adopted).toEqual({
       id: "feat-wip",
       state: "needs_input",
+      runner: "t3",
       branch: "feat/wip",
       prBaseBranch: "main",
       prUrl: null,
@@ -384,7 +386,7 @@ describe("adoptJob", () => {
       force: false,
     });
 
-    expect(stacked).toEqual({ id: "child", action: "added" });
+    expect(stacked).toEqual({ id: "child", action: "added", runner: "t3" });
     expect((await listJobsView(ctx, { repo })).jobs.map((job) => job.id)).toEqual([
       "feat-wip",
       "child",

@@ -180,9 +180,9 @@ describe("addBatch", () => {
     });
 
     expect(result.jobs).toEqual([
-      { id: "ui", action: "added", dependsOn: ["api"] },
-      { id: "api", action: "added", dependsOn: ["schema"] },
-      { id: "schema", action: "added", dependsOn: [] },
+      { id: "ui", action: "added", runner: "t3", dependsOn: ["api"] },
+      { id: "api", action: "added", runner: "t3", dependsOn: ["schema"] },
+      { id: "schema", action: "added", runner: "t3", dependsOn: [] },
     ]);
     expect(schedules).toBe(1);
     expect(depEdgesById()).toEqual([
@@ -228,9 +228,14 @@ describe("addBatch", () => {
     });
 
     expect(result.jobs).toEqual([
-      { id: "eng-140", action: "added", dependsOn: [] },
-      { id: "add-tests-login-api", action: "added", dependsOn: ["eng-140"] },
-      { id: "add-tests-login-api-2", action: "added", dependsOn: ["add-tests-login-api"] },
+      { id: "eng-140", action: "added", runner: "t3", dependsOn: [] },
+      { id: "add-tests-login-api", action: "added", runner: "t3", dependsOn: ["eng-140"] },
+      {
+        id: "add-tests-login-api-2",
+        action: "added",
+        runner: "t3",
+        dependsOn: ["add-tests-login-api"],
+      },
     ]);
     expect(depEdgesById()).toEqual([
       ["add-tests-login-api", "eng-140"],
@@ -256,9 +261,9 @@ describe("addBatch", () => {
     });
 
     expect(result.jobs).toEqual([
-      { id: "b", action: "updated", dependsOn: [] },
-      { id: "c", action: "updated", dependsOn: ["b"] },
-      { id: "d", action: "added", dependsOn: ["c"] },
+      { id: "b", action: "updated", runner: "t3", dependsOn: [] },
+      { id: "c", action: "updated", runner: "t3", dependsOn: ["b"] },
+      { id: "d", action: "added", runner: "t3", dependsOn: ["c"] },
     ]);
     expect(depEdgesById()).toEqual([
       ["c", "b"],
@@ -388,8 +393,8 @@ describe("addBatch", () => {
     });
 
     expect(forced.jobs).toEqual([
-      { id: "running-1", action: "requeued", dependsOn: [] },
-      { id: "running-2", action: "requeued", dependsOn: ["running-1"] },
+      { id: "running-1", action: "requeued", runner: "t3", dependsOn: [] },
+      { id: "running-2", action: "requeued", runner: "t3", dependsOn: ["running-1"] },
     ]);
     expect(latestRun(db, running.key)?.endedAt).not.toBeNull();
     expect(listJobs(db).find((job) => job.key === started2.key)?.state).toBe("queued");
@@ -485,9 +490,9 @@ describe("addBatch", () => {
     });
 
     expect(result.jobs).toEqual([
-      { id: "shared-id", action: "added", dependsOn: [] },
-      { id: "shared-id", action: "added", dependsOn: [] },
-      { id: "child", action: "added", dependsOn: ["shared-id"] },
+      { id: "shared-id", action: "added", runner: "t3", dependsOn: [] },
+      { id: "shared-id", action: "added", runner: "t3", dependsOn: [] },
+      { id: "child", action: "added", runner: "t3", dependsOn: ["shared-id"] },
     ]);
     expect(listJobs(db)).toHaveLength(3);
   });

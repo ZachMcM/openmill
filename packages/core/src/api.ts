@@ -44,6 +44,7 @@ export type AddAction = "added" | "updated" | "requeued";
 export interface AddResult {
   id: string;
   action: AddAction;
+  runner: RunnerName;
 }
 
 export interface AddBatchJobResult extends AddResult {
@@ -70,6 +71,7 @@ export type AdoptRequest = z.infer<typeof adoptRequestSchema>;
 export interface AdoptResult {
   id: string;
   state: JobState;
+  runner: RunnerName;
   branch: string;
   prBaseBranch: string;
   prUrl: string | null;

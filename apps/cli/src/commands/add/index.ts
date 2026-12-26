@@ -4,6 +4,7 @@ import { fallbackIdPrefix, parseEffort, parseModel, parseProvider } from "@openm
 import { ApiClientError, type Client } from "@openmill/server/client";
 import { Command } from "commander";
 import pc from "picocolors";
+import { warnUnusableAgents } from "../../lib/agent-warnings.ts";
 import { connect } from "../../lib/connect.ts";
 import {
   collectOption,
@@ -85,6 +86,7 @@ async function addInteractively(options: AddOptions): Promise<void> {
   const job = await queue(client, input.resolved, input.options);
 
   p.outro(`${job.action} ${job.id}`);
+  await warnUnusableAgents([{ runner: job.runner, agent: input.options.provider }]);
 }
 
 export function addCommand(): Command {
@@ -158,5 +160,6 @@ export function addCommand(): Command {
       const job = await spin(`queuing ${label}`, () => submit(client, resolved, options));
 
       console.log(`${pc.green(job.action)} ${pc.bold(job.id)}`);
+      await warnUnusableAgents([{ runner: job.runner, agent: options.provider }]);
     });
 }

@@ -15,6 +15,7 @@ import {
 } from "@openmill/core";
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
+import { warnUnusableAgents } from "../../lib/agent-warnings.ts";
 import {
   configValidator,
   pickScope,
@@ -36,6 +37,8 @@ interface KeyState {
 }
 
 const DONE = "done";
+
+export const NOT_SET = "(not set)";
 
 const DESCRIPTIONS: Record<Key, string> = {
   base: "base branch for jobs with no dependency",
@@ -100,7 +103,7 @@ function keyState({ config, repo }: Snapshot, key: Key): KeyState {
 }
 
 function currentValue(snapshot: Snapshot, key: Key): string {
-  return formatValue(keyState(snapshot, key).value, "(default)");
+  return formatValue(keyState(snapshot, key).value, key === "base" ? "(default)" : NOT_SET);
 }
 
 function keyOption(snapshot: Snapshot, key: Key, width: number) {
@@ -202,6 +205,10 @@ async function saveKey(
 
   p.log.success(`${key}: ${currentValue(snapshot, key)}`);
 
+  if (key === "agent") {
+    await warnUnusableAgents([{ runner: snapshot.config.runner, agent: value }]);
+  }
+
   return snapshot;
 }
 
@@ -263,7 +270,7 @@ export async function unsetKey(client: Client, scope: Scope): Promise<void> {
   const keys = keysFor(scope).filter((key) => keyState(snapshot, key).overridden);
 
   if (keys.length === 0) {
-    p.outro(scope.scope === "repo" ? "This repo has no overrides" : "Every key uses its default");
+    p.outro(scope.scope === "repo" ? "This repo has no overrides" : "Nothing to unset");
 
     return;
   }

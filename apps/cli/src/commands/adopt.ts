@@ -8,6 +8,7 @@ import {
 } from "@openmill/core";
 import { Command } from "commander";
 import pc from "picocolors";
+import { warnUnusableAgents } from "../lib/agent-warnings.ts";
 import { connect } from "../lib/connect.ts";
 import { collectOption, parseDeps, parseOption } from "../lib/target.ts";
 import { spin, state } from "../lib/ui.ts";
@@ -91,5 +92,6 @@ export function adoptCommand(): Command {
       console.log(
         `${pc.green("adopted")} ${pc.bold(job.id)} ${state(job.state)} ${pc.dim(`(${details.join(", ")})`)}`,
       );
+      await warnUnusableAgents([{ runner: job.runner, agent: options.provider }]);
     });
 }
