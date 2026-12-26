@@ -217,17 +217,19 @@ export class Mill {
     return { config: this.ctx.config };
   }
 
-  async setRunner(request: RunnerSetRequest): Promise<{ config: Config }> {
-    const ready = await runnerFor(this.ctx, request).ready();
+  async setRunner({ allowMissing, ...choice }: RunnerSetRequest): Promise<{ config: Config }> {
+    if (!allowMissing) {
+      const ready = await runnerFor(this.ctx, choice).ready();
 
-    if (!ready.ok) {
-      throw new ApiError(
-        409,
-        `the openmill server can't use this runner: ${ready.reason}. If you just installed it, run openmill server stop and try again.`,
-      );
+      if (!ready.ok) {
+        throw new ApiError(
+          409,
+          `the openmill server can't use this runner: ${ready.reason}. If you just installed it, run openmill server stop and try again.`,
+        );
+      }
     }
 
-    this.ctx.config = await writeSetupFields(this.ctx.paths.config, request);
+    this.ctx.config = await writeSetupFields(this.ctx.paths.config, choice);
 
     return { config: this.ctx.config };
   }

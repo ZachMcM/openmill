@@ -14,6 +14,8 @@ Schema give autocomplete and inline validation automatically.
 {
   "$schema": "./config.schema.json",
   "setupComplete": true,
+  "runner": "rex",
+  "agent": "claude",
   "concurrency": 2,
   "notify_desktop": true,
   "trusted_bots": [],
@@ -41,20 +43,23 @@ Schema give autocomplete and inline validation automatically.
 
 ## Global keys
 
-| Key                 | Default | Meaning                                                                                 |
-| ------------------- | ------- | --------------------------------------------------------------------------------------- |
-| `setupComplete`     | `false` | Set to `true` after `openmill install` completes so future updates skip the wizard      |
-| `concurrency`       | `2`     | Maximum jobs running at once. `needs_input` jobs don't count                            |
-| `notify_desktop`    | `true`  | Enable native desktop notifications (`Openmill.app` on macOS, `notify-send` on Linux)   |
-| `trusted_bots`      | `[]`    | Bot GitHub logins whose reviews and comments trigger follow-ups                         |
-| `review_push`       | `wait`  | `wait` or `auto` for pushes from review follow-ups and conflict reconciliation runs     |
-| `ci_push`           | `auto`  | `wait` or `auto` for pushes from CI follow-ups                                          |
-| `followup_attempts` | `3`     | Consecutive follow-up or conflict runs on the same issue before moving to `needs_input` |
-| `prompts`           | `{}`    | Global instruction overrides for `feature` and `followup` runs                          |
-| `repos`             | `{}`    | Per-repo overrides keyed by absolute git repository root path                           |
+| Key                 | Default | Meaning                                                                                        |
+| ------------------- | ------- | ---------------------------------------------------------------------------------------------- |
+| `setupComplete`     | `false` | Set to `true` after `openmill install` completes so future updates skip the wizard             |
+| `runner`            | `t3`    | Where new jobs run, `t3` or `rex`. Change it with `openmill runner`, not `openmill config set` |
+| `agent`             | unset   | Default agent for Rex jobs, `claude` or `codex`                                                |
+| `concurrency`       | `2`     | Maximum jobs running at once. `needs_input` jobs don't count                                   |
+| `notify_desktop`    | `true`  | Enable native desktop notifications (`Openmill.app` on macOS, `notify-send` on Linux)          |
+| `trusted_bots`      | `[]`    | Bot GitHub logins whose reviews and comments trigger follow-ups                                |
+| `review_push`       | `wait`  | `wait` or `auto` for pushes from review follow-ups and conflict reconciliation runs            |
+| `ci_push`           | `auto`  | `wait` or `auto` for pushes from CI follow-ups                                                 |
+| `followup_attempts` | `3`     | Consecutive follow-up or conflict runs on the same issue before moving to `needs_input`        |
+| `prompts`           | `{}`    | Global instruction overrides for `feature` and `followup` runs                                 |
+| `repos`             | `{}`    | Per-repo overrides keyed by absolute git repository root path                                  |
 
-Provider, model, and effort defaults come from T3 Code's project settings rather than `config.json`.
-Override them for a single job with `--provider`, `--model`, and `--effort` on `openmill add`.
+On T3 Code, provider, model, and effort defaults come from the project settings in T3 Code. On Rex,
+the provider defaults to `agent`, and the agent uses its own model and effort defaults. Override
+them for a single job with `--provider`, `--model`, and `--effort` on `openmill add`.
 
 ## Per-repo overrides
 
@@ -68,6 +73,8 @@ defaults. A repo entry can override:
 - `ci_push`
 - `followup_attempts`
 - `prompts` (`feature` and `followup`)
+
+`runner` and `agent` are global only.
 
 ## Editing config from the CLI
 

@@ -90,7 +90,9 @@ async function startRun(
   }
 
   if (!readiness.ok) {
-    throw new Error(readiness.reason);
+    throw new Error(
+      `${readiness.reason}. Once ${runner.displayName} is installed, run openmill requeue ${job.id}. If it already is, run openmill server stop first.`,
+    );
   }
 
   const branches = await withRepoLock(job.repoPath, async () => {

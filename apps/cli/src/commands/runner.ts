@@ -11,12 +11,14 @@ import pc from "picocolors";
 import { connect } from "../lib/connect.ts";
 import {
   countByRunner,
+  pickAgent,
+  pickRunner,
   selectAgent,
+  todoReminder,
   unfinishedOn,
-  verifyAgent,
-  verifyRunner,
+  type Picked,
 } from "../lib/runners.ts";
-import { isInteractive } from "../lib/ui.ts";
+import { isInteractive, warn } from "../lib/ui.ts";
 
 interface RunnerOptions {
   agent?: AgentName;
@@ -43,18 +45,22 @@ async function resolveAgent(chosen: AgentName | undefined, config: Config): Prom
   return selectAgent();
 }
 
-async function switchRunner(runner: RunnerName, options: RunnerOptions): Promise<void> {
-  await verifyRunner(runner);
+async function switchRunner(requested: RunnerName, options: RunnerOptions): Promise<void> {
+  const interactive = isInteractive();
+  const pickedRunner = await pickRunner(requested, interactive);
+  const runner = pickedRunner.value;
 
   const client = await connect();
   const { config: current } = await client.config.get();
-  const agent = runner === "rex" ? await resolveAgent(options.agent, current) : undefined;
+  let pickedAgent: Picked<AgentName> | undefined;
 
-  if (agent) {
-    await verifyAgent(agent);
+  if (runner === "rex") {
+    pickedAgent = await pickAgent(await resolveAgent(options.agent, current), interactive);
   }
 
-  await client.runner.set({ runner, agent });
+  const agent = pickedAgent?.value;
+
+  await client.runner.set({ runner, agent, allowMissing: pickedRunner.todo !== undefined });
 
   console.log(`new jobs run in ${RUNNER_LABELS[runner]}${agent ? ` with ${agent}` : ""}`);
 
@@ -64,6 +70,12 @@ async function switchRunner(runner: RunnerName, options: RunnerOptions): Promise
     if (other !== runner) {
       console.log(pc.dim(`${unfinishedOn(other, count)} will finish there`));
     }
+  }
+
+  const reminder = todoReminder(pickedRunner, pickedAgent);
+
+  if (reminder) {
+    warn(reminder);
   }
 }
 

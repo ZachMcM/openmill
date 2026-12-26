@@ -2,15 +2,14 @@ import { mkdir } from "node:fs/promises";
 import * as p from "@clack/prompts";
 import { iconPath } from "@openmill/assets";
 import {
+  AGENTS,
   DEFAULT_PROMPTS,
   PROMPT_KINDS,
-  RUNNER_LABELS,
   RUNNERS,
   resolvePaths,
   type Config,
   type Paths,
   type PromptKind,
-  type RunnerName,
 } from "@openmill/core";
 import {
   ensureConfigSchema,
@@ -26,7 +25,15 @@ import { configValidator } from "../lib/config-prompts.ts";
 import { localClient, serverStatus, stopServer } from "../lib/connect.ts";
 import { editInEditor } from "../lib/editor.ts";
 import { ensureMacosNotifierApp } from "../lib/macos-notifier.ts";
-import { selectAgent, verifyAgent, verifyRunner } from "../lib/runners.ts";
+import {
+  pickAgent,
+  pickRunner,
+  selectAgent,
+  selectRunner,
+  todoReminder,
+  verifyAgent,
+  verifyRunner,
+} from "../lib/runners.ts";
 import { hasCommand, run } from "../lib/system.ts";
 import { answer, handleCancel, step } from "../lib/ui.ts";
 import { meetsNodeVersion, MIN_NODE_MAJOR } from "../lib/versions.ts";
@@ -56,54 +63,55 @@ async function checkPrerequisites(): Promise<void> {
 
 type RunnerChoice = Pick<Config, "runner" | "agent">;
 
-async function verifyConfigured({ runner, agent }: RunnerChoice): Promise<void> {
+async function warnUnless(verify: Promise<string>, alternative: string): Promise<void> {
   try {
-    await verifyRunner(runner);
+    await verify;
   } catch (error) {
-    throw new Error(
-      `${(error as Error).message}, or pick another runner with openmill runner <${RUNNERS.join("|")}>`,
-      { cause: error },
+    p.log.warn(
+      `${(error as Error).message}. Fix that before you add jobs, or ${alternative}. Run ${pc.bold("openmill doctor")} to check.`,
     );
   }
+}
+
+async function checkConfigured({ runner, agent }: RunnerChoice): Promise<void> {
+  await warnUnless(
+    verifyRunner(runner),
+    `pick another runner with ${pc.bold(`openmill runner <${RUNNERS.join("|")}>`)}`,
+  );
 
   if (runner !== "rex") {
     return;
   }
 
+  const setAgent = pc.bold(`openmill config set agent <${AGENTS.join("|")}>`);
+
   if (agent) {
-    await verifyAgent(agent);
+    await warnUnless(verifyAgent(agent), `pick another agent with ${setAgent}`);
   } else {
-    p.log.warn(`No default agent. Run ${pc.bold("openmill config set agent <name>")} to pick one.`);
+    p.log.warn(`No default agent. Run ${setAgent} to pick one.`);
   }
 }
 
-async function promptRunner(current: Config): Promise<RunnerChoice> {
-  const runner = answer(
-    await p.select<RunnerName>({
-      message: "Where should openmill run jobs?",
-      options: [
-        { value: "t3", label: RUNNER_LABELS.t3, hint: "each job is a T3 Code thread" },
-        { value: "rex", label: RUNNER_LABELS.rex, hint: "each job is a terminal tab" },
-      ],
-      initialValue: current.runner,
-    }),
-  );
+async function promptRunner(
+  current: Config,
+): Promise<{ choice: RunnerChoice; reminder: string | undefined }> {
+  const runner = await pickRunner(await selectRunner(current.runner), true);
 
-  await verifyRunner(runner);
-
-  if (runner !== "rex") {
-    return { runner };
+  if (runner.value !== "rex") {
+    return { choice: { runner: runner.value }, reminder: todoReminder(runner) };
   }
 
-  const agent = await selectAgent(current.agent);
+  const agent = await pickAgent(await selectAgent(current.agent), true);
 
-  await verifyAgent(agent);
-
-  return { runner, agent };
+  return {
+    choice: { runner: runner.value, agent: agent.value },
+    reminder: todoReminder(runner, agent),
+  };
 }
 
-async function promptConfig(path: string, current: Config): Promise<void> {
-  const runner = await promptRunner(current);
+// Returns what the user still has to install.
+async function promptConfig(path: string, current: Config): Promise<string | undefined> {
+  const { choice, reminder } = await promptRunner(current);
   const concurrency = answer(
     await p.text({
       message: "How many jobs can run at once?",
@@ -166,7 +174,7 @@ async function promptConfig(path: string, current: Config): Promise<void> {
     }
   }
 
-  await writeSetupFields(path, runner);
+  await writeSetupFields(path, choice);
   await writeConfigValue(path, "concurrency", Number(concurrency));
 
   for (const [kind, value] of promptUpdates) {
@@ -180,6 +188,8 @@ async function promptConfig(path: string, current: Config): Promise<void> {
   if (promptMode === "default" && hasCustomPrompts) {
     p.log.info("Reset global prompt overrides to defaults.");
   }
+
+  return reminder;
 }
 
 async function setUpMacosNotifier(paths: Paths): Promise<void> {
@@ -259,10 +269,12 @@ async function install(options: InstallOptions): Promise<void> {
       !options.yes &&
       Boolean(process.stdin.isTTY);
 
+    let reminder: string | undefined;
+
     if (wizard) {
-      await promptConfig(paths.config, config);
+      reminder = await promptConfig(paths.config, config);
     } else {
-      await verifyConfigured(config);
+      await checkConfigured(config);
     }
 
     await setUpMacosNotifier(paths);
@@ -270,6 +282,11 @@ async function install(options: InstallOptions): Promise<void> {
     await writeSetupFields(paths.config, { setupComplete: true });
 
     p.note("openmill add <url-or-file>\nopenmill watch\nopenmill open <id>", "Next steps");
+
+    if (reminder) {
+      p.log.warn(reminder);
+    }
+
     p.outro("openmill is installed");
   } catch (error) {
     handleCancel(error, "Install cancelled");

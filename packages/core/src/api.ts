@@ -170,6 +170,7 @@ export type JobListQuery = z.infer<typeof jobListQuerySchema>;
 export const runnerSetSchema = z.object({
   runner: z.enum(RUNNERS),
   agent: z.enum(AGENTS).optional(),
+  allowMissing: z.boolean().optional(),
 });
 
 export type RunnerSetRequest = z.infer<typeof runnerSetSchema>;
