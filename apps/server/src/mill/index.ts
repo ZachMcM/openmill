@@ -26,6 +26,7 @@ import {
   type RepoConfig,
   type RepoConfigKey,
   type ResolvedRepoConfig,
+  type RunnerSetRequest,
   type SchedulableJob,
 } from "@openmill/core";
 import { latestRun, listDependencies, listJobs, updateJob, type Db, type Job } from "@openmill/db";
@@ -39,6 +40,7 @@ import {
   writeConfigValue,
   writePromptOverride,
   writeRepoConfigValue,
+  writeSetupFields,
 } from "../sys/config-store.ts";
 import { createEventBus, type EventBus } from "../sys/events.ts";
 import { gitRoot } from "../sys/git.ts";
@@ -208,6 +210,21 @@ export class Mill {
     this.ctx.config = await writeConfigValue(this.ctx.paths.config, key, value);
 
     this.schedule();
+
+    return { config: this.ctx.config };
+  }
+
+  async setRunner(request: RunnerSetRequest): Promise<{ config: Config }> {
+    const ready = await runnerFor(this.ctx, request).ready();
+
+    if (!ready.ok) {
+      throw new ApiError(
+        409,
+        `the openmill server can't use this runner: ${ready.reason}. If you just installed it, run openmill server stop and try again.`,
+      );
+    }
+
+    this.ctx.config = await writeSetupFields(this.ctx.paths.config, request);
 
     return { config: this.ctx.config };
   }

@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { RUNNER_LABELS } from "@openmill/core";
 import { z } from "zod";
 import { ApiError } from "../../http/validate.ts";
 import { errorDetail, exec } from "../../sys/exec.ts";
@@ -175,7 +176,7 @@ export function createRexRunner(sessionFile: string): Runner {
   }
 
   return {
-    displayName: "Rex",
+    displayName: RUNNER_LABELS.rex,
 
     async ready() {
       try {

@@ -4,17 +4,20 @@ import { iconPath } from "@openmill/assets";
 import {
   DEFAULT_PROMPTS,
   PROMPT_KINDS,
+  RUNNER_LABELS,
+  RUNNERS,
   resolvePaths,
   type Config,
   type Paths,
   type PromptKind,
+  type RunnerName,
 } from "@openmill/core";
 import {
   ensureConfigSchema,
   readConfig,
   writeConfigValue,
   writePromptOverride,
-  writeSetupState,
+  writeSetupFields,
 } from "@openmill/server/config";
 import { Command } from "commander";
 import pc from "picocolors";
@@ -23,6 +26,7 @@ import { configValidator } from "../lib/config-prompts.ts";
 import { localClient, serverStatus, stopServer } from "../lib/connect.ts";
 import { editInEditor } from "../lib/editor.ts";
 import { ensureMacosNotifierApp } from "../lib/macos-notifier.ts";
+import { selectAgent, verifyAgent, verifyRunner } from "../lib/runners.ts";
 import { hasCommand, run } from "../lib/system.ts";
 import { answer, handleCancel, step } from "../lib/ui.ts";
 import { meetsNodeVersion, MIN_NODE_MAJOR } from "../lib/versions.ts";
@@ -39,13 +43,9 @@ async function checkPrerequisites(): Promise<void> {
     );
   }
 
-  for (const tool of ["git", "gh", "t3"]) {
+  for (const tool of ["git", "gh"]) {
     if (!(await hasCommand(tool))) {
-      throw new Error(
-        tool === "t3"
-          ? "t3 isn't on PATH. Install T3 Code and its t3 CLI; openmill runs every job in a T3 Code thread."
-          : `${tool} isn't installed or isn't on PATH`,
-      );
+      throw new Error(`${tool} isn't installed or isn't on PATH`);
     }
   }
 
@@ -54,7 +54,56 @@ async function checkPrerequisites(): Promise<void> {
   }
 }
 
+type RunnerChoice = Pick<Config, "runner" | "agent">;
+
+async function verifyConfigured({ runner, agent }: RunnerChoice): Promise<void> {
+  try {
+    await verifyRunner(runner);
+  } catch (error) {
+    throw new Error(
+      `${(error as Error).message}, or pick another runner with openmill runner <${RUNNERS.join("|")}>`,
+      { cause: error },
+    );
+  }
+
+  if (runner !== "rex") {
+    return;
+  }
+
+  if (agent) {
+    await verifyAgent(agent);
+  } else {
+    p.log.warn(`No default agent. Run ${pc.bold("openmill config set agent <name>")} to pick one.`);
+  }
+}
+
+async function promptRunner(current: Config): Promise<RunnerChoice> {
+  const runner = answer(
+    await p.select<RunnerName>({
+      message: "Where should openmill run jobs?",
+      options: [
+        { value: "t3", label: RUNNER_LABELS.t3, hint: "each job is a T3 Code thread" },
+        { value: "rex", label: RUNNER_LABELS.rex, hint: "each job is a terminal tab" },
+      ],
+      initialValue: current.runner,
+    }),
+  );
+
+  await verifyRunner(runner);
+
+  if (runner !== "rex") {
+    return { runner };
+  }
+
+  const agent = await selectAgent(current.agent);
+
+  await verifyAgent(agent);
+
+  return { runner, agent };
+}
+
 async function promptConfig(path: string, current: Config): Promise<void> {
+  const runner = await promptRunner(current);
   const concurrency = answer(
     await p.text({
       message: "How many jobs can run at once?",
@@ -117,6 +166,7 @@ async function promptConfig(path: string, current: Config): Promise<void> {
     }
   }
 
+  await writeSetupFields(path, runner);
   await writeConfigValue(path, "concurrency", Number(concurrency));
 
   for (const [kind, value] of promptUpdates) {
@@ -211,11 +261,13 @@ async function install(options: InstallOptions): Promise<void> {
 
     if (wizard) {
       await promptConfig(paths.config, config);
+    } else {
+      await verifyConfigured(config);
     }
 
     await setUpMacosNotifier(paths);
     await stopStaleServer(wizard);
-    await writeSetupState(paths.config, { setupComplete: true });
+    await writeSetupFields(paths.config, { setupComplete: true });
 
     p.note("openmill add <url-or-file>\nopenmill watch\nopenmill open <id>", "Next steps");
     p.outro("openmill is installed");

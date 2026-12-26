@@ -1,9 +1,17 @@
 import { existsSync } from "node:fs";
-import { resolvePaths, type Config, type Paths } from "@openmill/core";
+import {
+  RUNNER_LABELS,
+  resolvePaths,
+  type AgentName,
+  type Config,
+  type JobSummary,
+  type Paths,
+} from "@openmill/core";
 import { readConfig } from "@openmill/server/config";
 import { Command } from "commander";
 import pc from "picocolors";
 import { localClient, serverStatus } from "../lib/connect.ts";
+import { countByRunner, unfinishedOn, verifyAgent, verifyRunner } from "../lib/runners.ts";
 import { hasCommand, run } from "../lib/system.ts";
 import { meetsNodeVersion, MIN_NODE_MAJOR } from "../lib/versions.ts";
 
@@ -72,18 +80,57 @@ async function checkGh(): Promise<Check[]> {
   ];
 }
 
-async function checkT3(): Promise<Check[]> {
-  const result = await run("t3", ["--version"]);
-
-  if (!result.ok) {
-    return [
-      { level: "fail", label: "t3", detail: "not found on PATH or not responding to --version" },
-    ];
+async function checkTool(label: string, verify: () => Promise<string>): Promise<Check> {
+  try {
+    return { level: "pass", label, detail: await verify() };
+  } catch (error) {
+    return { level: "fail", label, detail: (error as Error).message };
   }
+}
+
+async function checkT3(): Promise<Check[]> {
+  const t3 = await checkTool("t3", () => verifyRunner("t3"));
+
+  return t3.level === "pass" ? [t3, ...(await checkT3Project())] : [t3];
+}
+
+async function checkRex(agent: AgentName | undefined): Promise<Check[]> {
+  const rex = await checkTool("rex", () => verifyRunner("rex"));
 
   return [
-    { level: "pass", label: "t3", detail: result.stdout.trim() },
-    ...(await checkT3Project()),
+    rex,
+    agent
+      ? await checkTool(agent, () => verifyAgent(agent))
+      : {
+          level: "warn",
+          label: "agent",
+          detail: "no default agent for Rex jobs, run openmill config set agent <name>",
+        },
+  ];
+}
+
+async function unfinishedJobs(): Promise<JobSummary[]> {
+  try {
+    return (await localClient().jobs.list()).jobs;
+  } catch {
+    return [];
+  }
+}
+
+async function checkRunners({ runner, agent }: Config): Promise<Check[]> {
+  const others = [...countByRunner(await unfinishedJobs())].filter(([name]) => name !== runner);
+  const needed = [runner, ...others.map(([name]) => name)];
+  const checks = await Promise.all(
+    needed.map((name) => (name === "t3" ? checkT3() : checkRex(agent))),
+  );
+
+  return [
+    {
+      level: "info",
+      label: "runner",
+      detail: [RUNNER_LABELS[runner], ...others.map((other) => unfinishedOn(...other))].join(", "),
+    },
+    ...checks.flat(),
   ];
 }
 
@@ -118,7 +165,7 @@ function t3ProjectProblem(stderr: string, root: string): string {
   return stderr.trim().split("\n")[0] || "t3 thread list failed";
 }
 
-async function loadConfig(paths: Paths): Promise<Check[]> {
+async function checkConfig(paths: Paths): Promise<Check[]> {
   let config: Config;
 
   try {
@@ -130,6 +177,7 @@ async function loadConfig(paths: Paths): Promise<Check[]> {
   }
 
   return [
+    ...(await checkRunners(config)),
     config.setupComplete
       ? { level: "pass", label: "config", detail: paths.config }
       : { level: "warn", label: "config", detail: "setup isn't complete, run openmill install" },
@@ -179,8 +227,7 @@ async function doctor(): Promise<void> {
     checkNode(),
     checkGit(),
     checkGh(),
-    checkT3(),
-    loadConfig(paths),
+    checkConfig(paths),
     checkMacosNotifier(paths),
     checkServer(paths),
   ]);

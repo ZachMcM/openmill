@@ -37,13 +37,13 @@ export function adoptCommand(): Command {
     .option("--base <branch>", "base branch when adopting a branch with no open PR and no --deps")
     .option(
       "--provider <name>",
-      "T3 Code provider for follow-ups and restacks (requires --model)",
+      "agent for follow-ups and restacks: claude or codex on Rex, a provider on T3 Code (needs --model there)",
       parseOption(parseProvider),
     )
     .option("--model <name>", "model for follow-ups and restacks", parseOption(parseModel))
     .option(
       "--effort <level>",
-      "effort for follow-ups and restacks (requires --provider and --model)",
+      "effort for follow-ups and restacks (needs --provider and --model on T3 Code)",
       parseOption(parseEffort),
     )
     .action(async (target: string | undefined, options: AdoptOptions) => {

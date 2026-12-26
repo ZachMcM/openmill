@@ -10,6 +10,8 @@ export type PushMode = (typeof PUSH_MODES)[number];
 export type RunnerName = (typeof RUNNERS)[number];
 export type AgentName = (typeof AGENTS)[number];
 
+export const RUNNER_LABELS: Record<RunnerName, string> = { t3: "T3 Code", rex: "Rex" };
+
 export type PromptOverrides = Partial<Record<PromptKind, string>>;
 
 export interface RepoConfig {
@@ -37,6 +39,7 @@ export interface Config {
 }
 
 export const CONFIG_KEYS = [
+  "agent",
   "concurrency",
   "notify_desktop",
   "trusted_bots",
@@ -74,6 +77,12 @@ export function isConfigKey(key: string): key is ConfigKey {
   return (CONFIG_KEYS as readonly string[]).includes(key);
 }
 
+export function unknownConfigKey(key: string): string {
+  return key === "runner"
+    ? `runner isn't a config key; use openmill runner <${RUNNERS.join("|")}>`
+    : `unknown config key ${key}`;
+}
+
 export function isRepoConfigKey(key: string): key is RepoConfigKey {
   return (REPO_CONFIG_KEYS as readonly string[]).includes(key);
 }
@@ -106,6 +115,8 @@ export const parseProvider = parseNonEmpty("provider");
 
 export function parseConfigValue(key: ConfigKey, value: string): ParsedValue<Config[ConfigKey]> {
   switch (key) {
+    case "agent":
+      return parseOneOf(key, AGENTS)(value);
     case "concurrency":
       return parsePositiveInteger(key, value);
     case "notify_desktop":
@@ -216,7 +227,6 @@ export function resolveConfig(stored: unknown): Config {
   config.setupComplete =
     typeof stored.setupComplete === "boolean" ? stored.setupComplete : undefined;
   config.runner = RUNNERS.find((name) => name === stored.runner) ?? DEFAULT_CONFIG.runner;
-  config.agent = AGENTS.find((name) => name === stored.agent);
   config.prompts = parsePrompts(stored.prompts);
   config.repos = parseRepos(stored.repos);
 

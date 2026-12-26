@@ -1,9 +1,13 @@
 import * as p from "@clack/prompts";
 import {
+  AGENTS,
   EFFORTS,
+  RUNNER_LABELS,
   parseEffort,
   parseProvider,
   validateJobId,
+  type AgentName,
+  type Config,
   type IdSource,
   type JobSummary,
 } from "@openmill/core";
@@ -128,7 +132,16 @@ async function promptBase(): Promise<string | undefined> {
   return base === "" ? undefined : base;
 }
 
-async function promptProvider(): Promise<string | undefined> {
+function promptRexAgent(fallback?: AgentName): Promise<string | undefined> {
+  return selectValue(
+    "Agent",
+    AGENTS.map((value) => ({ value })),
+    undefined,
+    fallback === undefined ? undefined : { label: `Default (${fallback})` },
+  );
+}
+
+async function promptT3Provider(): Promise<string | undefined> {
   const provider = await selectValue("T3 Code provider", PROVIDERS, undefined, T3_DEFAULT);
 
   if (provider !== OTHER) {
@@ -147,11 +160,11 @@ async function promptProvider(): Promise<string | undefined> {
   ).trim();
 }
 
-async function promptModel(required: boolean): Promise<string | undefined> {
+async function promptModel(blank: string, required = false): Promise<string | undefined> {
   const model = answer(
     await p.text({
       message: "Model",
-      placeholder: required ? "required with a provider" : "blank uses the T3 Code project default",
+      placeholder: required ? "required with a provider" : `blank uses ${blank}`,
       validate: (input = "") => (required && input.trim() === "" ? MODEL_REQUIRED : undefined),
     }),
   ).trim();
@@ -178,10 +191,26 @@ async function promptEffort(): Promise<string | undefined> {
   ).trim();
 }
 
-async function promptOverrides(stacked: boolean): Promise<Partial<AddOptions>> {
+async function promptRunnerOverrides({ runner, agent }: Config): Promise<Partial<AddOptions>> {
+  if (runner === "rex") {
+    return {
+      provider: await promptRexAgent(agent),
+      model: await promptModel("the agent's default"),
+      effort: await promptEffort(),
+    };
+  }
+
+  const provider = await promptT3Provider();
+  const model = await promptModel("the T3 Code project default", provider !== undefined);
+  const effort = provider !== undefined && model !== undefined ? await promptEffort() : undefined;
+
+  return { provider, model, effort };
+}
+
+async function promptOverrides(config: Config, stacked: boolean): Promise<Partial<AddOptions>> {
   const override = answer(
     await p.confirm({
-      message: "Override base branch, provider, model, or effort?",
+      message: `Override base branch, ${config.runner === "rex" ? "agent" : "provider"}, model, or effort?`,
       initialValue: false,
     }),
   );
@@ -191,11 +220,8 @@ async function promptOverrides(stacked: boolean): Promise<Partial<AddOptions>> {
   }
 
   const base = stacked ? undefined : await promptBase();
-  const provider = await promptProvider();
-  const model = await promptModel(provider !== undefined);
-  const effort = provider !== undefined && model !== undefined ? await promptEffort() : undefined;
 
-  return { base, provider, model, effort };
+  return { base, ...(await promptRunnerOverrides(config)) };
 }
 
 export async function promptAdd(
@@ -203,6 +229,7 @@ export async function promptAdd(
   options: AddOptions,
   jobs: JobSummary[],
 ): Promise<{ resolved: ResolvedTargetInput; options: AddOptions }> {
+  const { config } = await client.config.get();
   const kind = answer(
     await p.select<TargetKind>({
       message: "What do you want to queue?",
@@ -216,7 +243,7 @@ export async function promptAdd(
         {
           value: "session",
           label: "Interactive session",
-          hint: "worktree + T3 Code thread, no autonomous PR loop",
+          hint: `worktree + ${RUNNER_LABELS[config.runner]} thread, no autonomous PR loop`,
         },
       ],
     }),
@@ -256,12 +283,16 @@ export async function promptAdd(
   );
   const merged: AddOptions = {
     ...options,
-    ...(hasOverride ? {} : await promptOverrides(deps.length > 0)),
+    ...(hasOverride ? {} : await promptOverrides(config, deps.length > 0)),
     id,
     deps,
     prompt,
     interactive,
   };
+
+  if (config.runner === "rex" && !merged.provider && !config.agent) {
+    merged.provider = await promptRexAgent();
+  }
 
   return {
     resolved: { ...resolveTargetInput(target, merged, process.cwd()), idSource },

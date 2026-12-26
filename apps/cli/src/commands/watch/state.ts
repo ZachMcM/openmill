@@ -1,6 +1,11 @@
-import type { JobSummary } from "@openmill/core";
+import { RUNNER_LABELS, type JobSummary } from "@openmill/core";
 import pc from "picocolors";
-import { isCancellableJob, isOpenableJob, isRequeueableJob } from "../../lib/jobs.ts";
+import {
+  CANCEL_WARNINGS,
+  isCancellableJob,
+  isOpenableJob,
+  isRequeueableJob,
+} from "../../lib/jobs.ts";
 
 export type WatchAction = "open-thread" | "open-pr" | "requeue" | "cancel";
 
@@ -250,7 +255,7 @@ export function visibleWindow(
 export function unavailableReason(job: JobSummary, action: WatchAction): string | null {
   switch (action) {
     case "open-thread":
-      return isOpenableJob(job) ? null : `${job.id} has no T3 Code thread yet`;
+      return isOpenableJob(job) ? null : `${job.id} has no ${RUNNER_LABELS[job.runner]} thread yet`;
     case "open-pr":
       return job.prUrl !== null ? null : `${job.id} has no PR yet`;
     case "requeue":
@@ -259,7 +264,7 @@ export function unavailableReason(job: JobSummary, action: WatchAction): string 
       }
 
       if (job.state === "needs_input") {
-        return `${job.id} is waiting for an answer; open its T3 Code thread (o)`;
+        return `${job.id} is waiting for an answer; open its ${RUNNER_LABELS[job.runner]} thread (o)`;
       }
 
       return `${job.id} is ${job.state} and can't be requeued`;
@@ -303,7 +308,7 @@ export function formatWatchFooter({
   if (confirmCancel) {
     const prompt =
       confirmCancel.state === "running"
-        ? `${pc.yellow("cancel")} ${pc.bold(confirmCancel.id)}? openmill stops tracking it; its T3 Code turn keeps running ${pc.dim("[y/N]")}`
+        ? `${pc.yellow("cancel")} ${pc.bold(confirmCancel.id)}? ${CANCEL_WARNINGS[confirmCancel.runner]} ${pc.dim("[y/N]")}`
         : `${pc.yellow("cancel")} ${pc.bold(confirmCancel.id)}? ${pc.dim("[y/N]")}`;
 
     lines.push(prompt);

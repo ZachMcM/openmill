@@ -103,20 +103,20 @@ export function addCommand(): Command {
     .option("-p, --prompt <text>", "inline prompt target")
     .option(
       "--interactive",
-      "create a stacked worktree and T3 Code thread without the autonomous PR loop",
+      "create a stacked worktree and agent thread without the autonomous PR loop",
       false,
     )
     .option("--repo <path>", "target repo (default: the git root of the current directory)")
     .option("--base <branch>", "base branch for jobs with no dependency")
     .option(
       "--provider <name>",
-      "T3 Code provider for this job (requires --model)",
+      "agent for this job: claude or codex on Rex, a provider on T3 Code (needs --model there)",
       parseOption(parseProvider),
     )
     .option("--model <name>", "model for this job", parseOption(parseModel))
     .option(
       "--effort <level>",
-      "effort for this job (requires --provider and --model)",
+      "effort for this job (needs --provider and --model on T3 Code)",
       parseOption(parseEffort),
     )
     .option("--force", "re-queue a job that already started", false)

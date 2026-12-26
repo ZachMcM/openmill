@@ -1,6 +1,10 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import type { AgentName } from "@openmill/core";
 
 export const MIN_NODE_MAJOR = 24;
+
+// The first releases that report their status to the terminal, which is how Rex jobs are tracked.
+const MIN_AGENT_VERSIONS: Record<AgentName, string> = { claude: "2.1.295", codex: "0.163.0" };
 
 export function meetsNodeVersion(version: string): boolean {
   return Number(version.replace(/^v/, "").split(".")[0]) >= MIN_NODE_MAJOR;
@@ -95,6 +99,21 @@ export function isNewerVersion(candidate: string, current: string): boolean {
   }
 
   return compareParsed(parsedCandidate, parsedCurrent) > 0;
+}
+
+export function supportedAgentVersion(agent: AgentName, output: string): string {
+  const version = /\d+\.\d+\.\d+/.exec(output)?.[0];
+  const minimum = MIN_AGENT_VERSIONS[agent];
+
+  if (!version) {
+    throw new Error(`${agent} --version didn't print a version; Rex jobs need ${minimum} or later`);
+  }
+
+  if (isNewerVersion(minimum, version)) {
+    throw new Error(`${agent} is ${version}, but Rex jobs need ${minimum} or later`);
+  }
+
+  return version;
 }
 
 export function isPrerelease(version: string): boolean {

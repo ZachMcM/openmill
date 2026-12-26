@@ -1,3 +1,4 @@
+import { RUNNER_LABELS } from "@openmill/core";
 import { Command } from "commander";
 import pc from "picocolors";
 import { resolveJob } from "../lib/job-picker.ts";
@@ -5,7 +6,7 @@ import { state } from "../lib/ui.ts";
 
 export function showCommand(): Command {
   return new Command("show")
-    .description("show a job and its T3 Code thread")
+    .description("show a job and its agent thread")
     .argument("[id]")
     .action(async (id: string | undefined) => {
       const resolved = await resolveJob(id, "show");
@@ -19,6 +20,8 @@ export function showCommand(): Command {
       const targetLabel =
         job.targetKind === "none" ? "interactive" : `${job.targetKind}: ${job.targetRef ?? ""}`;
       const mode: Array<[string, string]> = job.interactive ? [["mode", "interactive"]] : [];
+      const unset = pc.dim(job.runner === "t3" ? "(T3 Code default)" : "(agent default)");
+      const link: Array<[string, string]> = job.threadLink ? [["threadLink", job.threadLink]] : [];
       const fields: Array<[string, string]> = [
         ["id", pc.bold(job.id)],
         ["repo", job.repo],
@@ -28,11 +31,12 @@ export function showCommand(): Command {
         ["state", `${state(job.state)}${job.reason ? ` (${job.reason})` : ""}`],
         ["branch", `${job.branch}${job.prBaseBranch ? ` -> ${job.prBaseBranch}` : ""}`],
         ["worktree", job.worktree],
-        ["provider", job.provider ?? pc.dim("(T3 Code default)")],
-        ["model", job.model ?? pc.dim("(T3 Code default)")],
-        ["effort", job.effort ?? pc.dim("(T3 Code default)")],
+        ["runner", RUNNER_LABELS[job.runner]],
+        ["provider", job.provider ?? unset],
+        ["model", job.model ?? unset],
+        ["effort", job.effort ?? unset],
         ["thread", job.threadId ?? "-"],
-        ["threadLink", job.threadLink ?? "-"],
+        ...link,
         ["pr", job.prUrl ?? "-"],
         ["result", job.lastResult ? JSON.stringify(job.lastResult) : "-"],
       ];

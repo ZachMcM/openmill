@@ -2,12 +2,15 @@ import { resolve } from "node:path";
 import {
   JOB_STATES,
   REQUEUEABLE_STATES,
+  RUNNER_LABELS,
   canTransition,
   parseSince,
+  type CancelResult,
   type JobList,
   type JobListQuery,
   type JobState,
   type JobSummary,
+  type RunnerName,
 } from "@openmill/core";
 import type { Command } from "commander";
 import pc from "picocolors";
@@ -41,6 +44,25 @@ export function isOpenableJob(job: JobSummary): boolean {
 
 export function isCancellableJob(job: JobSummary): boolean {
   return canTransition(job.state as JobState, "cancelled");
+}
+
+export const CANCEL_WARNINGS: Record<RunnerName, string> = {
+  t3: "openmill stops tracking it but can't interrupt its T3 Code turn.",
+  rex: "openmill stops its agent and leaves its Rex tab open.",
+};
+
+export function cancelNote(id: string, result: CancelResult): string | undefined {
+  if (result.interrupted) {
+    return `the agent was stopped; its ${RUNNER_LABELS[result.runner]} tab is still open`;
+  }
+
+  if (!result.stillRunning) {
+    return undefined;
+  }
+
+  return result.runner === "t3"
+    ? `its T3 Code turn is still running because the t3 CLI can't interrupt it; stop it in T3 Code: ${result.threadLink ?? result.threadId}`
+    : `its agent is still running because openmill couldn't interrupt it; stop it in its Rex tab: openmill open ${id}`;
 }
 
 export function isRequeueableJob(job: JobSummary): boolean {

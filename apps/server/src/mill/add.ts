@@ -1,4 +1,5 @@
 import {
+  AGENTS,
   SESSION_STATES,
   UPDATABLE_STATES,
   branchName,
@@ -29,6 +30,7 @@ import {
   type Queryable,
 } from "@openmill/db";
 import { ApiError } from "../http/validate.ts";
+import { isAgent, unsupportedAgent } from "../runner/rex/agents.ts";
 import { gitRoot, listJobBranchIds } from "../sys/git.ts";
 import type { MillContext } from "./context.ts";
 import { derivedBase, resolveDerivedId, sameReusableTarget, targetRef } from "./job-id.ts";
@@ -443,9 +445,16 @@ export function resolveRunnerSettings(
 
   const provider = settings.provider ?? config.agent;
 
-  return provider
+  if (!provider) {
+    return {
+      ok: false,
+      error: `no agent for this job; pass --provider or run openmill config set agent <${AGENTS.join("|")}>`,
+    };
+  }
+
+  return isAgent(provider)
     ? { ok: true, value: { ...settings, provider } }
-    : { ok: false, error: "no agent for this job; pass --provider or set agent in config.json" };
+    : { ok: false, error: unsupportedAgent(provider) };
 }
 
 function modelOverrideError(
@@ -454,11 +463,11 @@ function modelOverrideError(
   effort: string | null,
 ): string | undefined {
   if (provider !== null && model === null) {
-    return "--provider requires --model";
+    return "--provider requires --model on T3 Code";
   }
 
   if (effort !== null && (provider === null || model === null)) {
-    return "--effort requires --provider and --model";
+    return "--effort requires --provider and --model on T3 Code";
   }
 
   return undefined;

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { RunnerName } from "./config.ts";
+import { AGENTS, RUNNERS, type RunnerName } from "./config.ts";
 import { PROMPT_KINDS } from "./prompts.ts";
 import { FINISHED_STATES, JOB_STATES, type JobState } from "./states.ts";
 import { ID_SOURCES, type TargetKind } from "./targets.ts";
@@ -164,6 +164,13 @@ export const jobListQuerySchema = z.object({
 });
 
 export type JobListQuery = z.infer<typeof jobListQuerySchema>;
+
+export const runnerSetSchema = z.object({
+  runner: z.enum(RUNNERS),
+  agent: z.enum(AGENTS).optional(),
+});
+
+export type RunnerSetRequest = z.infer<typeof runnerSetSchema>;
 
 export const configSetSchema = z.object({ value: z.string() });
 

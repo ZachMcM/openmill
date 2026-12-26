@@ -1,4 +1,10 @@
-import { CONFIG_KEYS, REPO_CONFIG_KEYS, isConfigKey, isRepoConfigKey } from "@openmill/core";
+import {
+  CONFIG_KEYS,
+  REPO_CONFIG_KEYS,
+  isConfigKey,
+  isRepoConfigKey,
+  unknownConfigKey,
+} from "@openmill/core";
 import { Command } from "commander";
 import pc from "picocolors";
 import { repoPath, type RepoOption } from "../../lib/config-prompts.ts";
@@ -36,7 +42,7 @@ export function configCommand(): Command {
       } else if (!repo && isConfigKey(key)) {
         console.log(String(values[key] ?? ""));
       } else {
-        throw new Error(`unknown config key ${key}`);
+        throw new Error(unknownConfigKey(key));
       }
     });
 

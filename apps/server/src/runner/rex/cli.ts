@@ -5,7 +5,7 @@ const APP_BINARY = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conten
 
 const NOT_FOUND_EXIT_CODE = 3;
 
-export interface RexBinary {
+interface RexBinary {
   path: string;
   version: string;
 }
@@ -24,7 +24,7 @@ function rexEnv(): NodeJS.ProcessEnv {
   );
 }
 
-export async function findRex(): Promise<RexBinary | undefined> {
+async function findRex(): Promise<RexBinary | undefined> {
   for (const path of ["rex", APP_BINARY]) {
     const stdout = await exec(path, ["version"], homedir(), { env: rexEnv() }).catch(() => "");
     const version = /^rex (\d\S*)/.exec(stdout)?.[1];

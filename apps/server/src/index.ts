@@ -4,4 +4,4 @@ export {
   type RunningServer,
   type ServerOptions,
 } from "./daemon.ts";
-export { findRex, type RexBinary } from "./runner/rex/cli.ts";
+export { requireRex } from "./runner/rex/cli.ts";

@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { isRecord } from "@openmill/core";
+import { isRecord, RUNNER_LABELS } from "@openmill/core";
 import { ApiError } from "../http/validate.ts";
 import { exec, type ExecOptions } from "../sys/exec.ts";
 import { prepareBranchForNewThread, withRepoLock } from "../sys/git.ts";
@@ -148,7 +148,7 @@ export function createT3Runner(worktreesDir: string, run: Exec = exec): Runner {
   };
 
   return {
-    displayName: "T3 Code",
+    displayName: RUNNER_LABELS.t3,
 
     async ready() {
       try {

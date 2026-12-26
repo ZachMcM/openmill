@@ -6,6 +6,7 @@ import pc from "picocolors";
 import { connect } from "../../lib/connect.ts";
 import {
   addListOptions,
+  cancelNote,
   formatJobs,
   listOptions,
   listQuery,
@@ -43,7 +44,7 @@ const MAX_BACKOFF_MS = 5_000;
 const WATCH_HELP = `
 Keys (in a terminal):
   ↑/↓, j/k   select a job
-  o          open the selected job's T3 Code thread
+  o          open the selected job's agent thread
   p          open the selected job's PR in the browser
   r          requeue a failed/needs_input job, or approve an awaiting_push job
   c          cancel the selected job (asks to confirm)
@@ -169,16 +170,12 @@ async function watch(options: ListOptions): Promise<void> {
     runAction(`cancelling ${job.id}…`, async () => {
       const result = await activeClient.jobs.cancel(job.id, job.repo);
 
-      if (result.stillRunning) {
-        const thread = result.threadLink ?? result.threadId;
+      const note = cancelNote(job.id, result);
 
-        return {
-          tone: "warn",
-          text: `${job.id} is ${result.state}; T3 Code turn still running${thread ? `: ${thread}` : ""}`,
-        };
-      }
-
-      return { tone: "success", text: `${job.id} is ${result.state}` };
+      return {
+        tone: result.stillRunning ? "warn" : "success",
+        text: `${job.id} is ${result.state}${note ? `; ${note}` : ""}`,
+      };
     });
   };
 
