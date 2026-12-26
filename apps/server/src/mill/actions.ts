@@ -9,6 +9,7 @@ import {
   type JobListQuery,
   type JobState,
   type JobSummary,
+  type OpenResult,
 } from "@openmill/core";
 import {
   findJobsById,
@@ -105,14 +106,18 @@ export function showJob(ctx: MillContext, job: Job): JobDetail {
   };
 }
 
-export async function openJob(ctx: MillContext, job: Job): Promise<void> {
+export async function openJob(ctx: MillContext, job: Job): Promise<OpenResult> {
   if (!job.threadId) {
     throw new ApiError(409, `${job.id} has no ${runnerLabel(ctx, job)} thread yet`);
   }
 
   const session = sessionRef(job, job.threadId, latestRun(ctx.db, job.key));
 
-  saveReplacement(ctx, job.key, job.threadId, await runnerFor(ctx, job).open(session));
+  const { hint, ...replacement } = await runnerFor(ctx, job).open(session);
+
+  saveReplacement(ctx, job.key, job.threadId, replacement);
+
+  return { hint: hint ?? null };
 }
 
 export async function cancelJob(ctx: MillContext, job: Job): Promise<CancelResult> {

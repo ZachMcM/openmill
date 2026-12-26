@@ -1,0 +1,127 @@
+import type { AgentName } from "@openmill/core";
+import { z } from "zod";
+import type { ThreadState } from "../types.ts";
+import { isAgent } from "./agents.ts";
+
+const processSchema = z.object({
+  last_exit: z.unknown(),
+  foreground: z.object({ pid: z.number(), name: z.string() }).nullish(),
+});
+
+const statusSchema = z.object({
+  records: z.array(
+    z.object({
+      id: z.string().optional(),
+      state: z.string(),
+      msg: z.string().optional(),
+      updated_at: z.coerce.date(),
+      owner: z.object({ pid: z.number(), name: z.string() }).nullish(),
+    }),
+  ),
+});
+
+type StatusRecord = z.infer<typeof statusSchema>["records"][number];
+
+// Rex restores blocks as a login shell after a server restart.
+const SHELLS = new Set([
+  "login",
+  "sh",
+  "ash",
+  "bash",
+  "csh",
+  "dash",
+  "fish",
+  "ksh",
+  "nu",
+  "pwsh",
+  "tcsh",
+  "zsh",
+]);
+
+export type Occupant =
+  | { kind: "agent"; agent: AgentName; pid: number }
+  | { kind: "shell" }
+  | { kind: "exited" }
+  | { kind: "other"; name: string | null };
+
+export function parseOccupant(process: unknown): Occupant {
+  const { last_exit: lastExit, foreground } = processSchema.parse(process);
+
+  if (lastExit !== null && lastExit !== undefined) {
+    return { kind: "exited" };
+  }
+
+  if (!foreground) {
+    return { kind: "other", name: null };
+  }
+
+  if (isAgent(foreground.name)) {
+    return { kind: "agent", agent: foreground.name, pid: foreground.pid };
+  }
+
+  return SHELLS.has(foreground.name) ? { kind: "shell" } : { kind: "other", name: foreground.name };
+}
+
+function ownedRecords(status: unknown, pid: number): StatusRecord[] {
+  return statusSchema.parse(status).records.filter(({ owner }) => owner?.pid === pid);
+}
+
+export function ownsStatus(status: unknown, pid: number): boolean {
+  return ownedRecords(status, pid).length > 0;
+}
+
+type Turn = Pick<
+  ThreadState,
+  "status" | "statusUpdatedAt" | "pendingRequestCount" | "pendingRequestReason" | "error"
+>;
+
+function readTurn(records: StatusRecord[]): Turn {
+  const blocked = records.find(({ state }) => state === "blocked");
+
+  if (blocked) {
+    return {
+      status: "running",
+      statusUpdatedAt: blocked.updated_at,
+      pendingRequestCount: 1,
+      ...(blocked.msg ? { pendingRequestReason: blocked.msg } : {}),
+      error: null,
+    };
+  }
+
+  const main = records.find(({ id }) => id === undefined);
+  const turn = { statusUpdatedAt: main?.updated_at ?? null, pendingRequestCount: 0, error: null };
+
+  switch (main?.state) {
+    case undefined:
+      return { ...turn, status: "idle" };
+    case "working":
+      return { ...turn, status: "running" };
+    case "done":
+    case "idle":
+      return { ...turn, status: main.state };
+    case "error":
+      return { ...turn, status: "error", error: main.msg ?? null };
+    default:
+      throw new Error(`Rex reported an unknown agent status "${main?.state}"`);
+  }
+}
+
+// Records with an id describe part of an agent's work, such as a background task.
+export function parseThread(threadId: string, status: unknown, pid: number): ThreadState {
+  const records = ownedRecords(status, pid);
+
+  return {
+    threadId,
+    title: null,
+    link: null,
+    ...readTurn(records),
+    activeRunId: null,
+    latestRunId: null,
+    pendingBackgroundTasks: records.filter(
+      ({ id, state }) => id !== undefined && state === "working",
+    ).length,
+    branch: null,
+    worktreePath: null,
+    linkedPullRequestUrl: null,
+  };
+}
