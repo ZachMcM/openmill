@@ -236,6 +236,7 @@ describe("timed statuses", () => {
       onThread: async (_job, thread) => {
         seen.push(thread);
       },
+      recheckAt: () => undefined,
       log: () => {},
     });
     const now = Date.now;
