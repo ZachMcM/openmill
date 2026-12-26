@@ -1,62 +1,48 @@
 import { randomUUID } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { RUNNER_LABELS } from "@openmill/core";
-import { z } from "zod";
 import { ApiError } from "../../http/validate.ts";
-import { errorDetail, exec } from "../../sys/exec.ts";
-import { gitDirs, openNewBranch, openPublishedBranch, withRepoLock } from "../../sys/git.ts";
-import type { Runner, StartThreadInput, ThreadState } from "../types.ts";
-import { launchAgent, requireAgent } from "./agents.ts";
-import { createRex, isNotFound, requireRex, type RexCallOptions } from "./cli.ts";
+import {
+  gitDirs,
+  openNewBranch,
+  openPublishedBranch,
+  restoreWorktree,
+  withRepoLock,
+} from "../../sys/git.ts";
+import type {
+  OpenInput,
+  Runner,
+  SendInput,
+  SessionReplacement,
+  StartThreadInput,
+  ThreadState,
+} from "../types.ts";
+import { launchAgent, requireAgent, resumeAgent } from "./agents.ts";
+import { createRex, isNotFound, requireRex } from "./cli.ts";
+import { findCodexSession } from "./codex.ts";
 import { watchEvents } from "./events.ts";
 import { ownsStatus, parseOccupant, parseThread } from "./status.ts";
-
-const SESSION_LABEL = "openmill";
-const APP_BUNDLE_ID = "com.superlogical.rex";
+import { createTabs } from "./tabs.ts";
 
 // Rex may still be bringing an agent back after a restart.
-const SHELL_GRACE_MS = 30_000;
+const RESTORE_GRACE_MS = 30_000;
+
+const RESTORE_POLL_MS = 1_000;
+
+// How long an agent has to report its first status. It took under 3 seconds in tests.
+const START_WAIT_MS = 15_000;
+const START_POLL_MS = 250;
 
 // Codex treats an Enter that closely follows typed text as part of a paste.
 const SUBMIT_DELAY_MS = 500;
 
-const WINDOW_LIMIT = /maximum of (\d+) windows/;
-
-const sessionsSchema = z.object({
-  sessions: z.array(z.object({ session_id: z.string(), label: z.string().nullish() })),
-});
-
-const windowsSchema = z.object({
-  windows: z.array(z.object({ window_id: z.string(), label: z.string().nullish() })),
-});
-
-const blockSchema = z.object({
-  session_id: z.string(),
-  block: z.object({ window_id: z.string() }),
-});
-
-const newSessionSchema = z.object({
-  session_id: z.string(),
-  initial_windows: z.tuple([z.object({ block_ids: z.tuple([z.string()]) })]),
-});
-
-const newWindowSchema = z.object({ block_ids: z.tuple([z.string()]) });
-
-export function createRexRunner(sessionFile: string): Runner {
+export function createRexRunner(
+  sessionFile: string,
+  log: (message: string) => void = () => {},
+): Runner {
   const { call: rex, stream } = createRex(process.env.OPENMILL_REX_SERVER);
-  const shellSince = new Map<string, number>();
-  let opening: Promise<unknown> = Promise.resolve();
-
-  async function rexJson<T>(
-    schema: z.ZodType<T>,
-    args: string[],
-    options?: RexCallOptions,
-  ): Promise<T> {
-    return schema.parse(JSON.parse(await rex(args, options)));
-  }
+  const agentlessSince = new Map<string, number>();
+  const tabs = createTabs(rex, sessionFile);
 
   async function readBlock(blockId: string) {
     const [process, status] = await Promise.all([
@@ -85,95 +71,172 @@ export function createRexRunner(sessionFile: string): Runner {
     return parseThread(blockId, status, occupant.pid);
   }
 
-  async function closeBlock(blockId: string): Promise<void> {
-    await rex(["block", "close", blockId]).catch((error: unknown) => {
-      if (!isNotFound(error)) {
-        throw error;
-      }
-    });
-    shellSince.delete(blockId);
+  async function closeTab(blockId: string): Promise<void> {
+    await tabs.close(blockId);
+    agentlessSince.delete(blockId);
   }
 
-  // Agents can rename the session they run in, so it is remembered by ID.
-  async function findSession(): Promise<string | undefined> {
-    const { sessions } = await rexJson(sessionsSchema, ["ls", "--json"], { startServer: true });
-    const stored = (await readFile(sessionFile, "utf8").catch(() => "")).trim();
-    const found =
-      sessions.find((session) => session.session_id === stored) ??
-      sessions.find((session) => session.label === SESSION_LABEL);
-
-    return found?.session_id;
-  }
-
-  async function openWindow(session: string, label: string, terminal: string[]): Promise<string> {
-    const args = ["window", "new", "-s", session, label, "--focus=false", ...terminal];
-    const created = await rexJson(newWindowSchema, args).catch((error: unknown) => {
-      const limit = WINDOW_LIMIT.exec(errorDetail(error))?.[1];
-
-      throw limit
-        ? new Error(
-            `the ${SESSION_LABEL} Rex session is full at ${limit} windows; run \`openmill prune\` to close finished jobs`,
-            { cause: error },
-          )
-        : error;
-    });
-
-    return created.block_ids[0];
-  }
-
-  async function openBlock(label: string, cwd: string, command: string[]): Promise<string> {
-    const terminal = ["--cwd", cwd, "--json", "--", ...command];
-    const session = await findSession();
-
-    if (session) {
-      await writeFile(sessionFile, session);
-
-      return openWindow(session, label, terminal);
-    }
-
-    const created = await rexJson(newSessionSchema, [
-      "new",
-      SESSION_LABEL,
-      "--window",
-      label,
-      ...terminal,
-    ]);
-    const [blockId] = created.initial_windows[0].block_ids;
+  async function inspect(blockId: string): Promise<ThreadState | "gone" | "restoring"> {
+    let block: Awaited<ReturnType<typeof readBlock>>;
 
     try {
-      await writeFile(sessionFile, created.session_id);
+      block = await readBlock(blockId);
     } catch (error) {
-      await closeBlock(blockId);
+      if (isNotFound(error)) {
+        agentlessSince.delete(blockId);
+
+        return "gone";
+      }
+
       throw error;
     }
 
-    return blockId;
+    const { occupant, status } = block;
+
+    if (occupant.kind === "agent") {
+      agentlessSince.delete(blockId);
+
+      return parseThread(blockId, status, occupant.pid);
+    }
+
+    if (occupant.kind === "exited") {
+      agentlessSince.delete(blockId);
+
+      return "gone";
+    }
+
+    const since = agentlessSince.get(blockId) ?? Date.now();
+
+    agentlessSince.set(blockId, since);
+
+    // A restored shell can run other programs first, such as commands in its startup files.
+    if (Date.now() - since < RESTORE_GRACE_MS) {
+      return "restoring";
+    }
+
+    if (occupant.kind === "other") {
+      throw new Error(`the tab is running ${occupant.name ?? "nothing"} instead of an agent`);
+    }
+
+    return "gone";
   }
 
-  // Jobs open one at a time so two can't both create the session.
-  function whenIdle<T>(task: () => Promise<T>): Promise<T> {
-    const next = opening.catch(() => {}).then(task);
+  // Returns false when the agent exited before it reported a status.
+  async function hasStarted(blockId: string): Promise<boolean> {
+    const deadline = Date.now() + START_WAIT_MS;
 
-    opening = next;
+    while (Date.now() < deadline) {
+      const found = await inspect(blockId).catch(() => undefined);
 
-    return next;
+      if (found === "gone") {
+        return false;
+      }
+
+      if (typeof found === "object" && found.statusUpdatedAt) {
+        return true;
+      }
+
+      await sleep(START_POLL_MS);
+    }
+
+    return true;
   }
 
-  async function describeTab(blockId: string): Promise<string> {
-    const { session_id: sessionId, block } = await rexJson(blockSchema, [
-      "block",
-      "inspect",
-      blockId,
-      "--json",
-    ]);
-    const [{ sessions }, { windows }] = await Promise.all([
-      rexJson(sessionsSchema, ["ls", "--json"]),
-      rexJson(windowsSchema, ["window", "ls", "-s", sessionId, "--json"]),
-    ]);
-    const session = sessions.find((entry) => entry.session_id === sessionId);
-    const window = windows.find((entry) => entry.window_id === block.window_id);
+  // Gives Rex time to bring the agent back by itself, since reopening too early would put two
+  // agents in one worktree.
+  async function isGone({ threadId, isCurrent }: OpenInput): Promise<boolean> {
+    let found = await inspect(threadId);
 
-    return `Rex session "${session?.label ?? sessionId}", tab "${window?.label ?? block.window_id}"`;
+    if (found !== "restoring") {
+      return found === "gone";
+    }
+
+    while (found === "restoring" && isCurrent()) {
+      await sleep(RESTORE_POLL_MS);
+      found = await inspect(threadId);
+    }
+
+    if (typeof found === "string") {
+      return found === "gone";
+    }
+
+    return !(await hasStarted(threadId));
+  }
+
+  // Resolves to undefined when isCurrent turns false first.
+  async function resume(
+    session: OpenInput,
+    command: string[],
+  ): Promise<{ threadId: string } | "exited" | undefined> {
+    const blockId = await tabs.open(session, command);
+
+    if (!blockId) {
+      return undefined;
+    }
+
+    const started = await hasStarted(blockId);
+
+    if (started && session.isCurrent()) {
+      return { threadId: blockId };
+    }
+
+    await closeTab(blockId);
+
+    return started ? undefined : "exited";
+  }
+
+  // Resolves to undefined when isCurrent turns false first.
+  async function reopen(
+    session: OpenInput & Partial<Pick<SendInput, "message" | "prompt">>,
+  ): Promise<SessionReplacement | undefined> {
+    const { threadId, repoPath, worktreePath, branchName, jobId, message, prompt } = session;
+    const agent = requireAgent(session.provider);
+    const dirs = await withRepoLock(repoPath, async () => {
+      if (!session.isCurrent()) {
+        return undefined;
+      }
+
+      await closeTab(threadId);
+      await restoreWorktree(repoPath, worktreePath, branchName);
+
+      return gitDirs(worktreePath);
+    });
+
+    if (!dirs) {
+      return undefined;
+    }
+
+    const options = { ...dirs, model: session.model, effort: session.effort };
+    const sessionId =
+      session.agentSessionId ??
+      (agent === "codex" ? await findCodexSession(worktreePath) : undefined);
+
+    if (sessionId) {
+      const command = resumeAgent(agent, { ...options, sessionId, message });
+      const resumed = await resume(session, command);
+
+      if (resumed !== "exited") {
+        return resumed && { ...resumed, agentSessionId: sessionId };
+      }
+    }
+
+    if (message === undefined) {
+      throw new ApiError(
+        409,
+        `the Rex tab of ${jobId} is closed and its ${agent} conversation can't be found`,
+      );
+    }
+
+    log(`the ${agent} conversation of ${jobId} can't be found, so it starts a new one`);
+
+    const { command, agentSessionId } = launchAgent(agent, {
+      ...options,
+      prompt: prompt && prompt !== message ? `${prompt}\n\n${message}` : message,
+      sessionId: randomUUID(),
+    });
+    const blockId = await tabs.open(session, command);
+
+    return blockId ? { threadId: blockId, agentSessionId: agentSessionId ?? null } : undefined;
   }
 
   return {
@@ -214,25 +277,26 @@ export function createRexRunner(sessionFile: string): Runner {
         effort: input.effort,
       });
 
-      return whenIdle(async () => {
-        if (!isCurrent()) {
-          return undefined;
-        }
+      const threadId = await tabs.open({ ...input, jobId: input.title }, command);
 
-        const label = `${basename(repoPath)}/${input.title}`;
-        const threadId = await openBlock(label, worktreePath, command);
-
-        if (!isCurrent()) {
-          await closeBlock(threadId);
-
-          return undefined;
-        }
-
-        return { threadId, link: null, runId: null, worktreePath, agentSessionId };
-      });
+      return threadId === undefined
+        ? undefined
+        : { threadId, link: null, runId: null, worktreePath, agentSessionId };
     },
 
-    async send({ threadId, message, provider }) {
+    async send(session) {
+      const { threadId, message, provider, isCurrent } = session;
+
+      if (await isGone(session)) {
+        const replacement = await reopen(session);
+
+        return replacement && { runId: null, ...replacement };
+      }
+
+      if (!isCurrent()) {
+        return undefined;
+      }
+
       const { pendingRequestCount } = await readAgent(threadId, provider);
 
       // Enter would accept whatever the agent is asking permission for.
@@ -257,61 +321,41 @@ export function createRexRunner(sessionFile: string): Runner {
     },
 
     async show(threadId) {
-      let block: Awaited<ReturnType<typeof readBlock>>;
+      const found = await inspect(threadId);
 
-      try {
-        block = await readBlock(threadId);
-      } catch (error) {
-        if (isNotFound(error)) {
-          shellSince.delete(threadId);
-
-          return "gone";
-        }
-
-        throw error;
+      if (found === "restoring") {
+        throw new Error("no agent is in the tab; Rex may still be bringing it back");
       }
 
-      const { occupant, status } = block;
-
-      if (occupant.kind === "shell") {
-        const since = shellSince.get(threadId) ?? Date.now();
-
-        shellSince.set(threadId, since);
-
-        if (Date.now() - since >= SHELL_GRACE_MS) {
-          return "gone";
-        }
-
-        throw new Error("the tab is at a shell prompt; Rex may still be bringing its agent back");
-      }
-
-      shellSince.delete(threadId);
-
-      if (occupant.kind === "exited") {
-        return "gone";
-      }
-
-      if (occupant.kind === "other") {
-        throw new Error(`the tab is running ${occupant.name ?? "nothing"} instead of an agent`);
-      }
-
-      return parseThread(threadId, status, occupant.pid);
+      return found;
     },
 
-    async open({ jobId, threadId }) {
+    async open(session) {
+      const { jobId, threadId } = session;
+
+      // A tab that can't be read, such as one running something else, can still be focused.
+      if (!(await isGone(session).catch(() => false))) {
+        return {
+          hint: await tabs.focus(threadId).catch((error: unknown) => {
+            throw isNotFound(error)
+              ? new ApiError(409, `the Rex tab of ${jobId} is closed`)
+              : error;
+          }),
+        };
+      }
+
+      const replacement = await reopen(session);
+
+      if (!replacement?.threadId) {
+        throw new ApiError(409, `${jobId} changed while its Rex tab was reopening; try again`);
+      }
+
       try {
-        await rex(["focus", threadId]);
+        return { ...replacement, hint: await tabs.focus(replacement.threadId) };
       } catch (error) {
-        throw isNotFound(error) ? new ApiError(409, `the Rex tab of ${jobId} is closed`) : error;
+        await closeTab(replacement.threadId);
+        throw error;
       }
-
-      const hint = await describeTab(threadId);
-
-      if (process.platform === "darwin") {
-        await exec("open", ["-b", APP_BUNDLE_ID], homedir()).catch(() => {});
-      }
-
-      return { hint };
     },
 
     async interrupt({ threadId, provider }) {
@@ -320,7 +364,7 @@ export function createRexRunner(sessionFile: string): Runner {
     },
 
     async close({ threadId }) {
-      await closeBlock(threadId);
+      await closeTab(threadId);
     },
 
     watch(listener) {

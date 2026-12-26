@@ -38,7 +38,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       config: await readConfig(paths.config),
       runners: {
         t3: createT3Runner(paths.worktreesDir),
-        rex: createRexRunner(paths.rexSession),
+        rex: createRexRunner(paths.rexSession, options.log),
       },
       github: ghCli,
       log: options.log,

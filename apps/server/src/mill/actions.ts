@@ -1,4 +1,6 @@
+import { existsSync } from "node:fs";
 import {
+  FINISHED_STATES,
   HAND_OFF_STATES,
   REQUEUEABLE_STATES,
   canTransition,
@@ -18,6 +20,7 @@ import {
   latestRuns,
   listDependencies,
   listJobs,
+  updateRun,
   type Job,
   type NextRunRecord,
   type Run,
@@ -25,8 +28,8 @@ import {
 import { ApiError } from "../http/validate.ts";
 import { liveThread } from "../runner/types.ts";
 import { gitRoot } from "../sys/git.ts";
-import { runnerFor, runnerLabel, sessionRef, type MillContext } from "./context.ts";
-import { endRun, findPr, transition } from "./lifecycle.ts";
+import { runnerFor, runnerLabel, sessionRef, trackLaunch, type MillContext } from "./context.ts";
+import { endRun, findPr, sessionGone, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
 import { APPROVED_MESSAGE, saveReplacement } from "./session.ts";
 import { busy } from "./turns.ts";
@@ -106,18 +109,54 @@ export function showJob(ctx: MillContext, job: Job): JobDetail {
   };
 }
 
-export async function openJob(ctx: MillContext, job: Job): Promise<OpenResult> {
+export async function openJob(ctx: MillContext, requested: Job): Promise<OpenResult> {
+  const { key } = requested;
+
+  requireThread(ctx, requested);
+
+  return trackLaunch(ctx, key, async () => {
+    const job = getJob(ctx.db, key) ?? requested;
+    const threadId = requireThread(ctx, job);
+
+    // Reopening would bring back a worktree and branch that were cleaned up after the merge.
+    if (job.state === "merged" && !existsSync(job.worktreePath) && (await sessionGone(ctx, job))) {
+      throw new ApiError(409, `${job.id} is merged and its worktree was removed`);
+    }
+
+    const { hint, ...replacement } = await runnerFor(ctx, job).open({
+      ...sessionRef(job, threadId, latestRun(ctx.db, key)),
+      isCurrent: () => ownsSession(ctx, job),
+    });
+
+    saveReplacement(ctx, key, threadId, replacement);
+
+    const run = latestRun(ctx.db, key);
+
+    // Otherwise the status a reopened agent starts with would look like a new turn.
+    if (run && replacement.threadId) {
+      updateRun(ctx.db, run.id, { statusAt: new Date() });
+    }
+
+    return { hint: hint ?? null };
+  });
+}
+
+function requireThread(ctx: MillContext, job: Job): string {
   if (!job.threadId) {
     throw new ApiError(409, `${job.id} has no ${runnerLabel(ctx, job)} thread yet`);
   }
 
-  const session = sessionRef(job, job.threadId, latestRun(ctx.db, job.key));
+  return job.threadId;
+}
 
-  const { hint, ...replacement } = await runnerFor(ctx, job).open(session);
+// add --force, prune and a merged PR all drop the session a job had.
+function ownsSession(ctx: MillContext, { key, threadId, state }: Job): boolean {
+  const current = getJob(ctx.db, key);
 
-  saveReplacement(ctx, job.key, job.threadId, replacement);
-
-  return { hint: hint ?? null };
+  return (
+    current?.threadId === threadId &&
+    (current.state === state || !FINISHED_STATES.includes(current.state as JobState))
+  );
 }
 
 export async function cancelJob(ctx: MillContext, job: Job): Promise<CancelResult> {

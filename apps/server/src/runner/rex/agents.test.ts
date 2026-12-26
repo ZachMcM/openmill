@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { launchAgent, requireAgent } from "./agents.ts";
+import { launchAgent, requireAgent, resumeAgent } from "./agents.ts";
 
 const input = {
   prompt: 'fix `$HOME` and "quotes"\nthen stop',
@@ -13,10 +13,10 @@ describe("launchAgent", () => {
     expect(launchAgent("claude", { ...input, model: "opus", effort: "high" })).toEqual({
       command: [
         "claude",
-        "--permission-mode",
-        "auto",
         "--session-id",
         input.sessionId,
+        "--permission-mode",
+        "auto",
         "--model",
         "opus",
         "--effort",
@@ -51,6 +51,49 @@ describe("launchAgent", () => {
   it("leaves out model and effort when they aren't set", () => {
     expect(launchAgent("claude", input).command).toHaveLength(6);
     expect(launchAgent("codex", input).command.join(" ")).not.toMatch(/--model|reasoning_effort/);
+  });
+});
+
+describe("resumeAgent", () => {
+  const { prompt: message, ...session } = input;
+  const settings = { model: "a-model", effort: "high" };
+
+  it("continues the claude session with the launch settings", () => {
+    expect(resumeAgent("claude", { ...session, ...settings, message })).toEqual([
+      "claude",
+      "--resume",
+      input.sessionId,
+      "--permission-mode",
+      "auto",
+      "--model",
+      "a-model",
+      "--effort",
+      "high",
+      message,
+    ]);
+  });
+
+  it("continues the codex session with the launch settings", () => {
+    const launched = launchAgent("codex", { ...input, ...settings }).command;
+
+    expect(resumeAgent("codex", { ...session, ...settings, message })).toEqual([
+      "codex",
+      "resume",
+      ...launched.slice(1, -1),
+      input.sessionId,
+      message,
+    ]);
+  });
+
+  it("passes no message when the tab is only reopened", () => {
+    expect(resumeAgent("claude", session)).toEqual([
+      "claude",
+      "--resume",
+      input.sessionId,
+      "--permission-mode",
+      "auto",
+    ]);
+    expect(resumeAgent("codex", session).at(-1)).toBe(input.sessionId);
   });
 });
 

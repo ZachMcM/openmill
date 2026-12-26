@@ -165,6 +165,19 @@ export async function ensureWorktree(
   }
 }
 
+// Leaves an existing worktree alone, since it can hold work that was never committed.
+export async function restoreWorktree(repo: string, path: string, branch: string): Promise<void> {
+  if (existsSync(path)) {
+    return;
+  }
+
+  if (!(await branchExists(repo, branch))) {
+    await git(repo, ["fetch", "origin"]);
+  }
+
+  await ensureWorktree(repo, path, branch, `origin/${branch}`);
+}
+
 export function samePath(a: string, b: string): boolean {
   return canonicalPath(a) === canonicalPath(b);
 }
