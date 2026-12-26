@@ -22,8 +22,8 @@ import {
   type Run,
 } from "@openmill/db";
 import { fetchDefaultBranch, git, remoteBranchExists, samePath, withRepoLock } from "../sys/git.ts";
-import type { SessionRef, SessionReplacement } from "../runner/types.ts";
-import { runnerFor, runnerLabel, type MillContext } from "./context.ts";
+import type { SessionReplacement } from "../runner/types.ts";
+import { runnerFor, runnerLabel, sessionRef, type Launch, type MillContext } from "./context.ts";
 import { fail, send, transition } from "./lifecycle.ts";
 import { interactiveReadyReason } from "./finish-run.ts";
 
@@ -60,7 +60,7 @@ export function launch(ctx: MillContext, key: number): void {
   const resumed = job.threadId !== null && (next === null || next.resume);
   const message = next?.message ?? (resumed ? RESUMED_MESSAGE : undefined);
 
-  const pending = startRun(ctx, job, run, message)
+  const delivery = startRun(ctx, job, run, message)
     .catch((error: unknown) => {
       if (latestRun(ctx.db, key)?.id === run.id) {
         fail(ctx, key, getRun(ctx.db, run.id), (error as Error).message ?? String(error));
@@ -70,6 +70,7 @@ export function launch(ctx: MillContext, key: number): void {
     .finally(() => {
       ctx.launches.delete(pending);
     });
+  const pending: Launch = Object.assign(delivery, { jobKey: key });
 
   ctx.launches.add(pending);
 }
@@ -193,21 +194,6 @@ async function startRun(
 
   ctx.emitChange();
   ctx.wakeThreads();
-}
-
-export function sessionRef(job: Job, threadId: string, run: Run | undefined): SessionRef {
-  return {
-    threadId,
-    link: job.threadLink,
-    repoPath: job.repoPath,
-    worktreePath: job.worktreePath,
-    branchName: job.branchName,
-    jobId: job.id,
-    provider: run?.provider ?? job.provider,
-    model: run?.model ?? job.model,
-    effort: run?.effort ?? job.effort,
-    agentSessionId: job.agentSessionId,
-  };
 }
 
 // Only applies while the job is still on the session the runner replaced.

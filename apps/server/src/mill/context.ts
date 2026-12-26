@@ -1,8 +1,12 @@
 import type { Config, Paths, PrObservation, RunnerName } from "@openmill/core";
-import type { Db, Job } from "@openmill/db";
+import type { Db, Job, Run } from "@openmill/db";
 import type { GitHub } from "../github/client.ts";
 import type { Notify } from "../notifier/index.ts";
-import type { Runner, Runners } from "../runner/types.ts";
+import type { Runner, Runners, SessionRef } from "../runner/types.ts";
+
+export interface Launch extends Promise<void> {
+  jobKey: number;
+}
 
 export interface MillContext {
   db: Db;
@@ -14,7 +18,7 @@ export interface MillContext {
   notifier: Notify;
   config: Config;
   preparing: Set<number>;
-  launches: Set<Promise<void>>;
+  launches: Set<Launch>;
   followups: Set<Promise<void>>;
   staleHeads: Map<number, string>;
   schedule: () => void;
@@ -39,4 +43,24 @@ export function runnerFor(ctx: MillContext, { runner }: { runner: RunnerName }):
 
 export function runnerLabel(ctx: MillContext, { runner }: { runner: RunnerName }): string {
   return ctx.runners[runner]?.displayName ?? runner;
+}
+
+// While a launch is in flight, the runner may still be creating or replacing the job's session.
+export function isLaunching(ctx: MillContext, jobKey: number): boolean {
+  return [...ctx.launches].some((launch) => launch.jobKey === jobKey);
+}
+
+export function sessionRef(job: Job, threadId: string, run: Run | undefined): SessionRef {
+  return {
+    threadId,
+    link: job.threadLink,
+    repoPath: job.repoPath,
+    worktreePath: job.worktreePath,
+    branchName: job.branchName,
+    jobId: job.id,
+    provider: run?.provider ?? job.provider,
+    model: run?.model ?? job.model,
+    effort: run?.effort ?? job.effort,
+    agentSessionId: job.agentSessionId,
+  };
 }

@@ -24,10 +24,11 @@ import {
 import { ApiError } from "../http/validate.ts";
 import { liveThread } from "../runner/types.ts";
 import { gitRoot } from "../sys/git.ts";
-import { runnerFor, runnerLabel, type MillContext } from "./context.ts";
+import { runnerFor, runnerLabel, sessionRef, type MillContext } from "./context.ts";
 import { endRun, findPr, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
-import { APPROVED_MESSAGE, saveReplacement, sessionRef } from "./session.ts";
+import { APPROVED_MESSAGE, saveReplacement } from "./session.ts";
+import { busy } from "./turns.ts";
 
 export async function listJobsView(
   ctx: MillContext,
@@ -119,12 +120,10 @@ export async function cancelJob(ctx: MillContext, job: Job): Promise<CancelResul
     throw new ApiError(409, `${job.id} is ${job.state} and can't be cancelled`);
   }
 
-  const thread = job.threadId
-    ? await ctx.runners[job.runner]
-        ?.show(job.threadId)
-        .then(liveThread)
-        .catch(() => undefined)
+  const lookup = job.threadId
+    ? await ctx.runners[job.runner]?.show(job.threadId).catch(() => undefined)
     : undefined;
+  const thread = liveThread(lookup);
   const run = latestRun(ctx.db, job.key);
 
   if (!transition(ctx, job.key, { to: "cancelled", fields: { blockedReason: null } })) {
@@ -137,6 +136,8 @@ export async function cancelJob(ctx: MillContext, job: Job): Promise<CancelResul
     endRun(ctx, run, { status: "cancelled" });
   }
 
+  const interrupted = lookup !== "gone" && (await interruptSession(ctx, job, run));
+
   ctx.schedule();
 
   return {
@@ -144,10 +145,31 @@ export async function cancelJob(ctx: MillContext, job: Job): Promise<CancelResul
     runner: job.runner,
     threadId: job.threadId,
     threadLink: job.threadLink,
-    stillRunning:
-      thread !== undefined && (thread.status === "running" || thread.activeRunId !== null),
-    interrupted: false,
+    stillRunning: !interrupted && thread !== undefined && busy(thread),
+    interrupted,
   };
+}
+
+async function interruptSession(
+  ctx: MillContext,
+  job: Job,
+  run: Run | undefined,
+): Promise<boolean> {
+  const runner = ctx.runners[job.runner];
+
+  if (!job.threadId || !runner?.interrupt) {
+    return false;
+  }
+
+  try {
+    await runner.interrupt(sessionRef(job, job.threadId, run));
+
+    return true;
+  } catch (error) {
+    ctx.log(`interrupting ${job.id} failed: ${String(error)}`);
+
+    return false;
+  }
 }
 
 export async function requeueJob(ctx: MillContext, job: Job): Promise<JobState> {

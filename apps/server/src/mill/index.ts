@@ -59,7 +59,7 @@ import { fail } from "./lifecycle.ts";
 import { applyMergeable, applyPrEvents } from "./pr-events.ts";
 import { pruneJobs } from "./prune.ts";
 import { graphFor, launch } from "./session.ts";
-import { applyThread } from "./threads.ts";
+import { applyGoneSession, applyThread } from "./threads.ts";
 
 const HAND_OFF_CHECK_MS = 60_000;
 
@@ -106,7 +106,12 @@ export class Mill {
           .filter(isTracked)
           .filter((job) => options.runners[job.runner] !== undefined),
       onThread: async (job, thread) => {
-        await applyThread(this.ctx, job.key, thread);
+        if (thread === "gone") {
+          await applyGoneSession(this.ctx, job.key, job.threadId);
+        } else {
+          await applyThread(this.ctx, job.key, thread);
+        }
+
         this.schedule();
       },
       log,

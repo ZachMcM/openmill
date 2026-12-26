@@ -75,6 +75,9 @@ export interface SendResult extends SessionReplacement {
 
 export type Readiness = { ok: true } | { ok: false; reason: string };
 
+// Codex reports idle for a moment before it starts a prompt.
+const IDLE_SETTLE_MS = 15_000;
+
 // "gone" needs positive evidence that the session no longer exists. A failed lookup throws.
 export type ThreadLookup = ThreadState | "gone" | undefined;
 
@@ -96,4 +99,12 @@ export type Runners = Partial<Record<RunnerName, Runner>>;
 
 export function liveThread(lookup: ThreadLookup): ThreadState | undefined {
   return lookup === "gone" ? undefined : lookup;
+}
+
+export function justWentIdle({ status, statusUpdatedAt }: ThreadState, now: number): boolean {
+  return (
+    status === "idle" &&
+    statusUpdatedAt instanceof Date &&
+    now - statusUpdatedAt.getTime() < IDLE_SETTLE_MS
+  );
 }

@@ -1,31 +1,80 @@
-import { updateRun, type Run } from "@openmill/db";
-import type { ThreadState } from "../runner/types.ts";
+import { updateRun, type NewRun, type Run } from "@openmill/db";
+import { justWentIdle, type ThreadState } from "../runner/types.ts";
 import type { MillContext } from "./context.ts";
 
 const SETTLE_GRACE_MS = 15_000;
 const REGISTERED_GRACE_MS = 3_000;
+const START_TIMEOUT_MS = 2 * 60_000;
 
 export function busy(thread: ThreadState): boolean {
   return thread.status === "running" || thread.activeRunId !== null;
 }
 
-// A runner can report a thread idle for a moment after start or send, before the new run registers.
-export function settled(run: Run | undefined, thread: ThreadState): boolean {
+export type TurnStatus = "waiting" | "never_started" | "blocked" | "settled";
+
+// Reads the turn openmill is waiting on for a running job.
+export function turnStatus(
+  run: Run | undefined,
+  thread: ThreadState,
+  now = Date.now(),
+): TurnStatus {
+  if (thread.statusUpdatedAt !== undefined) {
+    return timedTurnStatus(run, thread, now);
+  }
+
+  if (thread.pendingRequestCount > 0) {
+    return "blocked";
+  }
+
+  return settled(run, thread, now) ? "settled" : "waiting";
+}
+
+function timedTurnStatus(run: Run | undefined, thread: ThreadState, now: number): TurnStatus {
+  const updatedAt = thread.statusUpdatedAt;
+  const startedAt = run && (run.deliveredAt ?? run.statusAt ?? run.startedAt);
+  const blocked = thread.pendingRequestCount > 0;
+
+  if (!updatedAt || (startedAt && updatedAt < startedAt)) {
+    const overdue = startedAt && now - startedAt.getTime() >= START_TIMEOUT_MS;
+
+    return overdue && (blocked || !busy(thread)) ? "never_started" : "waiting";
+  }
+
+  if (blocked) {
+    return "blocked";
+  }
+
+  return busy(thread) || thread.pendingBackgroundTasks > 0 || justWentIdle(thread, now)
+    ? "waiting"
+    : "settled";
+}
+
+// T3 Code can report a thread idle for a moment after start or send, before the new run registers.
+function settled(run: Run | undefined, thread: ThreadState, now: number): boolean {
+  if (busy(thread) || thread.pendingBackgroundTasks > 0) {
+    return false;
+  }
+
   if (!run) {
-    return !busy(thread) && thread.pendingBackgroundTasks === 0;
+    return true;
   }
 
   const registered = run.runnerRunId !== null && thread.latestRunId === run.runnerRunId;
-  const elapsed = Date.now() - run.startedAt.getTime();
 
-  return (
-    elapsed >= (registered ? REGISTERED_GRACE_MS : SETTLE_GRACE_MS) &&
-    !busy(thread) &&
-    thread.pendingBackgroundTasks === 0
-  );
+  return now - run.startedAt.getTime() >= (registered ? REGISTERED_GRACE_MS : SETTLE_GRACE_MS);
 }
 
-export function hasNewerTurn(run: Run, thread: ThreadState): boolean {
+export function hasNewerTurn(run: Run, thread: ThreadState, now = Date.now()): boolean {
+  if (thread.statusUpdatedAt !== undefined) {
+    const actedAt = run.statusAt ?? run.deliveredAt ?? run.startedAt;
+
+    return (
+      thread.statusUpdatedAt !== null &&
+      thread.statusUpdatedAt > actedAt &&
+      !justWentIdle(thread, now)
+    );
+  }
+
   return (
     run.runnerRunId !== null &&
     thread.latestRunId !== null &&
@@ -33,12 +82,18 @@ export function hasNewerTurn(run: Run, thread: ThreadState): boolean {
   );
 }
 
-export function syncRunId(ctx: MillContext, run: Run, thread: ThreadState): Run {
-  if (thread.latestRunId === null || thread.latestRunId === run.runnerRunId) {
-    return run;
-  }
+// The status time to store on a run when openmill acts on what the thread reports.
+export function statusFields(thread: ThreadState): Pick<NewRun, "statusAt"> {
+  return thread.statusUpdatedAt ? { statusAt: thread.statusUpdatedAt } : {};
+}
 
-  updateRun(ctx.db, run.id, { runnerRunId: thread.latestRunId });
+export function syncRun(ctx: MillContext, run: Run, thread: ThreadState): Run {
+  const fields = {
+    ...statusFields(thread),
+    ...(thread.latestRunId === null ? {} : { runnerRunId: thread.latestRunId }),
+  };
 
-  return { ...run, runnerRunId: thread.latestRunId };
+  updateRun(ctx.db, run.id, fields);
+
+  return { ...run, ...fields };
 }

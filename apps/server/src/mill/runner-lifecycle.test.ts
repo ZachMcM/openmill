@@ -1,0 +1,481 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { DEFAULT_CONFIG, resolvePaths, worktreePath, type AddRequest } from "@openmill/core";
+import {
+  getJob,
+  insertJob,
+  insertRun,
+  latestRun,
+  openDb,
+  type Db,
+  type Job,
+  type NewJob,
+  type NewRun,
+} from "@openmill/db";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { DiscoveredPr } from "../github/discover.ts";
+import type { Runner, ThreadLookup, ThreadState } from "../runner/types.ts";
+import { ThreadWatcher, isTracked } from "../runner/thread-watcher.ts";
+import { cancelJob } from "./actions.ts";
+import { addBatch, addJob } from "./add.ts";
+import type { MillContext } from "./context.ts";
+import { SESSION_OPEN_REASON, removeWorktreeIfSafe } from "./lifecycle.ts";
+import { applyGoneSession, applyThread } from "./threads.ts";
+
+const PR_URL = "https://github.com/org/repo/pull/42";
+const BRANCH = "openmill/job-1";
+
+let db: Db;
+let dir: string;
+let repo: string;
+let worktree: string;
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
+}
+
+beforeEach(() => {
+  db = openDb(":memory:");
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "openmill-lifecycle-")));
+  repo = join(dir, "repo");
+  worktree = join(dir, "worktree");
+
+  git(dir, "init", "-q", "--bare", "origin.git");
+  git(dir, "init", "-q", "-b", "main", repo);
+  git(repo, "config", "user.email", "test@example.com");
+  git(repo, "config", "user.name", "Test");
+  git(repo, "remote", "add", "origin", join(dir, "origin.git"));
+  git(repo, "commit", "-q", "--allow-empty", "-m", "base");
+  git(repo, "push", "-q", "origin", "main");
+  git(repo, "worktree", "add", "-q", worktree, "-b", BRANCH);
+  git(worktree, "push", "-q", "origin", BRANCH);
+});
+
+afterEach(() => {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function unexpected(): Promise<never> {
+  throw new Error("unexpected call");
+}
+
+function makeRunner(overrides: Partial<Runner> = {}): Runner {
+  return {
+    displayName: "Test runner",
+    ready: async () => ({ ok: true }),
+    start: unexpected,
+    send: unexpected,
+    list: async () => [],
+    show: async () => undefined,
+    open: async () => ({}),
+    ...overrides,
+  };
+}
+
+function makeContext(
+  runners: MillContext["runners"],
+  { pr, runner = "rex" }: { pr?: DiscoveredPr; runner?: "t3" | "rex" } = {},
+): MillContext {
+  return {
+    db,
+    paths: { ...resolvePaths(), worktreesDir: join(dir, "worktrees") },
+    runners,
+    github: {
+      findPr: async () => pr,
+      findOpenPr: unexpected,
+      viewPr: unexpected,
+      graphql: unexpected,
+      graphqlResetAt: unexpected,
+      editPrBase: unexpected,
+      token: unexpected,
+    },
+    log: () => {},
+    debug: () => {},
+    notifier: () => {},
+    config: { ...DEFAULT_CONFIG, runner, agent: "claude" },
+    preparing: new Set(),
+    launches: new Set(),
+    followups: new Set(),
+    staleHeads: new Map(),
+    schedule: () => {},
+    emitChange: () => {},
+    refresh: async () => undefined,
+    wakeThreads: () => {},
+  };
+}
+
+function addStarted(job: Partial<NewJob> = {}, run: Partial<NewRun> = {}): Job {
+  const inserted = insertJob(db, {
+    id: "job-1",
+    repoPath: repo,
+    targetKind: "prompt",
+    targetRef: "fix the bug",
+    branchName: BRANCH,
+    worktreePath: worktree,
+    runner: "rex",
+    state: "running",
+    threadId: "block-1",
+    ...job,
+  });
+
+  insertRun(db, { jobKey: inserted.key, kind: "feature", deliveredAt: new Date(), ...run });
+
+  return inserted;
+}
+
+function makeThread(overrides: Partial<ThreadState> = {}): ThreadState {
+  return {
+    threadId: "block-1",
+    title: null,
+    link: null,
+    status: "done",
+    statusUpdatedAt: new Date(),
+    activeRunId: null,
+    latestRunId: null,
+    pendingRequestCount: 0,
+    pendingBackgroundTasks: 0,
+    branch: null,
+    worktreePath: null,
+    linkedPullRequestUrl: null,
+    error: null,
+    ...overrides,
+  };
+}
+
+function forced(id = "job-1"): AddRequest {
+  return {
+    repo,
+    id,
+    target: { kind: "prompt", text: "try again" },
+    idSource: "explicit",
+    dependsOn: [],
+    interactive: false,
+    force: true,
+  };
+}
+
+const followup = { state: "running", prUrl: PR_URL } as const;
+
+describe("timed statuses", () => {
+  it("finishes a follow-up on its own done, not the previous turn's", async () => {
+    const deliveredAt = new Date(Date.now() - 10_000);
+    const doneAt = new Date(Date.now() - 1_000);
+    const job = addStarted(followup, { kind: "followup", deliveredAt, startSha: "old" });
+    const ctx = makeContext({});
+
+    await applyThread(
+      ctx,
+      job.key,
+      makeThread({ statusUpdatedAt: new Date(deliveredAt.getTime() - 1) }),
+    );
+    expect(getJob(db, job.key)?.state).toBe("running");
+
+    await applyThread(ctx, job.key, makeThread({ statusUpdatedAt: doneAt }));
+    expect(getJob(db, job.key)?.state).toBe("done");
+    expect(latestRun(db, job.key)?.statusAt).toEqual(doneAt);
+  });
+
+  it("asks for input when blocked, then picks up a finished turn it never saw working", async () => {
+    const deliveredAt = new Date(Date.now() - 60_000);
+    const blockedAt = new Date(Date.now() - 50_000);
+    const answered = new Date(Date.now() - 20_000);
+    const job = addStarted({}, { deliveredAt });
+
+    await applyThread(
+      makeContext({}),
+      job.key,
+      makeThread({
+        status: "running",
+        statusUpdatedAt: blockedAt,
+        pendingRequestCount: 1,
+        pendingRequestReason: "Which database?",
+      }),
+    );
+    expect(getJob(db, job.key)?.state).toBe("needs_input");
+    expect(latestRun(db, job.key)).toMatchObject({
+      statusAt: blockedAt,
+      result: { status: "needs_input", reason: "Which database?" },
+    });
+
+    await applyThread(
+      makeContext({}, { pr: { url: PR_URL, state: "OPEN" } }),
+      job.key,
+      makeThread({ statusUpdatedAt: answered }),
+    );
+    expect(getJob(db, job.key)).toMatchObject({ state: "done", prUrl: PR_URL });
+    expect(latestRun(db, job.key)?.statusAt).toEqual(answered);
+  });
+
+  it("asks for input when the agent never starts", async () => {
+    const job = addStarted({}, { deliveredAt: new Date(Date.now() - 121_000) });
+
+    await applyThread(
+      makeContext({}),
+      job.key,
+      makeThread({ status: "idle", statusUpdatedAt: null }),
+    );
+
+    expect(getJob(db, job.key)?.state).toBe("needs_input");
+    expect(latestRun(db, job.key)?.result?.reason).toMatch(/never started/);
+  });
+
+  it("looks again at an unchanged idle session once 15 seconds have passed", async () => {
+    addStarted({ state: "failed" });
+
+    const updatedAt = Date.now();
+    const seen: ThreadLookup[] = [];
+    const runner = makeRunner({
+      show: async () => makeThread({ status: "idle", statusUpdatedAt: new Date(updatedAt) }),
+    });
+    const watcher = new ThreadWatcher({
+      runnerFor: () => runner,
+      jobs: () => [getJob(db, 1) as Job].filter(isTracked),
+      onThread: async (_job, thread) => {
+        seen.push(thread);
+      },
+      log: () => {},
+    });
+    const now = Date.now;
+
+    try {
+      await watcher.poll();
+      await watcher.poll();
+      expect(seen).toHaveLength(1);
+
+      Date.now = () => updatedAt + 15_000;
+      await watcher.poll();
+      await watcher.poll();
+      expect(seen).toHaveLength(2);
+    } finally {
+      Date.now = now;
+      await watcher.close();
+    }
+  });
+});
+
+function applyGone(job: Job, pr?: DiscoveredPr): Promise<void> {
+  return applyGoneSession(makeContext({}, { pr }), job.key, "block-1");
+}
+
+describe("gone sessions", () => {
+  it("adopts the PR of a running job, or fails it", async () => {
+    const withPr = addStarted();
+    const without = addStarted({ id: "job-2", interactive: true });
+
+    await applyGone(withPr, { url: PR_URL, state: "OPEN" });
+    await applyGone(without);
+
+    expect(getJob(db, withPr.key)).toMatchObject({ state: "done", prUrl: PR_URL });
+    expect(getJob(db, without.key)?.state).toBe("failed");
+    expect(latestRun(db, without.key)?.result).toEqual({
+      status: "failed",
+      reason: "the agent exited",
+    });
+  });
+
+  it("checks a running follow-up's branch before failing it", async () => {
+    const startSha = git(worktree, "rev-parse", "HEAD");
+    const job = addStarted(followup, { kind: "followup", gate: "closed", startSha });
+
+    git(worktree, "commit", "-q", "--allow-empty", "-m", "fix");
+    await applyGone(job);
+    expect(getJob(db, job.key)?.state).toBe("awaiting_push");
+
+    await applyGone(job);
+    expect(getJob(db, job.key)?.state).toBe("awaiting_push");
+
+    git(worktree, "push", "-q", "origin", BRANCH);
+    await applyGone(job);
+    expect(getJob(db, job.key)?.state).toBe("done");
+  });
+
+  it("fails a follow-up that left uncommitted changes", async () => {
+    const job = addStarted(followup, { kind: "followup" });
+
+    writeFileSync(join(worktree, "file.txt"), "unfinished\n");
+    await applyGone(job);
+
+    expect(getJob(db, job.key)?.state).toBe("failed");
+  });
+
+  it("returns a job to done when the user's session closes", async () => {
+    const job = addStarted({
+      state: "needs_input",
+      prUrl: PR_URL,
+      blockedReason: SESSION_OPEN_REASON,
+    });
+
+    await applyGone(job);
+
+    expect(getJob(db, job.key)).toMatchObject({ state: "done", blockedReason: null });
+  });
+
+  it.each(["needs_input", "failed"])("keeps a %s job until its PR appears", async (state) => {
+    const job = addStarted({ state });
+
+    await applyGone(job);
+    expect(getJob(db, job.key)?.state).toBe(state);
+
+    await applyGone(job, { url: PR_URL, state: "OPEN" });
+    expect(getJob(db, job.key)?.state).toBe("done");
+  });
+
+  it("ignores the old session while a launch is replacing it", async () => {
+    const job = addStarted();
+    const ctx = makeContext({});
+
+    ctx.launches.add(Object.assign(Promise.resolve(), { jobKey: job.key }));
+    await applyGoneSession(ctx, job.key, "block-1");
+
+    expect(getJob(db, job.key)?.state).toBe("running");
+  });
+});
+
+async function showWorking(): Promise<ThreadState> {
+  return makeThread({ status: "running" });
+}
+
+function cancel(id: string, runner: Runner) {
+  return cancelJob(makeContext({ rex: runner }), addStarted({ id }));
+}
+
+describe("cancel", () => {
+  it("interrupts the turn, and still cancels when the session is gone or can't be reached", async () => {
+    const interrupted: string[] = [];
+    const interrupt = async ({ threadId }: { threadId: string }) => {
+      interrupted.push(threadId);
+    };
+
+    expect(await cancel("a", makeRunner({ show: showWorking, interrupt }))).toMatchObject({
+      interrupted: true,
+      stillRunning: false,
+    });
+    expect(await cancel("b", makeRunner({ show: async () => "gone", interrupt }))).toMatchObject({
+      state: "cancelled",
+      interrupted: false,
+      stillRunning: false,
+    });
+    expect(
+      await cancel(
+        "c",
+        makeRunner({
+          show: showWorking,
+          interrupt: async () => {
+            throw new Error("not found");
+          },
+        }),
+      ),
+    ).toMatchObject({ state: "cancelled", interrupted: false, stillRunning: true });
+    expect(interrupted).toEqual(["block-1"]);
+  });
+});
+
+describe("add --force", () => {
+  it("closes the old session, and nothing at all when the add is rejected", async () => {
+    const job = addStarted();
+    const closed: string[] = [];
+    const ctx = makeContext({
+      rex: makeRunner({
+        close: async ({ threadId }) => {
+          expect(getJob(db, job.key)?.state).toBe("running");
+          closed.push(threadId);
+        },
+      }),
+    });
+
+    await expect(
+      addBatch(ctx, { jobs: [forced(), { ...forced("job-2"), dependsOn: ["missing"] }] }),
+    ).rejects.toThrow(/unknown job missing/);
+    expect(closed).toEqual([]);
+
+    await addJob(ctx, forced());
+    expect(closed).toEqual(["block-1"]);
+    expect(getJob(db, job.key)).toMatchObject({
+      state: "queued",
+      threadId: null,
+      worktreePath: worktree,
+    });
+  });
+
+  it("doesn't re-queue when closing fails or the job is still starting", async () => {
+    const job = addStarted();
+    const ctx = makeContext({
+      rex: makeRunner({
+        close: async () => {
+          throw new Error("no server");
+        },
+      }),
+    });
+
+    await expect(addJob(ctx, forced())).rejects.toMatchObject({ status: 409 });
+
+    ctx.launches.add(Object.assign(Promise.resolve(), { jobKey: job.key }));
+    await expect(addJob(ctx, forced())).rejects.toThrow(/still starting/);
+    expect(getJob(db, job.key)).toMatchObject({ state: "running", threadId: "block-1" });
+  });
+
+  it("moves a T3 Code job to openmill's worktree once its session is idle and its branch is safe", async () => {
+    const job = addStarted({ runner: "t3", state: "failed" });
+    let thread = makeThread({ status: "running" });
+    const ctx = makeContext({ t3: makeRunner({ show: async () => thread }), rex: makeRunner() });
+
+    await expect(addJob(ctx, forced())).rejects.toThrow(/stop it in Test runner first/);
+
+    thread = makeThread();
+    writeFileSync(join(worktree, "file.txt"), "unsaved\n");
+    await expect(addJob(ctx, forced())).rejects.toThrow(worktree);
+    expect(getJob(db, job.key)).toMatchObject({ runner: "t3", state: "failed" });
+    expect(existsSync(worktree)).toBe(true);
+
+    rmSync(join(worktree, "file.txt"));
+    await addJob(ctx, forced());
+    expect(getJob(db, job.key)).toMatchObject({
+      runner: "rex",
+      state: "queued",
+      worktreePath: worktreePath(ctx.paths, repo, "job-1"),
+    });
+    expect(existsSync(worktree)).toBe(false);
+  });
+
+  it("names the checkout that holds the branch when it isn't the job's worktree", async () => {
+    const elsewhere = join(dir, "elsewhere", "checkout");
+
+    mkdirSync(dirname(elsewhere));
+    git(repo, "worktree", "move", worktree, elsewhere);
+    addStarted({ runner: "t3", state: "failed" });
+
+    const ctx = makeContext({ t3: makeRunner(), rex: makeRunner() });
+
+    await expect(addJob(ctx, forced())).rejects.toThrow(elsewhere);
+    expect(existsSync(elsewhere)).toBe(true);
+  });
+});
+
+describe("worktree cleanup", () => {
+  it("closes the session first and keeps the worktree when that fails", async () => {
+    const job = addStarted({ state: "cancelled" });
+    let fail = true;
+    const ctx = makeContext({
+      rex: makeRunner({
+        show: async () => "gone",
+        close: async () => {
+          expect(existsSync(worktree)).toBe(true);
+
+          if (fail) {
+            throw new Error("no server");
+          }
+        },
+      }),
+    });
+
+    await expect(removeWorktreeIfSafe(ctx, job)).rejects.toThrow("no server");
+    expect(existsSync(worktree)).toBe(true);
+
+    fail = false;
+    expect(await removeWorktreeIfSafe(ctx, job)).toBeUndefined();
+    expect(existsSync(worktree)).toBe(false);
+  });
+});

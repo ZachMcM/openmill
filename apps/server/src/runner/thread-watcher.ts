@@ -1,6 +1,6 @@
 import type { JobState } from "@openmill/core";
 import type { Job } from "@openmill/db";
-import { liveThread, type Runner, type ThreadState } from "./types.ts";
+import { justWentIdle, type Runner, type ThreadLookup, type ThreadState } from "./types.ts";
 
 const THREAD_POLL_MS = 2_500;
 const IDLE_POLL_MS = 15_000;
@@ -23,7 +23,7 @@ export type TrackedJob = Job & { threadId: string };
 export interface ThreadWatcherOptions {
   runnerFor: (job: TrackedJob) => Runner;
   jobs: () => TrackedJob[];
-  onThread: (job: TrackedJob, thread: ThreadState) => Promise<void>;
+  onThread: (job: TrackedJob, thread: ThreadState | "gone") => Promise<void>;
   log: (message: string) => void;
 }
 
@@ -136,7 +136,8 @@ export class ThreadWatcher {
           continue;
         }
 
-        const seen = `${job.state} ${JSON.stringify(thread)}`;
+        const idling = thread !== "gone" && justWentIdle(thread, Date.now());
+        const seen = `${job.state} ${idling} ${JSON.stringify(thread)}`;
 
         if (
           job.state !== "running" &&
@@ -166,20 +167,17 @@ export class ThreadWatcher {
     runner: Runner,
     job: TrackedJob,
     listed: ThreadState | undefined,
-  ): Promise<ThreadState | undefined> {
+  ): Promise<ThreadLookup> {
     if (listed && !SHOWN_STATES.includes(job.state as JobState)) {
       return listed;
     }
 
-    return runner
-      .show(job.threadId)
-      .then(liveThread)
-      .catch((error: unknown) => {
-        this.options.log(
-          `${runner.displayName} thread show ${job.threadId} failed: ${String(error)}`,
-        );
+    return runner.show(job.threadId).catch((error: unknown) => {
+      this.options.log(
+        `${runner.displayName} thread show ${job.threadId} failed: ${String(error)}`,
+      );
 
-        return listed;
-      });
+      return listed;
+    });
   }
 }
