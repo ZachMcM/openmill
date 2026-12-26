@@ -16,6 +16,7 @@ import {
   listJobs,
   openDb,
   saveObservation,
+  updateJob,
   type Db,
 } from "@openmill/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -78,6 +79,24 @@ function makePr(overrides: Partial<ViewedPr> = {}): ViewedPr {
   };
 }
 
+function makeThread(overrides: Partial<ThreadState> = {}): ThreadState {
+  return {
+    threadId: "t-42",
+    title: "oauth",
+    link: "https://app.t3.codes/threads/p/t-42",
+    status: "completed",
+    activeRunId: null,
+    latestRunId: "run:1",
+    pendingRequestCount: 0,
+    pendingBackgroundTasks: 0,
+    branch: "feat/oauth",
+    worktreePath: null,
+    linkedPullRequestUrl: null,
+    error: null,
+    ...overrides,
+  };
+}
+
 function makeContext(
   options: {
     viewPr?: GitHub["viewPr"];
@@ -124,7 +143,9 @@ function makeContext(
       };
     },
     send: async () => ({ runId: "run:2" }),
-    list: async () => options.threads ?? [],
+    // t3 thread list leaves out the branch and worktree.
+    list: async () =>
+      (options.threads ?? []).map((thread) => ({ ...thread, branch: null, worktreePath: null })),
     show: async (id) => options.threads?.find((thread) => thread.threadId === id),
     open: async () => ({}),
   };
@@ -169,20 +190,10 @@ describe("adoptJob", () => {
     const ctx = makeContext({
       viewPr: async () => pr,
       threads: [
-        {
-          threadId: "t-42",
-          title: "oauth",
-          link: "https://app.t3.codes/threads/p/t-42",
-          status: "completed",
-          activeRunId: null,
-          latestRunId: "run:1",
-          pendingRequestCount: 0,
-          pendingBackgroundTasks: 0,
-          branch: "feat/oauth",
+        makeThread({
           worktreePath: join(repo, "..", "t3-oauth"),
           linkedPullRequestUrl: pr.url,
-          error: null,
-        },
+        }),
       ],
       scheduled: () => {
         scheduled += 1;
@@ -498,6 +509,34 @@ describe("adoptJob", () => {
     });
   });
 
+  it("only attaches a thread that is on the PR's branch, whatever PRs other threads link", async () => {
+    const { repo } = createRepo();
+    const pr = makePr();
+    const other = makeThread({
+      threadId: "t-other",
+      branch: "feat/other",
+      linkedPullRequestUrl: pr.url,
+    });
+    const own = makeThread({ threadId: "t-own", linkedPullRequestUrl: pr.url });
+    const request = { repo, target: "#42", dependsOn: [] };
+
+    const alone = await adoptJob(
+      makeContext({ viewPr: async () => pr, threads: [other] }),
+      request,
+    );
+
+    expect(alone.threadId).toBeNull();
+
+    updateJob(db, listJobs(db)[0]!.key, { state: "cancelled" });
+
+    const both = await adoptJob(makeContext({ viewPr: async () => pr, threads: [other, own] }), {
+      ...request,
+      id: "oauth-again",
+    });
+
+    expect(both.threadId).toBe("t-own");
+  });
+
   it("handles manual edit turns and refuses to overwrite worktreePath with the main repo on an adopted PR thread", async () => {
     const { root, repo } = createRepo();
     const branch = "feat/attached";
@@ -508,20 +547,11 @@ describe("adoptJob", () => {
     run(wt, "push", "-q", "origin", branch);
 
     const pr = makePr({ headRefName: branch });
-    const baseThread: ThreadState = {
-      threadId: "t-42",
-      title: "attached",
-      link: "https://app.t3.codes/threads/p/t-42",
-      status: "completed",
-      activeRunId: null,
-      latestRunId: "run:1",
-      pendingRequestCount: 0,
-      pendingBackgroundTasks: 0,
+    const baseThread = makeThread({
       branch,
       worktreePath: wt,
       linkedPullRequestUrl: pr.url,
-      error: null,
-    };
+    });
     const ctx = makeContext({ viewPr: async () => pr, threads: [baseThread] });
 
     await adoptJob(ctx, { repo, target: "#42", dependsOn: [] });

@@ -121,7 +121,7 @@ If the target has an open same-repo PR, the job starts in `done`:
 - Other jobs can stack on it immediately with `openmill add ... --deps <id>`.
 - If the PR targets another tracked job's branch and you omit `--deps`, openmill links that parent
   job automatically. When the parent merges, openmill rebases and retargets the adopted PR.
-- If a T3 Code thread already exists for the PR or branch, openmill attaches it. Otherwise openmill
+- If a T3 Code thread on the PR's branch already links the PR, openmill attaches it. Otherwise openmill
   only opens a T3 Code thread when a follow-up or conflicting restack needs an agent.
 
 If you adopt a branch that doesn't have an open PR yet, the job starts in `needs_input` and waits

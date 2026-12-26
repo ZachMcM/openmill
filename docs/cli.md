@@ -41,8 +41,8 @@ number (`42` or `#42`), or a branch name. Omit `target` to adopt the current bra
 
 When `target` resolves to an open same-repo PR, the job starts in `done` and openmill begins
 watching it right away. When `target` is a branch with no open PR yet, the job starts in
-`needs_input` and moves to `done` once you open a PR on that branch. If a T3 Code thread already
-exists for that PR or branch, openmill attaches it; otherwise openmill starts a new thread on
+`needs_input` and moves to `done` once you open a PR on that branch. If a T3 Code thread on the PR's
+branch already links the PR, openmill attaches it; otherwise openmill starts a new thread on
 `origin/<branch>` if a follow-up or conflicting restack runs.
 
 | Flag                | Description                                                                                 |

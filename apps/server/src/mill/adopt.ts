@@ -408,25 +408,26 @@ async function findMatchingThread(
 
     return [];
   });
-  const available = listed.filter((thread) => !ownedThreads.has(thread.threadId));
-  const match =
-    (prUrl ? available.find((thread) => thread.linkedPullRequestUrl === prUrl) : undefined) ??
-    available.find((thread) => thread.branch === branch);
+  const candidates = listed.filter(
+    (thread) =>
+      !ownedThreads.has(thread.threadId) &&
+      (thread.branch === branch || (prUrl !== null && thread.linkedPullRequestUrl === prUrl)),
+  );
 
-  if (!match) {
-    return undefined;
+  // T3 Code lists threads without their branch, and a thread can link another branch's PR.
+  for (const candidate of candidates) {
+    const shown = await runner
+      .show(candidate.threadId)
+      .then(liveThread)
+      .catch(() => undefined);
+    const thread = shown ?? candidate;
+
+    if (thread.branch === branch) {
+      return thread;
+    }
   }
 
-  if (match.link && match.worktreePath) {
-    return match;
-  }
-
-  const shown = await runner
-    .show(match.threadId)
-    .then(liveThread)
-    .catch(() => undefined);
-
-  return shown ?? match;
+  return undefined;
 }
 
 async function resolveWorktree(
