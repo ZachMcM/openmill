@@ -186,8 +186,7 @@ describe("failed thread recovery", () => {
 
   it("finishes a failed feature job when a newer turn completed with a PR between polls", async () => {
     const job = addFailedJob();
-    const ctx = makeContext();
-    const prUrl = "https://github.com/org/repo/pull/42";
+    const ctx = makeContext({ url: PR_URL, state: "OPEN" });
 
     await applyThread(
       ctx,
@@ -196,7 +195,6 @@ describe("failed thread recovery", () => {
         status: "completed",
         latestRunId: "run:2",
         error: null,
-        linkedPullRequestUrl: prUrl,
       }),
     );
 
@@ -204,9 +202,24 @@ describe("failed thread recovery", () => {
     const run = latestRun(db, job.key);
 
     expect(updated?.state).toBe("done");
-    expect(updated?.prUrl).toBe(prUrl);
+    expect(updated?.prUrl).toBe(PR_URL);
     expect(run?.runnerRunId).toBe("run:2");
     expect(run?.result).toEqual({ status: "done" });
+  });
+
+  it("adopts its own branch's PR when the thread links another job's PR", async () => {
+    const job = addFailedJob();
+    const thread = makeThread({
+      status: "completed",
+      error: null,
+      linkedPullRequestUrl: "https://github.com/org/repo/pull/41",
+    });
+
+    await applyThread(makeContext(), job.key, thread);
+    expect(getJob(db, job.key)).toMatchObject({ state: "failed", prUrl: null });
+
+    await applyThread(makeContext({ url: PR_URL, state: "OPEN" }), job.key, thread);
+    expect(getJob(db, job.key)).toMatchObject({ state: "done", prUrl: PR_URL });
   });
 
   it("stays failed on an unchanged idle thread and records a new failure without looping", async () => {

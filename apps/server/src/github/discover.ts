@@ -6,6 +6,7 @@ export interface ListedPr {
   isDraft: boolean;
   headRefOid?: string;
   baseRefName?: string;
+  isCrossRepository: boolean;
   updatedAt: string;
 }
 
@@ -22,7 +23,12 @@ const newestFirst = (a: ListedPr, b: ListedPr) => Date.parse(b.updatedAt) - Date
 export function pickDiscoveredPr(prs: ListedPr[], since: Date): DiscoveredPr | undefined {
   const open = prs
     .filter((pr) => pr.state === "OPEN")
-    .toSorted((a, b) => Number(b.isDraft) - Number(a.isDraft) || newestFirst(a, b));
+    .toSorted(
+      (a, b) =>
+        Number(a.isCrossRepository) - Number(b.isCrossRepository) ||
+        Number(b.isDraft) - Number(a.isDraft) ||
+        newestFirst(a, b),
+    );
   const ended = (state: PrState) =>
     prs
       .filter((pr) => pr.state === state && Date.parse(pr.updatedAt) >= since.getTime())

@@ -6,7 +6,6 @@ import {
   type FollowupOutcome,
 } from "@openmill/core";
 import { getJob, updateRun, type Job, type Run } from "@openmill/db";
-import type { DiscoveredPr } from "../github/discover.ts";
 import type { ThreadState } from "../runner/types.ts";
 import { branchState, git, withRepoLock } from "../sys/git.ts";
 import { runnerLabel, type MillContext } from "./context.ts";
@@ -67,7 +66,7 @@ export async function finishRun(
   }
 
   if (run.kind === "feature") {
-    if ((await adoptThreadPr(ctx, job, thread)) || !onSameSession(ctx, job)) {
+    if ((await adoptBranchPr(ctx, job)) || !onSameSession(ctx, job)) {
       return;
     }
 
@@ -101,15 +100,9 @@ export async function finishRun(
   }
 }
 
-export async function adoptThreadPr(
-  ctx: MillContext,
-  job: Job,
-  thread: ThreadState | "gone",
-): Promise<boolean> {
-  const linked = thread === "gone" ? null : thread.linkedPullRequestUrl;
-  const pr: DiscoveredPr | undefined = linked
-    ? { url: linked, state: "OPEN" }
-    : await findPr(ctx, job);
+// A thread can link PRs from other branches, so only a PR found by the job's branch is adopted.
+export async function adoptBranchPr(ctx: MillContext, job: Job): Promise<boolean> {
+  const pr = await findPr(ctx, job);
 
   return pr !== undefined && onSameSession(ctx, job) && (await adoptPr(ctx, job, pr));
 }

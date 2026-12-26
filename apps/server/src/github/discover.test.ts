@@ -7,6 +7,7 @@ function pr(number: number, overrides: Partial<ListedPr> = {}): ListedPr {
     state: "OPEN",
     isDraft: false,
     headRefOid: `sha${number}`,
+    isCrossRepository: false,
     updatedAt: "2026-12-01T00:00:00Z",
     ...overrides,
   };
@@ -76,6 +77,13 @@ describe("pickDiscoveredPr", () => {
     const newerDraft = pr(3, { isDraft: true, updatedAt: "2026-12-07T00:00:00Z" });
 
     expect(pickDiscoveredPr([ready, olderDraft, newerDraft], jobCreated)?.url).toBe(newerDraft.url);
+  });
+
+  it("prefers the repo's own open PR over a fork's PR with the same branch name", () => {
+    const own = pr(1);
+    const fork = pr(2, { isDraft: true, isCrossRepository: true });
+
+    expect(pickDiscoveredPr([fork, own], jobCreated)?.url).toBe(own.url);
   });
 
   it("picks the most recently updated merged PR", () => {

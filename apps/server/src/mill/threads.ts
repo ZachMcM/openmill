@@ -12,7 +12,7 @@ import {
 import type { ThreadState } from "../runner/types.ts";
 import { branchState, samePath } from "../sys/git.ts";
 import { isLaunching, runnerLabel, type MillContext } from "./context.ts";
-import { adoptThreadPr, finishRun, waitForInput } from "./finish-run.ts";
+import { adoptBranchPr, finishRun, waitForInput } from "./finish-run.ts";
 import { completeFollowup } from "./followups.ts";
 import {
   endRun,
@@ -115,7 +115,7 @@ export async function applyGoneSession(
   }
 
   if (!job.prUrl) {
-    await adoptThreadPr(ctx, job, "gone");
+    await adoptBranchPr(ctx, job);
   }
 }
 
@@ -238,7 +238,7 @@ async function onFailed(
 ): Promise<void> {
   if (!busy(thread) && !(run && hasNewerTurn(run, thread))) {
     if (!job.prUrl) {
-      await adoptThreadPr(ctx, job, thread);
+      await adoptBranchPr(ctx, job);
     }
 
     return;
@@ -307,7 +307,7 @@ async function onNeedsInput(
 
   if (!inSession(job)) {
     if (!job.prUrl && !busy(thread) && thread.pendingRequestCount === 0) {
-      await adoptThreadPr(ctx, job, thread);
+      await adoptBranchPr(ctx, job);
     }
 
     return;
@@ -351,6 +351,6 @@ async function onNeedsInput(
   }
 
   if (!job.prUrl) {
-    await adoptThreadPr(ctx, job, thread);
+    await adoptBranchPr(ctx, job);
   }
 }

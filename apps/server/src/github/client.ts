@@ -46,7 +46,7 @@ export const ghCli: GitHub = {
         "--state",
         "all",
         "--json",
-        "url,state,isDraft,headRefOid,baseRefName,updatedAt",
+        "url,state,isDraft,headRefOid,baseRefName,isCrossRepository,updatedAt",
       ],
       repo,
     );
