@@ -21,17 +21,11 @@ import {
   type Job,
   type Run,
 } from "@openmill/db";
-import {
-  fetchDefaultBranch,
-  git,
-  prepareBranchForNewThread,
-  remoteBranchExists,
-  samePath,
-  withRepoLock,
-} from "../sys/git.ts";
-import type { MillContext } from "./context.ts";
+import { fetchDefaultBranch, git, remoteBranchExists, samePath, withRepoLock } from "../sys/git.ts";
+import type { SessionRef, SessionReplacement } from "../runner/types.ts";
+import { runnerFor, runnerLabel, type MillContext } from "./context.ts";
 import { fail, send, transition } from "./lifecycle.ts";
-import { INTERACTIVE_READY_REASON } from "./threads.ts";
+import { interactiveReadyReason } from "./finish-run.ts";
 
 export const APPROVED_MESSAGE =
   "The human approved these changes. Push and post your thread replies, then stop.";
@@ -89,7 +83,8 @@ async function startRun(
   const isCurrentRun = () =>
     getJob(ctx.db, job.key)?.state === "running" && latestRun(ctx.db, job.key)?.id === run.id;
 
-  const readiness = await ctx.runner.ready();
+  const runner = runnerFor(ctx, job);
+  const readiness = await runner.ready();
 
   if (!isCurrentRun()) {
     return;
@@ -123,41 +118,51 @@ async function startRun(
     return;
   }
 
-  const text = message ?? prompt(ctx, job, run, branches.prBaseBranch);
+  const prompt = buildPrompt(ctx, job, run, branches.prBaseBranch);
+  const text = message ?? prompt;
+
+  if (text === null) {
+    throw new Error(`job ${job.id} has no target`);
+  }
+
+  updateRun(ctx.db, run.id, { deliveredAt: new Date() });
 
   if (job.threadId) {
-    const { runId } = await ctx.runner.send(job.threadId, text);
+    const { runId, ...replacement } = await runner.send({
+      ...sessionRef(job, job.threadId, run),
+      message: text,
+      prompt,
+    });
+
+    saveReplacement(ctx, job.key, job.threadId, replacement);
 
     if (!isCurrentRun()) {
       return;
     }
 
-    updateRun(ctx.db, run.id, { t3RunId: runId });
+    updateRun(ctx.db, run.id, { runnerRunId: runId });
   } else {
-    const startBase = run.kind === "feature" ? branches.baseBranch : `origin/${job.branchName}`;
-
-    if (run.kind !== "feature") {
-      await withRepoLock(job.repoPath, () =>
-        prepareBranchForNewThread(job.repoPath, job.branchName, ctx.paths.worktreesDir),
-      );
-
-      if (!isCurrentRun()) {
-        return;
-      }
-    }
-
-    const started = await ctx.runner.start({
+    const existingBranch = run.kind !== "feature";
+    const started = await runner.start({
       repoPath: job.repoPath,
       message: text,
       title: job.id,
-      baseBranch: startBase,
+      baseBranch: existingBranch ? `origin/${job.branchName}` : branches.baseBranch,
       branchName: job.branchName,
+      worktreePath: job.worktreePath,
+      interactive: job.interactive,
+      existingBranch,
+      isCurrent: isCurrentRun,
       provider: run.provider ?? undefined,
       model: run.model ?? undefined,
       effort: run.effort ?? undefined,
     });
 
-    updateRun(ctx.db, run.id, { threadId: started.threadId, t3RunId: started.runId });
+    if (!started) {
+      return;
+    }
+
+    updateRun(ctx.db, run.id, { threadId: started.threadId, runnerRunId: started.runId });
 
     const current = getJob(ctx.db, job.key);
     const ownsJob = current !== undefined && latestRun(ctx.db, job.key)?.id === run.id;
@@ -166,6 +171,7 @@ async function startRun(
       updateJob(ctx.db, job.key, {
         threadId: started.threadId,
         threadLink: started.link,
+        agentSessionId: started.agentSessionId ?? null,
         ...(started.worktreePath && !samePath(started.worktreePath, job.repoPath)
           ? { worktreePath: started.worktreePath }
           : {}),
@@ -181,12 +187,53 @@ async function startRun(
     }
 
     if (job.interactive && run.kind === "feature") {
-      send(ctx, "needs_input", job.key, INTERACTIVE_READY_REASON);
+      send(ctx, "needs_input", job.key, interactiveReadyReason(runnerLabel(ctx, job)));
     }
   }
 
   ctx.emitChange();
   ctx.wakeThreads();
+}
+
+export function sessionRef(job: Job, threadId: string, run: Run | undefined): SessionRef {
+  return {
+    threadId,
+    link: job.threadLink,
+    repoPath: job.repoPath,
+    worktreePath: job.worktreePath,
+    branchName: job.branchName,
+    jobId: job.id,
+    provider: run?.provider ?? job.provider,
+    model: run?.model ?? job.model,
+    effort: run?.effort ?? job.effort,
+    agentSessionId: job.agentSessionId,
+  };
+}
+
+// Only applies while the job is still on the session the runner replaced.
+export function saveReplacement(
+  ctx: MillContext,
+  key: number,
+  replacedThreadId: string,
+  { threadId, agentSessionId }: SessionReplacement,
+): void {
+  if (threadId === undefined && agentSessionId === undefined) {
+    return;
+  }
+
+  if (getJob(ctx.db, key)?.threadId !== replacedThreadId) {
+    return;
+  }
+
+  const run = latestRun(ctx.db, key);
+
+  updateJob(ctx.db, key, { threadId, agentSessionId });
+
+  if (run) {
+    updateRun(ctx.db, run.id, { threadId });
+  }
+
+  ctx.emitChange();
 }
 
 function promptTarget(job: Job): PromptTarget | undefined {
@@ -212,7 +259,7 @@ function promptTarget(job: Job): PromptTarget | undefined {
   }
 }
 
-function prompt(ctx: MillContext, job: Job, run: Run, prBaseBranch: string): string {
+function buildPrompt(ctx: MillContext, job: Job, run: Run, prBaseBranch: string): string | null {
   const target = promptTarget(job);
   const push = run.gate === null;
   const branch = job.branchName;
@@ -245,7 +292,7 @@ function prompt(ctx: MillContext, job: Job, run: Run, prBaseBranch: string): str
   }
 
   if (!target) {
-    throw new Error(`job ${job.id} has no target`);
+    return null;
   }
 
   return buildFeaturePrompt({

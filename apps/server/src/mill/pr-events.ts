@@ -11,7 +11,7 @@ import {
 } from "@openmill/core";
 import { getJob, latestRun, listJobs, updateJob, type Job, type RestackRecord } from "@openmill/db";
 import type { DiscoveredPr } from "../github/discover.ts";
-import type { MillContext } from "./context.ts";
+import { runnerLabel, type MillContext } from "./context.ts";
 import { endRun, finish, removeWorktreeIfSafe, transition } from "./lifecycle.ts";
 
 const PR_STATE_EVENTS: ReadonlyArray<[PrEvent, JobState]> = [
@@ -184,7 +184,7 @@ async function cleanUpMerged(
     ctx.log(`kept the worktree and branch of merged job ${job.id} because ${why}`);
 
   if (live) {
-    keep("its T3 Code thread was still running a turn");
+    keep(`its ${runnerLabel(ctx, job)} thread was still running a turn`);
 
     return;
   }

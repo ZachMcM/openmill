@@ -35,7 +35,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       db,
       paths,
       config: await readConfig(paths.config),
-      runner: createT3Runner(),
+      runners: { t3: createT3Runner(paths.worktreesDir) },
       github: ghCli,
       log: options.log,
       debug: process.env.OPENMILL_DEBUG ? options.log : undefined,

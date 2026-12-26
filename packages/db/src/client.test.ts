@@ -13,6 +13,7 @@ import {
   insertRun,
   latestRun,
   listJobs,
+  listRuns,
   updateJob,
 } from "./queries.ts";
 
@@ -138,7 +139,7 @@ test("migrates a v1 database to latest and keeps its jobs and runs", () => {
     ]),
   );
   expect(columns("jobs")).not.toEqual(expect.arrayContaining(["agent"]));
-  expect(columns("runs")).toEqual(expect.arrayContaining(["provider", "threadId", "t3RunId"]));
+  expect(columns("runs")).toEqual(expect.arrayContaining(["provider", "threadId", "runnerRunId"]));
   expect(columns("runs")).not.toEqual(expect.arrayContaining(["blockId"]));
   expect(getJob(db, 1)).toMatchObject({
     id: "a",
@@ -155,7 +156,7 @@ test("migrates a v1 database to latest and keeps its jobs and runs", () => {
     threadId: "t-1",
     threadLink: "https://t3/t-1",
   });
-  expect(latestRun(db, 1)).toMatchObject({ effort: "high", threadId: null, t3RunId: null });
+  expect(latestRun(db, 1)).toMatchObject({ effort: "high", threadId: null, runnerRunId: null });
 });
 
 test("migrates a v2 database and preserves docPath as targetRef", () => {
@@ -238,10 +239,45 @@ test("migrates a v4 database so runs.effort is nullable and preserves existing r
     model: "gpt-5",
     effort: "high",
     threadId: "t-1",
-    t3RunId: "r-1",
+    runnerRunId: "r-1",
   });
 
   const next = insertRun(db, { jobKey: 1 });
 
   expect(next).toMatchObject({ provider: null, model: null, effort: null });
+});
+
+test("migrates a v5 database so existing jobs run on T3 Code and keep their runs", () => {
+  const path = join(dir, "openmill.db");
+  const v5 = new DatabaseSync(path);
+
+  for (const migration of migrations.slice(0, 5)) {
+    v5.exec(migration);
+  }
+
+  v5.exec(`
+    PRAGMA user_version = 5;
+    INSERT INTO jobs (id, repoPath, branchName, worktreePath, state, provider, threadId, threadLink)
+      VALUES ('auth', '/repo', 'openmill/auth', '/worktrees/auth', 'running', 'codex', 't-1', 'https://t3/t-1');
+    INSERT INTO runs (jobKey, provider, threadId, t3RunId, startedAt)
+      VALUES (1, 'codex', 't-1', 'r-1', 1000), (1, 'codex', 't-1', NULL, 2000);
+  `);
+  v5.close();
+
+  db = openDb(path);
+
+  expect(userVersion(db)).toBe(migrations.length);
+  expect(getJob(db, 1)).toMatchObject({
+    id: "auth",
+    state: "running",
+    runner: "t3",
+    provider: "codex",
+    threadId: "t-1",
+    threadLink: "https://t3/t-1",
+    agentSessionId: null,
+  });
+  expect(listRuns(db, 1)).toMatchObject([
+    { runnerRunId: "r-1", startedAt: new Date(1000), statusAt: null, deliveredAt: null },
+    { runnerRunId: null, startedAt: new Date(2000), statusAt: null, deliveredAt: null },
+  ]);
 });

@@ -3,7 +3,16 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_CONFIG, resolvePaths } from "@openmill/core";
-import { getJob, insertJob, insertRun, latestRun, listRuns, openDb, type Db } from "@openmill/db";
+import {
+  getJob,
+  insertJob,
+  insertRun,
+  latestRun,
+  listRuns,
+  openDb,
+  updateJob,
+  type Db,
+} from "@openmill/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GitHub } from "../github/client.ts";
 import type { DiscoveredPr } from "../github/discover.ts";
@@ -11,6 +20,7 @@ import type { NotificationPayload } from "../notifier/types.ts";
 import type { Runner, ThreadState } from "../runner/types.ts";
 import { isTracked } from "../runner/thread-watcher.ts";
 import type { MillContext } from "./context.ts";
+import { SESSION_OPEN_REASON } from "./lifecycle.ts";
 import { applyThread } from "./threads.ts";
 
 let db: Db;
@@ -49,6 +59,7 @@ function makeContext(pr?: DiscoveredPr, notified: NotificationPayload[] = []): M
     },
   };
   const runner: Runner = {
+    displayName: "T3 Code",
     ready: async () => ({ ok: true }),
     start: async () => {
       throw new Error("unexpected start");
@@ -58,13 +69,13 @@ function makeContext(pr?: DiscoveredPr, notified: NotificationPayload[] = []): M
     },
     list: async () => [],
     show: async () => undefined,
-    open: async () => {},
+    open: async () => ({}),
   };
 
   return {
     db,
     paths: resolvePaths(),
-    runner,
+    runners: { t3: runner },
     github,
     log: () => {},
     debug: () => {},
@@ -99,7 +110,10 @@ function makeThread(overrides: Partial<ThreadState> = {}): ThreadState {
   };
 }
 
-function addFailedJob(t3RunId: string | null = "run:1", reason = "Claude API rate limit reached") {
+function addFailedJob(
+  runnerRunId: string | null = "run:1",
+  reason = "Claude API rate limit reached",
+) {
   const job = insertJob(db, {
     id: "job-1",
     repoPath: "/repo",
@@ -117,7 +131,7 @@ function addFailedJob(t3RunId: string | null = "run:1", reason = "Claude API rat
     effort: "medium",
     kind: "feature",
     threadId: "t-1",
-    t3RunId,
+    runnerRunId,
     endedAt: new Date(1_765_000_000_000),
     result: { status: "failed", reason },
   });
@@ -164,7 +178,7 @@ describe("failed thread recovery", () => {
     });
     expect(runs[1]).toMatchObject({
       kind: "feature",
-      t3RunId: "run:2",
+      runnerRunId: "run:2",
       endedAt: null,
       result: null,
     });
@@ -191,7 +205,7 @@ describe("failed thread recovery", () => {
 
     expect(updated?.state).toBe("done");
     expect(updated?.prUrl).toBe(prUrl);
-    expect(run?.t3RunId).toBe("run:2");
+    expect(run?.runnerRunId).toBe("run:2");
     expect(run?.result).toEqual({ status: "done" });
   });
 
@@ -223,7 +237,7 @@ describe("failed thread recovery", () => {
     expect(listRuns(db, job.key)).toHaveLength(2);
   });
 
-  it("does not treat a prior idle turn as newer when the failed run has no t3RunId", async () => {
+  it("does not treat a prior idle turn as newer when the failed run has no runnerRunId", async () => {
     const job = addFailedJob(null, "t3 thread send failed");
     const ctx = makeContext();
 
@@ -261,7 +275,7 @@ function addSessionJob(state: "running" | "needs_input") {
     effort: "medium",
     kind: "feature",
     threadId: "t-1",
-    t3RunId: "run:1",
+    runnerRunId: "run:1",
     startedAt: new Date(1_765_000_000_000),
     result: state === "needs_input" ? { status: "needs_input", reason: "ready" } : null,
   });
@@ -270,6 +284,20 @@ function addSessionJob(state: "running" | "needs_input") {
 }
 
 const idleThread = makeThread({ status: "completed", error: null });
+
+describe("session left open by a user", () => {
+  it.each([
+    SESSION_OPEN_REASON,
+    "someone is still using the job's T3 Code thread; follow-ups start when it settles",
+  ])("returns the job to done once the thread settles: %s", async (blockedReason) => {
+    const job = addSessionJob("needs_input");
+
+    updateJob(db, job.key, { prUrl: PR_URL, blockedReason });
+    await applyThread(makeContext(), job.key, idleThread);
+
+    expect(getJob(db, job.key)).toMatchObject({ state: "done", blockedReason: null });
+  });
+});
 
 describe("PR discovery", () => {
   it("moves a failed job whose PR was already merged to merged without announcing it", async () => {
@@ -379,7 +407,7 @@ function addAwaitingPushJob(worktreePath: string, startSha: string) {
     gate: "closed",
     startSha,
     threadId: "t-1",
-    t3RunId: "run:1",
+    runnerRunId: "run:1",
     startedAt: new Date(1_765_000_000_000),
   });
 
@@ -449,7 +477,7 @@ describe("awaiting_push approval", () => {
 
     expect(getJob(db, job.key)?.state).toBe("done");
     expect(latestRun(db, job.key)).toMatchObject({
-      t3RunId: "run:2",
+      runnerRunId: "run:2",
       result: { status: "done" },
     });
     expect(latestRun(db, job.key)?.endedAt).not.toBeNull();

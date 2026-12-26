@@ -3,7 +3,12 @@ import { DEFAULT_PROMPTS, PROMPT_KINDS, type PromptKind } from "./prompts.ts";
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const PUSH_MODES = ["wait", "auto"] as const;
 
+export const RUNNERS = ["t3", "rex"] as const;
+export const AGENTS = ["claude", "codex"] as const;
+
 export type PushMode = (typeof PUSH_MODES)[number];
+export type RunnerName = (typeof RUNNERS)[number];
+export type AgentName = (typeof AGENTS)[number];
 
 export type PromptOverrides = Partial<Record<PromptKind, string>>;
 
@@ -19,6 +24,8 @@ export interface RepoConfig {
 
 export interface Config {
   setupComplete?: boolean;
+  runner: RunnerName;
+  agent?: AgentName;
   concurrency: number;
   notify_desktop: boolean;
   trusted_bots: string[];
@@ -52,6 +59,7 @@ export const REPO_CONFIG_KEYS = [
 export type RepoConfigKey = (typeof REPO_CONFIG_KEYS)[number];
 
 export const DEFAULT_CONFIG: Config = {
+  runner: "t3",
   concurrency: 2,
   notify_desktop: true,
   trusted_bots: [],
@@ -207,6 +215,8 @@ export function resolveConfig(stored: unknown): Config {
 
   config.setupComplete =
     typeof stored.setupComplete === "boolean" ? stored.setupComplete : undefined;
+  config.runner = RUNNERS.find((name) => name === stored.runner) ?? DEFAULT_CONFIG.runner;
+  config.agent = AGENTS.find((name) => name === stored.agent);
   config.prompts = parsePrompts(stored.prompts);
   config.repos = parseRepos(stored.repos);
 
@@ -283,6 +293,8 @@ export const CONFIG_JSON_SCHEMA = {
   properties: {
     $schema: { type: "string" },
     setupComplete: { type: "boolean", description: "Whether openmill install finished." },
+    runner: { enum: RUNNERS, description: "Where new jobs run." },
+    agent: { enum: AGENTS, description: "Default agent for Rex jobs." },
     ...overridableProperties,
     notify_desktop: { type: "boolean", description: "Send desktop notifications." },
     repos: {

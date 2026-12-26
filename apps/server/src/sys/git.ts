@@ -262,7 +262,7 @@ function isInsideDir(parent: string, child: string): boolean {
   return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
-// Clears an openmill-owned temporary worktree or clean local ref so T3 Code can check out the branch.
+// Clears an openmill-owned temporary worktree or clean local ref so the runner can check out the branch.
 export async function prepareBranchForNewThread(
   repo: string,
   branch: string,
@@ -275,7 +275,7 @@ export async function prepareBranchForNewThread(
   if (checkedOut) {
     if (!isInsideDir(worktreesDir, checkedOut)) {
       throw new Error(
-        `${branch} is checked out at ${checkedOut}; switch branches there so T3 Code can open a worktree for it`,
+        `${branch} is checked out at ${checkedOut}; switch branches there so openmill can open a worktree for it`,
       );
     }
 

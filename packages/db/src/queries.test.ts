@@ -114,7 +114,7 @@ test("round-trips runs with thread ids, dates, and JSON", () => {
 
   updateRun(db, run.id, {
     threadId: "thread-1",
-    t3RunId: "run-1",
+    runnerRunId: "run-1",
     endedAt,
     result: { status: "failed", reason: "x" },
   });
@@ -122,7 +122,7 @@ test("round-trips runs with thread ids, dates, and JSON", () => {
   expect(getRun(db, run.id)).toMatchObject({
     provider: "codex",
     threadId: "thread-1",
-    t3RunId: "run-1",
+    runnerRunId: "run-1",
     endedAt,
     result: { status: "failed", reason: "x" },
   });

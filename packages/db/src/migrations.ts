@@ -133,4 +133,11 @@ export const migrations: readonly string[] = [
   ALTER TABLE runs_next RENAME TO runs;
   CREATE INDEX runs_job ON runs (jobKey);
   `,
+  `
+  ALTER TABLE jobs ADD COLUMN runner text NOT NULL DEFAULT 't3';
+  ALTER TABLE jobs ADD COLUMN agentSessionId text;
+  ALTER TABLE runs RENAME COLUMN t3RunId TO runnerRunId;
+  ALTER TABLE runs ADD COLUMN statusAt integer;
+  ALTER TABLE runs ADD COLUMN deliveredAt integer;
+  `,
 ];

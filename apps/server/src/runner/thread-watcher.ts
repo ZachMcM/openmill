@@ -1,6 +1,6 @@
 import type { JobState } from "@openmill/core";
 import type { Job } from "@openmill/db";
-import type { Runner, ThreadState } from "./types.ts";
+import { liveThread, type Runner, type ThreadState } from "./types.ts";
 
 const THREAD_POLL_MS = 2_500;
 const IDLE_POLL_MS = 15_000;
@@ -21,7 +21,7 @@ const SHOWN_STATES: readonly JobState[] = ["running", "needs_input"];
 export type TrackedJob = Job & { threadId: string };
 
 export interface ThreadWatcherOptions {
-  runner: Runner;
+  runnerFor: (job: TrackedJob) => Runner;
   jobs: () => TrackedJob[];
   onThread: (job: TrackedJob, thread: ThreadState) => Promise<void>;
   log: (message: string) => void;
@@ -29,6 +29,10 @@ export interface ThreadWatcherOptions {
 
 export function isTracked(job: Job): job is TrackedJob {
   return job.threadId !== null && THREAD_STATES.includes(job.state as JobState);
+}
+
+function pollKey(job: TrackedJob): string {
+  return `${job.runner} ${job.repoPath}`;
 }
 
 // done jobs only change when someone picks the thread up by hand, so they poll slowly.
@@ -87,42 +91,46 @@ export class ThreadWatcher {
 
     const delay = tracked.some(isActive)
       ? THREAD_POLL_MS
-      : Math.min(...tracked.map((job) => this.idleDue(job.repoPath))) - Date.now();
+      : Math.min(...tracked.map((job) => this.idleDue(pollKey(job)))) - Date.now();
 
     this.timer = setTimeout(() => void this.poll(), Math.max(THREAD_POLL_MS, delay));
   }
 
-  private idleDue(repoPath: string): number {
-    return (this.polledAt.get(repoPath) ?? -Infinity) + IDLE_POLL_MS;
+  private idleDue(key: string): number {
+    return (this.polledAt.get(key) ?? -Infinity) + IDLE_POLL_MS;
   }
 
   private async sweep(): Promise<void> {
-    const { runner, jobs, onThread, log } = this.options;
+    const { runnerFor, jobs, onThread, log } = this.options;
     const tracked = jobs();
-    const repos = Map.groupBy(tracked, (job) => job.repoPath);
+    const groups = Map.groupBy(tracked, pollKey);
 
-    for (const repoPath of this.polledAt.keys()) {
-      if (!repos.has(repoPath)) {
-        this.polledAt.delete(repoPath);
+    for (const key of this.polledAt.keys()) {
+      if (!groups.has(key)) {
+        this.polledAt.delete(key);
       }
     }
 
-    for (const [repoPath, repoJobs] of repos) {
-      if (!repoJobs.some(isActive) && Date.now() < this.idleDue(repoPath)) {
+    for (const [key, group] of groups) {
+      if (!group.some(isActive) && Date.now() < this.idleDue(key)) {
         continue;
       }
 
-      this.polledAt.set(repoPath, Date.now());
+      this.polledAt.set(key, Date.now());
+
+      const [first] = group as [TrackedJob, ...TrackedJob[]];
+      const { repoPath } = first;
+      const runner = runnerFor(first);
 
       const listed = await runner.list(repoPath).catch((error: unknown) => {
-        log(`t3 thread list for ${repoPath} failed: ${String(error)}`);
+        log(`${runner.displayName} thread list for ${repoPath} failed: ${String(error)}`);
 
         return [];
       });
       const threads = new Map(listed.map((thread) => [thread.threadId, thread]));
 
-      for (const job of repoJobs) {
-        const thread = await this.read(job, threads.get(job.threadId));
+      for (const job of group) {
+        const thread = await this.read(runner, job, threads.get(job.threadId));
 
         if (!thread) {
           continue;
@@ -155,6 +163,7 @@ export class ThreadWatcher {
   }
 
   private async read(
+    runner: Runner,
     job: TrackedJob,
     listed: ThreadState | undefined,
   ): Promise<ThreadState | undefined> {
@@ -162,10 +171,15 @@ export class ThreadWatcher {
       return listed;
     }
 
-    return this.options.runner.show(job.threadId).catch((error: unknown) => {
-      this.options.log(`t3 thread show ${job.threadId} failed: ${String(error)}`);
+    return runner
+      .show(job.threadId)
+      .then(liveThread)
+      .catch((error: unknown) => {
+        this.options.log(
+          `${runner.displayName} thread show ${job.threadId} failed: ${String(error)}`,
+        );
 
-      return listed;
-    });
+        return listed;
+      });
   }
 }

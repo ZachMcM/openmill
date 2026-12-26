@@ -13,7 +13,10 @@ import {
   type AddBatchResult,
   type AddRequest,
   type AddResult,
+  type Config,
   type JobState,
+  type ParsedValue,
+  type RunnerName,
 } from "@openmill/core";
 import {
   insertJob,
@@ -42,12 +45,20 @@ interface NormalizedRequest {
   dependsOn: string[];
 }
 
+interface RunnerSettings {
+  runner: RunnerName;
+  provider: string | null;
+  model: string | null;
+  effort: string | null;
+}
+
 interface PlannedJob {
   index: number;
   id: string;
   action: AddAction;
   job: Job | undefined;
   request: AddRequest;
+  settings: RunnerSettings;
   dependsOn: string[];
 }
 
@@ -121,7 +132,7 @@ async function addJobs(
       const written: Array<{ jobKey: number; plan: PlannedJob }> = [];
 
       for (const plan of plans) {
-        const fields = jobFields(plan.request);
+        const fields = { ...jobFields(plan.request), ...plan.settings };
         let jobKey: number;
 
         if (!plan.job) {
@@ -149,9 +160,6 @@ async function addJobs(
 
           updateJob(tx, plan.job.key, {
             ...fields,
-            provider: plan.request.provider ?? null,
-            model: plan.request.model ?? null,
-            effort: plan.request.effort ?? null,
             state: "queued",
             baseBranch: null,
             prBaseBranch: null,
@@ -159,6 +167,7 @@ async function addJobs(
             prUrl: null,
             threadId: null,
             threadLink: null,
+            agentSessionId: null,
             nextRun: null,
             restack: null,
           });
@@ -364,14 +373,16 @@ function planRepoBatch(
       );
     }
 
-    const provider = item.request.provider ?? (action === "updated" ? job?.provider : null) ?? null;
-    const model = item.request.model ?? (action === "updated" ? job?.model : null) ?? null;
-    const effort = item.request.effort ?? (action === "updated" ? job?.effort : null) ?? null;
+    const kept = action === "updated" ? job : undefined;
+    const settings = resolveRunnerSettings(ctx.config, {
+      runner: kept?.runner ?? ctx.config.runner,
+      provider: item.request.provider ?? kept?.provider ?? null,
+      model: item.request.model ?? kept?.model ?? null,
+      effort: item.request.effort ?? kept?.effort ?? null,
+    });
 
-    const overrideError = modelOverrideError(provider, model, effort);
-
-    if (overrideError) {
-      throw new ApiError(400, formatError(item.index, id, overrideError));
+    if (!settings.ok) {
+      throw new ApiError(400, formatError(item.index, id, settings.error));
     }
 
     plans.push({
@@ -380,6 +391,7 @@ function planRepoBatch(
       action,
       job,
       request: item.request,
+      settings: settings.value,
       dependsOn: item.dependsOn,
     });
   }
@@ -399,7 +411,24 @@ function planRepoBatch(
   return { repoPath, existing, plans };
 }
 
-export function modelOverrideError(
+export function resolveRunnerSettings(
+  config: Config,
+  settings: RunnerSettings,
+): ParsedValue<RunnerSettings> {
+  if (settings.runner === "t3") {
+    const error = modelOverrideError(settings.provider, settings.model, settings.effort);
+
+    return error ? { ok: false, error } : { ok: true, value: settings };
+  }
+
+  const provider = settings.provider ?? config.agent;
+
+  return provider
+    ? { ok: true, value: { ...settings, provider } }
+    : { ok: false, error: "no agent for this job; pass --provider or set agent in config.json" };
+}
+
+function modelOverrideError(
   provider: string | null,
   model: string | null,
   effort: string | null,
@@ -421,9 +450,6 @@ function jobFields(request: AddRequest) {
     targetRef: targetRef(request.target),
     interactive: request.interactive,
     ...(request.base ? { requestedBase: request.base } : {}),
-    ...(request.provider ? { provider: request.provider } : {}),
-    ...(request.model ? { model: request.model } : {}),
-    ...(request.effort ? { effort: request.effort } : {}),
   };
 }
 

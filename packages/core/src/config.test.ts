@@ -74,6 +74,23 @@ describe("config", () => {
     });
   });
 
+  it("reads the runner and agent from the root only and drops invalid values", () => {
+    expect(resolveConfig({ runner: "rex", agent: "codex" })).toMatchObject({
+      runner: "rex",
+      agent: "codex",
+    });
+
+    const invalid = resolveConfig({
+      runner: "tmux",
+      agent: "gemini",
+      repos: { "/work/app": { runner: "rex", agent: "claude" } },
+    });
+
+    expect(invalid.runner).toBe("t3");
+    expect(invalid.agent).toBeUndefined();
+    expect(invalid.repos).toEqual({ "/work/app": {} });
+  });
+
   it("merges repo overrides over global defaults", () => {
     const config = resolveConfig({
       concurrency: 4,
@@ -119,11 +136,20 @@ describe("config", () => {
 
     expect(CONFIG_JSON_SCHEMA.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
     expect(Object.keys(properties)).toEqual(
-      expect.arrayContaining([...CONFIG_KEYS, "setupComplete", "prompts", "repos"]),
+      expect.arrayContaining([
+        ...CONFIG_KEYS,
+        "setupComplete",
+        "runner",
+        "agent",
+        "prompts",
+        "repos",
+      ]),
     );
     expect(Object.keys(repoProperties)).toEqual(
       expect.arrayContaining([...REPO_CONFIG_KEYS, "prompts"]),
     );
+    expect(repoProperties).not.toHaveProperty("runner");
+    expect(repoProperties).not.toHaveProperty("agent");
     expect(Object.keys(properties.prompts.properties)).toEqual([...PROMPT_KINDS]);
   });
 });
