@@ -5,7 +5,7 @@ import {
   type BranchState,
   type FollowupOutcome,
 } from "@openmill/core";
-import { updateRun, type Job, type Run } from "@openmill/db";
+import { getJob, updateRun, type Job, type Run } from "@openmill/db";
 import type { DiscoveredPr } from "../github/discover.ts";
 import type { ThreadState } from "../runner/types.ts";
 import { branchState, git, withRepoLock } from "../sys/git.ts";
@@ -20,6 +20,8 @@ const EDIT_UNPUSHED_REASON = "the agent stopped with uncommitted or unpushed edi
 
 const FAILED_STATUSES = ["error", "failed"];
 
+const EXITED_REASON = "the agent exited";
+
 export function interactiveReadyReason(runner: string): string {
   return `interactive session ready in ${runner}`;
 }
@@ -28,19 +30,33 @@ export async function finishRun(
   ctx: MillContext,
   job: Job,
   run: Run | undefined,
-  thread: ThreadState,
+  thread: ThreadState | "gone",
 ): Promise<void> {
-  if (thread.error || FAILED_STATUSES.includes(thread.status)) {
+  if (thread !== "gone" && (thread.error || FAILED_STATUSES.includes(thread.status))) {
     fail(ctx, job.key, run, thread.error ?? `the ${runnerLabel(ctx, job)} thread ${thread.status}`);
 
     return;
   }
 
+  const stopShort = (reason: string) => {
+    if (thread === "gone") {
+      fail(ctx, job.key, run, EXITED_REASON);
+    } else {
+      waitForInput(ctx, job, run, reason);
+    }
+  };
+
   if (inEditTurn(job, run)) {
-    if ((await readOutcome(ctx, job, run, editTurnOutcome)) === "done") {
+    const outcome = await readOutcome(ctx, job, run, editTurnOutcome);
+
+    if (!onSameSession(ctx, job)) {
+      return;
+    }
+
+    if (outcome === "done") {
       transition(ctx, job.key, { from: ["running"], to: "done", fields: { blockedReason: null } });
     } else {
-      waitForInput(ctx, job, run, EDIT_UNPUSHED_REASON);
+      stopShort(EDIT_UNPUSHED_REASON);
     }
 
     return;
@@ -51,14 +67,14 @@ export async function finishRun(
   }
 
   if (run.kind === "feature") {
-    if (await adoptThreadPr(ctx, job, thread)) {
+    if ((await adoptThreadPr(ctx, job, thread)) || !onSameSession(ctx, job)) {
       return;
     }
 
-    if (job.interactive) {
+    if (job.interactive && thread !== "gone") {
       pauseForInput(ctx, job, run, interactiveReadyReason(runnerLabel(ctx, job)));
     } else {
-      waitForInput(ctx, job, run, NO_DRAFT_REASON);
+      stopShort(NO_DRAFT_REASON);
     }
 
     return;
@@ -68,26 +84,39 @@ export async function finishRun(
     followupOutcome(branch, run.gate === "closed"),
   );
 
-  if (outcome === "done" || (outcome === "needs_input" && (await nothingToFix(ctx, job, run)))) {
+  const finished =
+    outcome === "done" || (outcome === "needs_input" && (await nothingToFix(ctx, job, run)));
+
+  if (!onSameSession(ctx, job)) {
+    return;
+  }
+
+  if (finished) {
     endRun(ctx, run, { status: "done" });
     await completeFollowup(ctx, job.key, run);
   } else if (outcome === "awaiting_push") {
     awaitPush(ctx, job.key);
   } else {
-    waitForInput(ctx, job, run, UNPUSHED_REASON);
+    stopShort(UNPUSHED_REASON);
   }
 }
 
 export async function adoptThreadPr(
   ctx: MillContext,
   job: Job,
-  thread: ThreadState,
+  thread: ThreadState | "gone",
 ): Promise<boolean> {
-  const pr: DiscoveredPr | undefined = thread.linkedPullRequestUrl
-    ? { url: thread.linkedPullRequestUrl, state: "OPEN" }
+  const linked = thread === "gone" ? null : thread.linkedPullRequestUrl;
+  const pr: DiscoveredPr | undefined = linked
+    ? { url: linked, state: "OPEN" }
     : await findPr(ctx, job);
 
-  return pr !== undefined && (await adoptPr(ctx, job, pr));
+  return pr !== undefined && onSameSession(ctx, job) && (await adoptPr(ctx, job, pr));
+}
+
+// add --force can drop the session and re-queue the job while a check awaits git or GitHub.
+function onSameSession(ctx: MillContext, job: Job): boolean {
+  return getJob(ctx.db, job.key)?.threadId === job.threadId;
 }
 
 function pauseForInput(ctx: MillContext, job: Job, run: Run | undefined, reason: string): boolean {

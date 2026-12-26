@@ -32,6 +32,7 @@ import { ApiError } from "../http/validate.ts";
 import { gitRoot, listJobBranchIds } from "../sys/git.ts";
 import type { MillContext } from "./context.ts";
 import { derivedBase, resolveDerivedId, sameReusableTarget, targetRef } from "./job-id.ts";
+import { assertReleased, releaseSessions, type Requeue } from "./release.ts";
 import { repoGraph } from "./session.ts";
 
 type JobErrorFormatter = (index: number, id: string | undefined, message: string) => string;
@@ -113,14 +114,16 @@ async function addJobs(
     branchIdsByRepo.set(repoPath, needsBranches ? await listJobBranchIds(repoPath) : []);
   }
 
-  const results = db.transaction((tx) => {
-    const repoBatches: RepoBatchPlan[] = [];
+  const planAll = (source: Queryable) =>
+    [...byRepo].map(([repoPath, items]) =>
+      planRepoBatch(ctx, source, repoPath, items, branchIdsByRepo.get(repoPath) ?? [], formatError),
+    );
+  const released = await releaseSessions(ctx, requeues(planAll(db), formatError));
 
-    for (const [repoPath, items] of byRepo) {
-      repoBatches.push(
-        planRepoBatch(ctx, tx, repoPath, items, branchIdsByRepo.get(repoPath) ?? [], formatError),
-      );
-    }
+  const results = db.transaction((tx) => {
+    const repoBatches = planAll(tx);
+
+    assertReleased(ctx, requeues(repoBatches, formatError), released);
 
     for (const { repoPath, existing, plans } of repoBatches) {
       const keyById = new Map<string, number>();
@@ -160,6 +163,9 @@ async function addJobs(
 
           updateJob(tx, plan.job.key, {
             ...fields,
+            ...(plan.job.runner === plan.settings.runner
+              ? {}
+              : { worktreePath: worktreePath(paths, repoPath, plan.id) }),
             state: "queued",
             baseBranch: null,
             prBaseBranch: null,
@@ -202,6 +208,20 @@ async function addJobs(
   ctx.schedule();
 
   return results;
+}
+
+function requeues(batches: readonly RepoBatchPlan[], formatError: JobErrorFormatter): Requeue[] {
+  return batches
+    .flatMap(({ plans }) => plans)
+    .flatMap(({ index, id, action, job, settings }) =>
+      job && action === "requeued"
+        ? {
+            job,
+            runner: settings.runner,
+            conflict: (message: string) => new ApiError(409, formatError(index, id, message)),
+          }
+        : [],
+    );
 }
 
 async function normalizeRequests(

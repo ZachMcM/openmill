@@ -11,11 +11,20 @@ import {
 } from "@openmill/db";
 import type { ThreadState } from "../runner/types.ts";
 import { branchState, samePath } from "../sys/git.ts";
-import { runnerLabel, type MillContext } from "./context.ts";
+import { isLaunching, runnerLabel, type MillContext } from "./context.ts";
 import { adoptThreadPr, finishRun, waitForInput } from "./finish-run.ts";
 import { completeFollowup } from "./followups.ts";
-import { endRun, inEditTurn, inSession, isSessionOpenReason, transition } from "./lifecycle.ts";
-import { busy, hasNewerTurn, settled, syncRunId } from "./turns.ts";
+import {
+  endRun,
+  inEditTurn,
+  inSession,
+  isSessionOpenReason,
+  threadBusy,
+  transition,
+} from "./lifecycle.ts";
+import { busy, hasNewerTurn, statusFields, syncRun, turnStatus } from "./turns.ts";
+
+const NEVER_STARTED_REASON = "the agent never started working on its prompt";
 
 export async function applyThread(
   ctx: MillContext,
@@ -58,9 +67,60 @@ export async function applyThread(
           endRun(ctx, run, run.result ?? { status: "done" });
         }
 
+        if (run) {
+          updateRun(ctx.db, run.id, statusFields(thread));
+        }
+
         transition(ctx, key, { from: ["done"], to: "running", fields: { blockedReason: null } });
       }
   }
+}
+
+export async function applyGoneSession(
+  ctx: MillContext,
+  key: number,
+  threadId: string,
+): Promise<void> {
+  const job = getJob(ctx.db, key);
+
+  if (!job || job.threadId !== threadId || isLaunching(ctx, key)) {
+    return;
+  }
+
+  const run = latestRun(ctx.db, key);
+
+  switch (job.state) {
+    case "running":
+      await finishRun(ctx, job, run, "gone");
+
+      return;
+    case "awaiting_push":
+      if (run) {
+        await completeIfPushed(ctx, job, run);
+      }
+
+      return;
+    case "needs_input":
+      if (isSessionOpenReason(job.blockedReason)) {
+        leaveOpenSession(ctx, key);
+
+        return;
+      }
+
+      break;
+    case "failed":
+      break;
+    default:
+      return;
+  }
+
+  if (!job.prUrl) {
+    await adoptThreadPr(ctx, job, "gone");
+  }
+}
+
+function leaveOpenSession(ctx: MillContext, key: number): void {
+  transition(ctx, key, { from: ["needs_input"], to: "done", fields: { blockedReason: null } });
 }
 
 function syncThread(ctx: MillContext, job: Job, thread: ThreadState): Job {
@@ -94,26 +154,36 @@ async function onRunning(
   run: Run | undefined,
   thread: ThreadState,
 ): Promise<void> {
-  if (thread.pendingRequestCount > 0) {
-    if (run && thread.activeRunId !== null && thread.activeRunId !== run.runnerRunId) {
-      updateRun(ctx.db, run.id, { runnerRunId: thread.activeRunId });
-    }
-
-    waitForInput(
-      ctx,
-      job,
-      run,
-      thread.pendingRequestReason ?? `waiting for input in ${runnerLabel(ctx, job)}`,
-    );
-
+  if (thread.statusUpdatedAt !== undefined && isLaunching(ctx, job.key)) {
     return;
   }
 
-  if (!settled(run, thread)) {
-    return;
-  }
+  switch (turnStatus(run, thread)) {
+    case "waiting":
+      return;
+    case "never_started":
+      waitForInput(ctx, job, run, NEVER_STARTED_REASON);
 
-  await finishRun(ctx, job, run ? syncRunId(ctx, run, thread) : undefined, thread);
+      return;
+    case "blocked":
+      if (run) {
+        updateRun(ctx.db, run.id, {
+          ...statusFields(thread),
+          ...(thread.activeRunId === null ? {} : { runnerRunId: thread.activeRunId }),
+        });
+      }
+
+      waitForInput(
+        ctx,
+        job,
+        run,
+        thread.pendingRequestReason ?? `waiting for input in ${runnerLabel(ctx, job)}`,
+      );
+
+      return;
+    case "settled":
+      await finishRun(ctx, job, run ? syncRun(ctx, run, thread) : undefined, thread);
+  }
 }
 
 async function onAwaitingPush(
@@ -126,6 +196,15 @@ async function onAwaitingPush(
     return;
   }
 
+  await completeIfPushed(ctx, job, run, thread);
+}
+
+async function completeIfPushed(
+  ctx: MillContext,
+  job: Job,
+  run: Run,
+  thread?: ThreadState,
+): Promise<void> {
   const branch = await branchState(job.worktreePath, job.branchName, run.startSha).catch(
     (error: unknown) => {
       ctx.log(`reading the branch of ${job.id} failed: ${String(error)}`);
@@ -145,7 +224,7 @@ async function onAwaitingPush(
     return;
   }
 
-  const updated = syncRunId(ctx, run, thread);
+  const updated = thread ? syncRun(ctx, run, thread) : run;
 
   endRun(ctx, updated, { status: "done" });
   await completeFollowup(ctx, job.key, updated);
@@ -176,14 +255,15 @@ async function onFailed(
   }
 
   const runnerRunId = thread.activeRunId ?? thread.latestRunId;
+  const status = statusFields(thread);
   let resumed: Run | undefined;
 
   if (job.prUrl !== null && (run === undefined || run.kind === "feature")) {
-    if (run && runnerRunId && runnerRunId !== run.runnerRunId) {
-      updateRun(ctx.db, run.id, { runnerRunId });
-      resumed = { ...run, runnerRunId };
-    } else {
-      resumed = run;
+    if (run) {
+      const fields = { ...status, ...(runnerRunId ? { runnerRunId } : {}) };
+
+      updateRun(ctx.db, run.id, fields);
+      resumed = { ...run, ...fields };
     }
   } else {
     resumed = insertRun(ctx.db, {
@@ -198,10 +278,11 @@ async function onFailed(
       restack: run?.restack ?? null,
       threadId: job.threadId,
       runnerRunId,
+      ...status,
     });
   }
 
-  if (!busy(thread) && thread.pendingBackgroundTasks === 0) {
+  if (!threadBusy(thread)) {
     await finishRun(ctx, { ...job, state: "running" }, resumed, thread);
   }
 }
@@ -214,11 +295,11 @@ async function onNeedsInput(
 ): Promise<void> {
   if (isSessionOpenReason(job.blockedReason)) {
     if (!busy(thread) && thread.pendingRequestCount === 0) {
-      transition(ctx, job.key, {
-        from: ["needs_input"],
-        to: "done",
-        fields: { blockedReason: null },
-      });
+      if (run) {
+        updateRun(ctx.db, run.id, statusFields(thread));
+      }
+
+      leaveOpenSession(ctx, job.key);
     }
 
     return;
@@ -239,14 +320,12 @@ async function onNeedsInput(
   if (busy(thread)) {
     if (run) {
       const runnerRunId = thread.activeRunId ?? thread.latestRunId;
-      const fields: Partial<NewRun> = {
+
+      updateRun(ctx.db, run.id, {
+        ...statusFields(thread),
         ...(!inEditTurn(job, run) ? { result: null } : {}),
         ...(runnerRunId ? { runnerRunId } : {}),
-      };
-
-      if (Object.keys(fields).length > 0) {
-        updateRun(ctx.db, run.id, fields);
-      }
+      });
     }
 
     transition(ctx, job.key, { from: ["needs_input"], to: "running" });
@@ -256,6 +335,7 @@ async function onNeedsInput(
 
   if (run && hasNewerTurn(run, thread) && thread.pendingBackgroundTasks === 0) {
     const fields: Partial<NewRun> = {
+      ...statusFields(thread),
       ...(!inEditTurn(job, run) ? { result: null } : {}),
       runnerRunId: thread.latestRunId,
     };
