@@ -19,8 +19,9 @@ labels: bug
 - openmill version (`openmill --version`):
 - OS:
 - Node version (`node --version`):
-- T3 Code version (`t3 --version`):
-- Provider and model:
+- Runner (`openmill runner`):
+- T3 Code version (`t3 --version`) or Rex version:
+- Agent version, and the provider and model:
 
 ## `openmill doctor` output
 

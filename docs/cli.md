@@ -9,19 +9,19 @@ Every `openmill` command, flag, and environment variable.
 Queue a GitHub issue URL, Linear URL, Jira URL, Notion URL, local markdown file, inline prompt, or
 interactive session.
 
-| Flag                  | Description                                                                  |
-| --------------------- | ---------------------------------------------------------------------------- |
-| `--id <id>`           | Job ID (auto-derived if omitted)                                             |
-| `--deps <id...>`      | One or more dependency job IDs to stack on top of                            |
-| `-p, --prompt <text>` | Inline prompt target                                                         |
-| `--interactive`       | Create stacked worktree and T3 Code thread without the automatic PR workflow |
-| `--repo <path>`       | Target repo (defaults to the git root of the current directory)              |
-| `--base <branch>`     | Override the base branch for this job                                        |
-| `--provider <name>`   | Override the T3 Code provider for this job (requires `--model`)              |
-| `--model <name>`      | Override the model for this job                                              |
-| `--effort <level>`    | Override the effort level for this job (requires `--provider` and `--model`) |
-| `--force`             | Replace an existing job with the same ID from scratch                        |
-| `--batch <path>`      | Queue multiple jobs and their `deps` from a JSON file, or `-` to read stdin  |
+| Flag                  | Description                                                                                      |
+| --------------------- | ------------------------------------------------------------------------------------------------ |
+| `--id <id>`           | Job ID (auto-derived if omitted)                                                                 |
+| `--deps <id...>`      | One or more dependency job IDs to stack on top of                                                |
+| `-p, --prompt <text>` | Inline prompt target                                                                             |
+| `--interactive`       | Create a stacked worktree and start the agent without the automatic PR workflow                  |
+| `--repo <path>`       | Target repo (defaults to the git root of the current directory)                                  |
+| `--base <branch>`     | Override the base branch for this job                                                            |
+| `--provider <name>`   | Agent for this job: `claude` or `codex` on Rex, a provider on T3 Code (requires `--model` there) |
+| `--model <name>`      | Override the model for this job                                                                  |
+| `--effort <level>`    | Override the effort level for this job (requires `--provider` and `--model` on T3 Code)          |
+| `--force`             | Replace an existing job with the same ID from scratch                                            |
+| `--batch <path>`      | Queue multiple jobs and their `deps` from a JSON file, or `-` to read stdin                      |
 
 `--batch` accepts either a JSON array of job objects or an object with a `jobs` array and optional
 defaults (`repo`, `base`, `provider`, `model`, `effort`, `force`). Each job object supports
@@ -41,19 +41,19 @@ number (`42` or `#42`), or a branch name. Omit `target` to adopt the current bra
 
 When `target` resolves to an open same-repo PR, the job starts in `done` and openmill begins
 watching it right away. When `target` is a branch with no open PR yet, the job starts in
-`needs_input` and moves to `done` once you open a PR on that branch. If a T3 Code thread on the PR's
-branch already links the PR, openmill attaches it; otherwise openmill starts a new thread on
-`origin/<branch>` if a follow-up or conflicting restack runs.
+`needs_input` and moves to `done` once you open a PR on that branch. On T3 Code, openmill attaches
+an existing thread if it's on the PR's branch. Otherwise, and always on Rex, openmill starts an
+agent on `origin/<branch>` when a follow-up or conflicting restack needs one.
 
-| Flag                | Description                                                                                 |
-| ------------------- | ------------------------------------------------------------------------------------------- |
-| `--id <id>`         | Job ID (auto-derived from the branch or PR if omitted)                                      |
-| `--deps <id...>`    | Dependency job IDs to stack on top of (comma-separated or repeated)                         |
-| `--repo <path>`     | Target repo (defaults to the git root of the current directory)                             |
-| `--base <branch>`   | Base branch when adopting a branch with no open PR and no `--deps`                          |
-| `--provider <name>` | Override the T3 Code provider for follow-ups and restacks (requires `--model`)              |
-| `--model <name>`    | Override the model for follow-ups and restacks                                              |
-| `--effort <level>`  | Override the effort level for follow-ups and restacks (requires `--provider` and `--model`) |
+| Flag                | Description                                                                                                     |
+| ------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `--id <id>`         | Job ID (auto-derived from the branch or PR if omitted)                                                          |
+| `--deps <id...>`    | Dependency job IDs to stack on top of (comma-separated or repeated)                                             |
+| `--repo <path>`     | Target repo (defaults to the git root of the current directory)                                                 |
+| `--base <branch>`   | Base branch when adopting a branch with no open PR and no `--deps`                                              |
+| `--provider <name>` | Agent for follow-ups and restacks: `claude` or `codex` on Rex, a provider on T3 Code (requires `--model` there) |
+| `--model <name>`    | Override the model for follow-ups and restacks                                                                  |
+| `--effort <level>`  | Override the effort level for follow-ups and restacks (requires `--provider` and `--model` on T3 Code)          |
 
 ### `openmill ls`
 
@@ -77,7 +77,7 @@ In an interactive terminal, select a job and run single-key actions without leav
 | Key                | Action                                                                     |
 | ------------------ | -------------------------------------------------------------------------- |
 | `↑` / `↓`, `j`/`k` | Move selection up or down                                                  |
-| `o`                | Open the selected job's T3 Code thread                                     |
+| `o`                | Open the selected job's T3 Code thread or Rex tab                          |
 | `p`                | Open the selected job's pull request in your browser                       |
 | `r`                | Requeue a `failed` or `needs_input` job, or approve an `awaiting_push` job |
 | `c`                | Cancel the selected job (prompts `[y/N]` to confirm)                       |
@@ -89,16 +89,20 @@ actions.
 ### `openmill show <id>`
 
 Print full details for a job, including its state, target, worktree path, branch, base branch,
-dependencies, PR URL, and T3 Code thread ID.
+dependencies, PR URL, runner, provider, model, and effort.
 
 ### `openmill open <id>`
 
-Open the job's T3 Code thread.
+Open the job's T3 Code thread, or focus its Rex tab. For Rex, it also prints the session and tab
+name. If the Rex tab is closed, openmill reopens the same conversation in a new tab without starting
+a turn. That can take up to 30 seconds right after Rex restarts.
 
 ### `openmill cancel <id>`
 
-Cancel the job in openmill. If the job's T3 Code thread is still running, openmill prints the
-active thread info so you can inspect or stop it directly.
+Cancel the job in openmill. On Rex, this also interrupts the agent's turn and leaves its tab open. openmill
+can't interrupt a T3 Code turn, so if one is still running, it prints the thread link and you stop
+it in T3 Code. The job picker asks for confirmation when a job is running. `openmill cancel <id>`
+doesn't.
 
 ### `openmill requeue <id>`
 
@@ -107,11 +111,11 @@ approves pushing the committed follow-up changes.
 
 ### `openmill prune`
 
-Delete finished (`merged`, `cancelled`, and `closed`) jobs. For `closed` and `cancelled` jobs,
-prune also removes the worktree and local branch, but only when nothing would be lost. It keeps
-the worktree when it has uncommitted changes, when the branch has commits not on `origin`, or when
-the job's T3 Code thread is still running a turn, and prints the reason. Prune leaves merged
-jobs' worktrees alone, since openmill cleans those up when the PR merges.
+Delete finished (`merged`, `cancelled`, and `closed`) jobs. For `closed` and `cancelled` jobs, prune
+also removes the worktree and local branch, but only when nothing would be lost. It keeps the
+worktree when it has uncommitted changes, when the branch has commits not on `origin`, or when the
+job's agent is still running a turn, and prints the reason. Prune leaves merged jobs' worktrees
+alone, since openmill cleans those up when the PR merges.
 
 A finished job stays when an unfinished job still depends on it, and prune prints which jobs hold
 it back.
@@ -157,9 +161,31 @@ openmill prompt set <feature|followup> [text] [--file <path>] [--repo <path>]
 openmill prompt reset <feature|followup> [--repo <path>]
 ```
 
+Run `openmill prompt edit [feature|followup]` to edit a prompt in `$VISUAL` or `$EDITOR`.
+
 `openmill prompt show` defaults to `feature` and prints whether the active prompt comes from the
 built-in default, a global override, or a repo override. `openmill prompt set` accepts inline text,
 `--file <path>`, or `-` to read from stdin.
+
+## Runner command
+
+### `openmill runner [t3|rex]`
+
+Show or change where new jobs run. With no argument, it prints the current runner and default agent.
+
+| Flag                      | Description                                                       |
+| ------------------------- | ----------------------------------------------------------------- |
+| `--agent <claude\|codex>` | Default agent for Rex jobs. Only works with `openmill runner rex` |
+
+Switching to `rex` needs a default agent. Pass `--agent`, keep the one you set earlier, or pick one
+when asked. The command checks the runner, and for Rex the agent and its version, before it saves
+anything:
+
+- In a terminal, a failed check lets you choose another or continue and install it later.
+- Without a terminal, a failed check exits with code 1 and saves nothing.
+
+The change applies to new jobs right away. Unfinished jobs stay on the runner they were added with,
+and the command says how many there are. See [Usage](./usage.md#choosing-a-runner).
 
 ## Server and lifecycle commands
 
@@ -169,24 +195,29 @@ Show whether the background server is running, its PID, version, and Unix socket
 
 ### `openmill server stop`
 
-Stop the background server cleanly. Running T3 Code threads keep going inside T3 Code and get
-picked back up when the server starts again.
+Stop the background server cleanly. Running agents keep going in T3 Code or Rex, and openmill picks
+them back up when the server starts again.
 
 ### `openmill install`
 
-Run the setup wizard to configure concurrency, workflow prompts, and the macOS `Openmill.app`
-helper.
+Run the setup wizard to configure the runner, concurrency, workflow prompts, and the macOS
+`Openmill.app` helper. It requires Node, `git`, and `gh`. If the runner or Rex agent isn't usable,
+the wizard asks what to do. With `--yes`, without a terminal, or when setup is already complete, it
+warns and finishes with exit code 0.
 
 | Flag            | Description                                              |
 | --------------- | -------------------------------------------------------- |
 | `--reconfigure` | Rerun the setup wizard even when `setupComplete` is true |
-| `--yes`         | Accept defaults without interactive prompts              |
+| `-y, --yes`     | Keep the current config without interactive prompts      |
 
 ### `openmill doctor`
 
-Check prerequisites and setup: Node version, `git`, the current repo's `origin` remote, `gh auth
-status`, `t3 --version`, `config.json`, `Openmill.app` on macOS, and whether the server is running.
-Prints the socket and log paths. Exits with code 1 if any check fails.
+Check prerequisites and setup: Node version, `git`, the current repo's `origin` remote,
+`gh auth status`, the runner, `config.json`, `Openmill.app` on macOS, and whether the server is
+running. Prints the socket and log paths. Exits with code 1 if any check fails.
+
+The runner check covers the configured runner. If the server is running, it also covers any other
+runner that unfinished jobs still use. For Rex, it checks the default agent and its version too.
 
 ### `openmill update`
 
@@ -209,11 +240,12 @@ Stop the server and remove installed versions, CLI symlinks, and `Openmill.app`.
 
 ## Environment variables
 
-| Variable         | Description                                                                   |
-| ---------------- | ----------------------------------------------------------------------------- |
-| `OPENMILL_HOME`  | Override the state directory (defaults to `~/.openmill`)                      |
-| `OPENMILL_DEBUG` | Set to `1` before starting the server to log ignored reviews and debug detail |
-| `GITHUB_TOKEN`   | Optional GitHub token used by `install.sh` and `openmill update`              |
+| Variable              | Description                                                                                            |
+| --------------------- | ------------------------------------------------------------------------------------------------------ |
+| `OPENMILL_HOME`       | Override the state directory (defaults to `~/.openmill`)                                               |
+| `OPENMILL_DEBUG`      | Set to `1` before starting the server to log ignored reviews and debug detail                          |
+| `OPENMILL_REX_SERVER` | Address of the Rex server to use instead of your default one. Set it before the openmill server starts |
+| `GITHUB_TOKEN`        | Optional GitHub token used by `install.sh` and `openmill update`                                       |
 
 See [Usage](./usage.md), [Configuration](./configuration.md), [Installation](./installation.md),
 and [How it works](./how-it-works.md).

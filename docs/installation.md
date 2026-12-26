@@ -8,8 +8,19 @@ How to install openmill from GitHub Releases, set up notifications, update, and 
 - Node 24 or later
 - `git`
 - GitHub CLI (`gh`), signed in with `gh auth login`
-- T3 Code (`t3`)
+- A runner, T3 Code or Rex
 - On macOS, Xcode Command Line Tools (`xcode-select --install`) for native desktop notifications
+
+Each runner needs different things:
+
+| Runner  | Needs                                                                                          |
+| ------- | ---------------------------------------------------------------------------------------------- |
+| T3 Code | `t3` on your `PATH`, T3 Code running, and each repo added as a T3 Code project                 |
+| Rex     | `Rex.app` in `/Applications` or `rex` on your `PATH`, plus Claude Code or Codex on your `PATH` |
+
+Rex jobs need Claude Code 2.1.295 or later, or Codex 0.163.0 or later. Those are the first versions
+that report their status to the terminal, which is how openmill follows a Rex job. The macOS app
+includes its own `rex` binary, so you don't need to put `rex` on your `PATH`.
 
 ## Install
 
@@ -44,10 +55,11 @@ At the end, `install.sh` runs `openmill install`.
 
 On first install, `openmill install` runs an interactive wizard that configures:
 
-1. Maximum concurrent jobs (`concurrency`).
-2. Workflow prompts: keep the built-in `feature` and `followup` prompts or customize them in your
+1. The runner for new jobs, and for Rex the default agent (`claude` or `codex`).
+2. Maximum concurrent jobs (`concurrency`).
+3. Workflow prompts: keep the built-in `feature` and `followup` prompts or customize them in your
    editor.
-3. On macOS, compilation and local ad-hoc signing of `~/.openmill/Openmill.app` for native desktop
+4. On macOS, compilation and local ad-hoc signing of `~/.openmill/Openmill.app` for native desktop
    notifications.
 
 The wizard writes `setupComplete: true` to `~/.openmill/config.json` alongside
@@ -60,7 +72,34 @@ To rerun the wizard at any time:
 openmill install --reconfigure
 ```
 
-Pass `--yes` to accept defaults without interactive prompts.
+Pass `--yes` to skip the questions. It keeps the runner you already configured, or T3 Code on a new
+setup.
+
+## If the runner isn't installed yet
+
+You can finish setup without the runner. When the wizard or `openmill runner <t3|rex>` can't find
+the runner you picked, it says why and lets you choose another runner or continue with this one. If
+you continue, it saves your choice and reminds you what to install. Cancelling saves nothing. A Rex
+agent that is missing or too old gets the same question.
+
+Without questions to answer, the commands behave differently:
+
+- `openmill install` warns and finishes when you pass `--yes`, when there's no terminal, or when
+  setup is already complete. `openmill update` runs it too, so a missing runner doesn't fail an
+  update.
+- `openmill runner <t3|rex>` without a terminal exits with an error and saves nothing.
+
+`git`, `gh`, and Node 24 are always required.
+
+`openmill add` still accepts jobs while the runner is missing, but each job moves to `failed` when
+it starts, with a reason that says what to install. After you install it, run `openmill requeue
+<id>`. You don't need to run `openmill runner` again. If the job fails the same way, the background
+server is still using your old `PATH`. Run `openmill server stop`, then requeue the job.
+
+Rex starts agents through a login shell, so `claude` or `codex` must also be on the `PATH` your
+login shell sets up. If a job says Rex couldn't find the agent, check that first.
+
+`openmill doctor` reports a missing runner or agent as a failure until you install it.
 
 ## Native desktop notifications
 
@@ -68,9 +107,9 @@ openmill only sends native desktop notifications. It doesn't integrate with Slac
 custom shell commands.
 
 - **macOS.** During install and update, openmill compiles a headless Swift app bundle at
-  `~/.openmill/Openmill.app` with `swiftc` and ad-hoc signs it with `codesign`. The app has no
-  Dock icon (`LSUIElement`), sends notifications through `UNUserNotificationCenter`, and opens the
-  PR or T3 Code thread when you click a banner. If `swiftc` is missing, install skips building
+  `~/.openmill/Openmill.app` with `swiftc` and ad-hoc signs it with `codesign`. The app has no Dock
+  icon (`LSUIElement`), sends notifications through `UNUserNotificationCenter`, and opens the PR or
+  T3 Code thread when you click a banner. If `swiftc` is missing, install skips building
   `Openmill.app` and prints an `xcode-select --install` reminder. There's no `osascript` fallback.
 - **Linux.** The server runs `notify-send -a openmill -i <icon>`. If `notify-send` isn't
   installed, the server disables desktop notifications for that run and logs once.

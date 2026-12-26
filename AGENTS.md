@@ -1,25 +1,26 @@
 # AGENTS.md
 
-openmill is a local job runner for coding agents, built on T3 Code. The CLI queues GitHub issue,
-Linear, Jira, or Notion URLs, local markdown files, or inline prompts, and a background server
-drives each job through a T3 Code thread to a draft PR.
+openmill is a local job runner for coding agents. Jobs run in T3 Code or Rex. The CLI queues GitHub
+issue, Linear, Jira, or Notion URLs, local markdown files, or inline prompts, and a background
+server drives each job through a T3 Code thread or Rex tab to a draft PR.
 
 ## Layout
 
-| Path              | Package            | Role                                                                                       |
-| ----------------- | ------------------ | ------------------------------------------------------------------------------------------ |
-| `packages/core`   | `@openmill/core`   | Pure logic: target parsing, DAG, state machine, scheduling, config, prompts, API, paths    |
-| `packages/db`     | `@openmill/db`     | `node:sqlite` (`DatabaseSync`) schema, `PRAGMA user_version` migrations, queries           |
-| `packages/assets` | `@openmill/assets` | Bundled notification icon                                                                  |
-| `apps/server`     | `@openmill/server` | Hono + SSE unix socket daemon, scheduler, T3 Code runner, `git`/`gh`, PR watcher, notifier |
-| `apps/cli`        | `openmill`         | Commander CLI, typed server client, SSE watch view, `install`, `update`, `uninstall`       |
+| Path              | Package            | Role                                                                                                |
+| ----------------- | ------------------ | --------------------------------------------------------------------------------------------------- |
+| `packages/core`   | `@openmill/core`   | Pure logic: target parsing, DAG, state machine, scheduling, config, prompts, API, paths             |
+| `packages/db`     | `@openmill/db`     | `node:sqlite` (`DatabaseSync`) schema, `PRAGMA user_version` migrations, queries                    |
+| `packages/assets` | `@openmill/assets` | Bundled notification icon                                                                           |
+| `apps/server`     | `@openmill/server` | Hono + SSE unix socket daemon, scheduler, T3 Code and Rex runners, `git`/`gh`, PR watcher, notifier |
+| `apps/cli`        | `openmill`         | Commander CLI, typed server client, SSE watch view, `install`, `update`, `uninstall`                |
 
 `apps/server/src` is split by domain: `http/` (Hono app, routes, SSE, typed client), `mill/`
-(scheduler and job lifecycle), `github/` (PR watcher and GitHub API), `runner/` (T3 Code threads),
-`notifier/` (desktop notifications), and `sys/` (process exec, `git`, events, config store), with
-`daemon.ts` wiring them together. Package exports:
+(scheduler and job lifecycle), `github/` (PR watcher and GitHub API), `runner/` (the `Runner`
+interface in `types.ts`, `t3.ts`, `rex/`, and the thread watcher), `notifier/` (desktop
+notifications), and `sys/` (process exec, `git`, events, config store), with `daemon.ts` wiring them
+together. Package exports:
 
-- `@openmill/server`: `startServer` and `runServerForeground`.
+- `@openmill/server`: `startServer`, `runServerForeground`, and `requireRex`.
 - `@openmill/server/client`: the typed domain client (`client.<resource>.<action>`) and
   `ApiClientError`.
 - `@openmill/server/config`: config persistence.
@@ -50,9 +51,13 @@ Use `pnpm` across the workspace.
 - **Runtime and transport.** Node 24+ ESM. State lives under `~/.openmill` (overridden by
   `OPENMILL_HOME`, resolved via `resolvePaths()`). The daemon listens on a `0600` unix socket
   serving JSON routes and `GET /events` SSE, never TCP.
-- **Execution model.** The scheduler is event-driven, fed by two loops in `apps/server`: the T3
-  Code thread poller (`t3 thread list`) and the GitHub PR watcher (REST ETag fast-lane, batched
-  GraphQL, and 2-minute safety net).
+- **Execution model.** The scheduler is event-driven, fed by two loops in `apps/server`: the thread
+  watcher and the GitHub PR watcher (REST ETag fast-lane, batched GraphQL, and 2-minute safety net).
+  The thread watcher polls T3 Code with `t3 thread list`. For Rex, `rex events` wakes it, with a
+  30-second backup check.
+- **Runners.** A job stores its runner when it is added, and everything after that uses the job's
+  runner, never the config setting. Runner-specific behavior belongs behind the `Runner` interface.
+  For a Rex job, `threadId` is the block ID and `provider` is the agent.
 - **Packaging.** Workspace packages export TypeScript source directly. Only `apps/cli` is bundled
   with `tsdown` into a standalone `dist/bin/openmill.mjs` for GitHub Releases (`install.sh`);
   static assets loaded via `import.meta.url` are copied in `apps/cli/tsdown.config.ts`.

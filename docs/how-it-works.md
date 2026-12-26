@@ -1,7 +1,7 @@
 # How it works
 
-How the openmill server runs jobs through T3 Code, watches GitHub PRs, restacks dependent branches,
-and tracks job state.
+How the openmill server runs jobs in T3 Code or Rex, watches GitHub PRs, restacks dependent
+branches, and tracks job state.
 
 ## Server and storage
 
@@ -15,35 +15,65 @@ The first CLI command that needs the daemon starts it in the background. State l
   server through Node's built-in `node:sqlite` (`DatabaseSync`) with `PRAGMA user_version`
   migrations.
 
-## T3 Code execution and thread polling
+## Running jobs
 
-When a job starts, openmill creates an isolated git worktree on a branch for that job and launches
-a T3 Code thread:
+Each job stores its runner when you add it and never changes it, unless you re-add it with
+`--force`. Every job gets its own git worktree and branch. openmill doesn't keep the agent as its
+own child process, so running jobs survive an openmill server restart. When the server comes back
+up, it reads their status from the runner and picks up where it left off.
+
+### T3 Code
+
+openmill launches a T3 Code thread, which creates the worktree:
 
 ```sh
 t3 thread start --json ...
 ```
 
-openmill doesn't pass `--wait` and doesn't hold a long-lived child process open for the turn.
-Instead, a poller runs `t3 thread list --project <path> --json` every 2 to 3 seconds to watch
-thread status.
+It doesn't pass `--wait`. Instead, a poller runs `t3 thread list --project <path> --json` every 2.5
+seconds to watch thread status, or every 15 seconds when all of a repo's jobs are `done`.
 
-Doing it this way gives you two nice guarantees:
+### Rex
 
-1. Running jobs survive openmill server restarts. When the server comes back up, it reads thread
-   state from T3 Code and picks up where it left off.
-2. Manual turns you send inside the T3 Code UI are tracked automatically. If you jump into a
-   `done` job's thread and ask for a change, openmill sees the thread go active, holds follow-ups
-   and restacks until the turn finishes, and starts watching again once commits are pushed.
+openmill creates the worktree, then opens a tab in the `openmill` Rex session and runs Claude Code
+or Codex in it. See [Rex jobs](./usage.md#rex-jobs) for what that looks like.
 
-A job is `done` once its branch has an open draft PR, or right away when you run `openmill adopt`
-on an existing open PR. If an adopted job has no T3 Code thread yet, openmill waits to start one
-until a follow-up or a conflicting rebase needs an agent, and starts that thread from
-`origin/<branch>` instead of the base branch. If a running thread finishes without opening a PR,
-the job moves to `needs_input` and openmill sends a desktop notification. openmill won't send the
-thread another turn on its own. Open the thread with `openmill open <id>` and answer its question
-or ask it to open the PR. Once a draft PR exists on the branch, openmill picks it up and moves the
-job to `done`. A `needs_input` job doesn't count against `concurrency`.
+Claude Code and Codex report their status to the terminal, and Rex passes it on:
+
+- **Status events.** While any Rex job is tracked, openmill keeps one `rex events --all --json`
+  process running. When a job's status changes or its tab closes, openmill reads the current status
+  right away.
+- **Backup check.** openmill also reads every Rex job's status every 30 seconds. If the event
+  process stops, it goes back to checking every 2.5 seconds and restarts the process.
+- **When a turn ends.** `done` or `error` ends the turn at once. `idle` has to last 15 seconds,
+  because Codex reports it briefly before starting. A status from before openmill sent its prompt
+  never counts.
+- **When a turn doesn't start.** If the agent reports nothing new within 2 minutes of the prompt,
+  the job moves to `needs_input`.
+
+If you close a job's tab while its agent is working, the job fails with "the agent exited", unless
+its branch already has a PR. The next time openmill needs the agent, for a follow-up, a restack,
+`openmill requeue`, or `openmill open`, it opens a new tab and resumes the same conversation. It
+doesn't reopen tabs on its own.
+
+A Rex restart brings tabs back as plain shells. Rex may restart the agent itself, so openmill waits
+30 seconds before it treats the agent as gone. It never types into a tab that isn't running the
+job's agent.
+
+### Turns and draft PRs
+
+openmill also tracks turns you start yourself. If you go to a `done` job's thread or tab and ask for
+a change, openmill sees the agent go active, holds follow-ups and restacks until the turn finishes,
+and starts watching again once commits are pushed.
+
+A job is `done` once its branch has an open draft PR, or right away when you run `openmill adopt` on
+an existing open PR. If an adopted job has no agent yet, openmill waits to start one until a
+follow-up or a conflicting rebase needs it, and starts it from `origin/<branch>` instead of the base
+branch. If an agent finishes without opening a PR, the job moves to `needs_input` and openmill sends
+a desktop notification. openmill won't send it another turn on its own. Go to it with `openmill open
+<id>` and answer its question or ask it to open the PR. Once a draft PR exists on the branch,
+openmill picks it up and moves the job to `done`. A `needs_input` job doesn't count against
+`concurrency`.
 
 ## PR watching
 
@@ -74,8 +104,8 @@ Whether a follow-up pushes automatically depends on [`review_push` and `ci_push`
   `awaiting_push` and notifies you. The follow-up prompt tells the agent not to push. Inspect the
   diff in the worktree, then approve in one of two ways:
   - Run `openmill requeue <id>` to let the agent push and post its replies.
-  - Push the branch yourself, or reply in the T3 Code thread and have the agent push it. Once the
-    thread is idle and the branch is pushed with a clean worktree, the job moves to `done`.
+  - Push the branch yourself, or reply in the T3 Code thread or Rex tab and have the agent push it.
+    Once the agent is idle and the branch is pushed with a clean worktree, the job moves to `done`.
 - **`auto` (default for `ci_push`).** The agent pushes as soon as checks pass.
 
 If [`followup_attempts`](./configuration.md) runs in a row (3 by default) fail to resolve the same
@@ -95,31 +125,57 @@ branch, openmill runs a conflict reconciliation turn under the `review_push` gat
 `followup_attempts` failed conflict runs against the same base commit, the job moves to
 `needs_input`.
 
-When a job's PR merges, openmill removes its worktree and local branch. It keeps both if the T3 Code
-thread is still running a turn, the worktree has uncommitted changes, or the branch has commits that
-aren't on `origin`, and logs the reason to `~/.openmill/server.log`.
+When a job's PR merges, openmill removes its worktree and local branch. For a Rex job, it closes the
+tab too. It keeps them all if the agent is still running a turn, the worktree has uncommitted
+changes, or the branch has commits that aren't on `origin`, and logs the reason to
+`~/.openmill/server.log`.
 
 ## Notifications
 
 openmill sends native desktop notifications when a PR is opened, checks pass, a gated follow-up is
 ready to push, follow-up attempts are exhausted, or a job fails or needs input. On macOS,
 notifications come from `~/.openmill/Openmill.app` and clicking a banner opens the PR or T3 Code
-thread. On Linux, notifications use `notify-send -a openmill -i <icon>`. See
+thread. Rex tabs have no link, so a Rex job's banner opens its PR if it has one. Use `openmill open
+<id>` to get to the tab. On Linux, notifications use `notify-send -a openmill -i <icon>`. See
 [Installation](./installation.md) for setup details.
 
 ## Job states
 
-| State           | Meaning                                                                       |
-| --------------- | ----------------------------------------------------------------------------- |
-| `queued`        | Waiting for a free concurrency slot or for `--deps` parents to open draft PRs |
-| `blocked`       | A dependency is `failed`, `needs_input`, `cancelled`, or `closed`             |
-| `running`       | A T3 Code thread is actively running a turn                                   |
-| `needs_input`   | The agent stopped to ask a question or exhausted follow-up attempts           |
-| `awaiting_push` | A gated follow-up committed changes and is waiting for your approval to push  |
-| `done`          | The draft PR is open and the server is watching it                            |
-| `failed`        | The run hit an error; run `openmill requeue <id>` to retry                    |
-| `merged`        | The PR merged; openmill removes the worktree unless it holds unpushed work    |
-| `closed`        | The PR closed without merging; reopening it moves the job back to `done`      |
-| `cancelled`     | You ran `openmill cancel <id>`                                                |
+| State           | Meaning                                                                                               |
+| --------------- | ----------------------------------------------------------------------------------------------------- |
+| `queued`        | Waiting for a free concurrency slot or for `--deps` parents to open draft PRs                         |
+| `blocked`       | A dependency is `failed`, `needs_input`, `cancelled`, or `closed`                                     |
+| `running`       | The agent is running a turn                                                                           |
+| `needs_input`   | The agent needs an answer, stopped without finishing, never started, or ran out of follow-up attempts |
+| `awaiting_push` | A gated follow-up committed changes and is waiting for your approval to push                          |
+| `done`          | The draft PR is open and the server is watching it                                                    |
+| `failed`        | The run hit an error; run `openmill requeue <id>` to retry                                            |
+| `merged`        | The PR merged; openmill removes the worktree unless it holds unpushed work                            |
+| `closed`        | The PR closed without merging; reopening it moves the job back to `done`                              |
+| `cancelled`     | You ran `openmill cancel <id>`                                                                        |
+
+## Known limits
+
+These apply to Rex jobs unless noted:
+
+- openmill's Rex runner has only been tested on macOS.
+- If you push an `awaiting_push` job's branch by hand, openmill can take up to 30 seconds to notice.
+- After Rex restarts, a `needs_input` job can switch to `running` and back, which can repeat its
+  notification.
+- After Rex restarts, a job whose agent didn't come back can take about a minute to fail.
+- If a resumed agent exits before it reports a status, openmill treats the conversation as lost. A
+  follow-up then starts a new conversation with the original prompt, and `openmill open` returns an
+  error.
+- openmill finds a Codex conversation through `codex app-server`, which Codex marks as experimental.
+  If that lookup fails, the job fails instead of starting over.
+- An agent older than the minimum version runs, but never reports its status. The job moves to
+  `needs_input` after 2 minutes. Update the agent, then re-add the job with `--force`.
+- `openmill doctor` checks only the default agent, not one you picked with `--provider`.
+- If you cancel a job at the moment openmill sends it a message, the agent may keep running.
+- Re-adding a job with `--force` can briefly show it as `failed` and send a notification before it is
+  queued again.
+- If closing a tab fails partway through `openmill add --batch --force`, the tabs already closed stay
+  closed and openmill doesn't re-queue any of the jobs.
+- openmill can't interrupt a T3 Code turn. Stop it in T3 Code.
 
 See [Usage](./usage.md), [CLI reference](./cli.md), and [Configuration](./configuration.md).
