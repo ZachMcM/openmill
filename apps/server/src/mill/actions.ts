@@ -22,11 +22,12 @@ import {
   type Run,
 } from "@openmill/db";
 import { ApiError } from "../http/validate.ts";
+import { liveThread } from "../runner/types.ts";
 import { gitRoot } from "../sys/git.ts";
-import type { MillContext } from "./context.ts";
+import { runnerFor, runnerLabel, type MillContext } from "./context.ts";
 import { endRun, findPr, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
-import { APPROVED_MESSAGE } from "./session.ts";
+import { APPROVED_MESSAGE, saveReplacement, sessionRef } from "./session.ts";
 
 export async function listJobsView(
   ctx: MillContext,
@@ -104,14 +105,13 @@ export function showJob(ctx: MillContext, job: Job): JobDetail {
 }
 
 export async function openJob(ctx: MillContext, job: Job): Promise<void> {
-  const link =
-    job.threadLink ?? (job.threadId ? (await ctx.runner.show(job.threadId))?.link : undefined);
-
-  if (!link) {
-    throw new ApiError(409, `${job.id} has no T3 Code thread yet`);
+  if (!job.threadId) {
+    throw new ApiError(409, `${job.id} has no ${runnerLabel(ctx, job)} thread yet`);
   }
 
-  await ctx.runner.open(link);
+  const session = sessionRef(job, job.threadId, latestRun(ctx.db, job.key));
+
+  saveReplacement(ctx, job.key, job.threadId, await runnerFor(ctx, job).open(session));
 }
 
 export async function cancelJob(ctx: MillContext, job: Job): Promise<CancelResult> {
@@ -120,7 +120,10 @@ export async function cancelJob(ctx: MillContext, job: Job): Promise<CancelResul
   }
 
   const thread = job.threadId
-    ? await ctx.runner.show(job.threadId).catch(() => undefined)
+    ? await ctx.runners[job.runner]
+        ?.show(job.threadId)
+        .then(liveThread)
+        .catch(() => undefined)
     : undefined;
   const run = latestRun(ctx.db, job.key);
 
@@ -138,10 +141,12 @@ export async function cancelJob(ctx: MillContext, job: Job): Promise<CancelResul
 
   return {
     state: "cancelled",
+    runner: job.runner,
     threadId: job.threadId,
     threadLink: job.threadLink,
     stillRunning:
       thread !== undefined && (thread.status === "running" || thread.activeRunId !== null),
+    interrupted: false,
   };
 }
 
@@ -170,7 +175,7 @@ export async function requeueJob(ctx: MillContext, job: Job): Promise<JobState> 
       throw new ApiError(
         409,
         current.threadId
-          ? `${job.id} is waiting for an answer; reply in its T3 Code thread (openmill open ${job.id})`
+          ? `${job.id} is waiting for an answer; reply in its ${runnerLabel(ctx, job)} thread (openmill open ${job.id})`
           : `${job.id} has no open PR yet; open a PR for ${current.branchName} first`,
       );
     }
@@ -236,6 +241,7 @@ function summary(job: Job, run: Run | undefined): JobSummary {
     repo: job.repoPath,
     state: job.state,
     reason: job.blockedReason ?? runReason,
+    runner: job.runner,
     threadId: job.threadId,
     threadLink: job.threadLink,
     prUrl: job.prUrl,

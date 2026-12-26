@@ -111,6 +111,7 @@ function makeContext(
     },
   };
   const runner: Runner = {
+    displayName: "T3 Code",
     ready: async () => ({ ok: true }),
     start: async (input) => {
       options.started?.push(input);
@@ -125,13 +126,13 @@ function makeContext(
     send: async () => ({ runId: "run:2" }),
     list: async () => options.threads ?? [],
     show: async (id) => options.threads?.find((thread) => thread.threadId === id),
-    open: async () => {},
+    open: async () => ({}),
   };
 
   return {
     db,
     paths: { ...resolvePaths(), worktreesDir: join(worktreesRoot, "worktrees") },
-    runner,
+    runners: { t3: runner },
     github,
     log: () => {},
     debug: () => {},
@@ -219,6 +220,23 @@ describe("adoptJob", () => {
       threadId: "t-42",
       threadLink: "https://app.t3.codes/threads/p/t-42",
     });
+  });
+
+  it("stamps the configured runner and agent, and requires an agent for Rex", async () => {
+    const { repo } = createRepo("https://github.com/org/repo.git");
+    const ctx = makeContext({ viewPr: async () => makePr() });
+    const request = { repo, target: "42", dependsOn: [], effort: "high" };
+
+    await expect(adoptJob(ctx, request)).rejects.toThrow(/--effort requires/);
+
+    ctx.config = { ...DEFAULT_CONFIG, runner: "rex" };
+    await expect(adoptJob(ctx, request)).rejects.toMatchObject({ status: 400 });
+
+    ctx.config = { ...DEFAULT_CONFIG, runner: "rex", agent: "claude" };
+    await adoptJob(ctx, request);
+    expect(listJobs(db)).toMatchObject([
+      { runner: "rex", provider: "claude", model: null, effort: "high" },
+    ]);
   });
 
   it("auto-infers dependency edges from the PR base branch and lets children stack and restack", async () => {

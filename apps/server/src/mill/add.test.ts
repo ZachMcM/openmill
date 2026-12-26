@@ -10,6 +10,7 @@ import {
   listDependencies,
   listJobs,
   openDb,
+  updateJob,
   type Db,
 } from "@openmill/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -65,6 +66,7 @@ function makeContext(onSchedule = () => {}): MillContext {
     },
   };
   const runner: Runner = {
+    displayName: "T3 Code",
     ready: async () => ({ ok: true }),
     start: async () => {
       throw new Error("unexpected start");
@@ -74,13 +76,13 @@ function makeContext(onSchedule = () => {}): MillContext {
     },
     list: async () => [],
     show: async () => undefined,
-    open: async () => {},
+    open: async () => ({}),
   };
 
   return {
     db,
     paths: resolvePaths(),
-    runner,
+    runners: { t3: runner },
     github,
     log: () => {},
     debug: () => {},
@@ -448,5 +450,44 @@ describe("addBatch", () => {
       { id: "child", action: "added", dependsOn: ["shared-id"] },
     ]);
     expect(listJobs(db)).toHaveLength(3);
+  });
+
+  it("stamps the configured runner and agent and keeps them on a queued job", async () => {
+    const repo = createRepo();
+    const ctx = makeContext();
+    const stored = () => listJobs(db)[0];
+
+    ctx.config = { ...DEFAULT_CONFIG, runner: "rex" };
+    await expect(addJob(ctx, promptReq(repo, { id: "job" }))).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining("no agent"),
+    });
+    expect(listJobs(db)).toEqual([]);
+
+    ctx.config = { ...DEFAULT_CONFIG, runner: "rex", agent: "codex" };
+    await addJob(ctx, promptReq(repo, { id: "job", effort: "high" }));
+    expect(stored()).toMatchObject({ runner: "rex", provider: "codex", model: null });
+
+    ctx.config = { ...DEFAULT_CONFIG, agent: "claude" };
+    await addJob(ctx, promptReq(repo, { id: "job" }));
+    expect(stored()).toMatchObject({ runner: "rex", provider: "codex", effort: "high" });
+
+    updateJob(db, stored()?.key as number, {
+      state: "failed",
+      threadId: "block-1",
+      agentSessionId: "session-1",
+    });
+    await expect(
+      addJob(ctx, promptReq(repo, { id: "job", force: true, provider: "codex" })),
+    ).rejects.toThrow(/--provider requires --model/);
+
+    await addJob(ctx, promptReq(repo, { id: "job", force: true }));
+    expect(stored()).toMatchObject({
+      runner: "t3",
+      provider: null,
+      effort: null,
+      threadId: null,
+      agentSessionId: null,
+    });
   });
 });

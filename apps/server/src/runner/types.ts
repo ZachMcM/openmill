@@ -1,11 +1,18 @@
+import type { RunnerName } from "@openmill/core";
+
 export interface ThreadState {
   threadId: string;
   title: string | null;
   link: string | null;
+  // Rex reports running, done, idle or error. T3 Code reports its own values.
   status: string;
+  // When the status changed. Undefined means the runner doesn't report times, and null means it
+  // does but the agent hasn't reported a status yet, which never settles a run.
+  statusUpdatedAt?: Date | null;
   activeRunId: string | null;
   latestRunId: string | null;
   pendingRequestCount: number;
+  pendingRequestReason?: string;
   pendingBackgroundTasks: number;
   branch: string | null;
   worktreePath: string | null;
@@ -19,6 +26,10 @@ export interface StartThreadInput {
   title: string;
   baseBranch: string;
   branchName: string;
+  worktreePath: string;
+  interactive: boolean;
+  existingBranch: boolean;
+  isCurrent: () => boolean;
   provider?: string;
   model?: string;
   effort?: string;
@@ -29,15 +40,60 @@ export interface StartThreadResult {
   link: string | null;
   runId: string | null;
   worktreePath: string | null;
+  agentSessionId?: string;
+}
+
+// Everything a runner needs to reach a job's session, or to reopen it if it's gone.
+export interface SessionRef {
+  threadId: string;
+  link: string | null;
+  repoPath: string;
+  worktreePath: string;
+  branchName: string;
+  jobId: string;
+  provider: string | null;
+  model: string | null;
+  effort: string | null;
+  agentSessionId: string | null;
+}
+
+export interface SendInput extends SessionRef {
+  message: string;
+  // The run's full prompt, for starting over when the conversation can't be found. It equals
+  // message unless message only continues earlier work, and is null when the job has no target.
+  prompt: string | null;
+}
+
+export interface SessionReplacement {
+  threadId?: string;
+  agentSessionId?: string;
+}
+
+export interface SendResult extends SessionReplacement {
+  runId: string | null;
 }
 
 export type Readiness = { ok: true } | { ok: false; reason: string };
 
+// "gone" needs positive evidence that the session no longer exists. A failed lookup throws.
+export type ThreadLookup = ThreadState | "gone" | undefined;
+
 export interface Runner {
+  displayName: string;
   ready(): Promise<Readiness>;
-  start(input: StartThreadInput): Promise<StartThreadResult>;
-  send(threadId: string, message: string): Promise<{ runId: string | null }>;
+  // Resolves to undefined when isCurrent turns false before the thread starts.
+  start(input: StartThreadInput): Promise<StartThreadResult | undefined>;
+  send(input: SendInput): Promise<SendResult>;
   list(repoPath: string): Promise<ThreadState[]>;
-  show(threadId: string): Promise<ThreadState | undefined>;
-  open(link: string): Promise<void>;
+  show(threadId: string): Promise<ThreadLookup>;
+  open(session: SessionRef): Promise<SessionReplacement>;
+  interrupt?(session: SessionRef): Promise<void>;
+  close?(session: SessionRef): Promise<void>;
+  watch?(onChange: () => void): () => void;
+}
+
+export type Runners = Partial<Record<RunnerName, Runner>>;
+
+export function liveThread(lookup: ThreadLookup): ThreadState | undefined {
+  return lookup === "gone" ? undefined : lookup;
 }

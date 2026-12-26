@@ -16,12 +16,20 @@ import {
 } from "@openmill/db";
 import type { DiscoveredPr } from "../github/discover.ts";
 import { notificationPayload } from "../notifier/index.ts";
-import type { ThreadState } from "../runner/types.ts";
+import { liveThread, type ThreadState } from "../runner/types.ts";
 import { removalRisk, removeWorktree, withRepoLock } from "../sys/git.ts";
-import type { MillContext } from "./context.ts";
+import { runnerFor, runnerLabel, type MillContext } from "./context.ts";
 
 export const SESSION_OPEN_REASON =
+  "someone is still using the job's session; follow-ups start when it settles";
+
+// Databases written before the reason became runner-neutral still hold this text.
+const LEGACY_SESSION_OPEN_REASON =
   "someone is still using the job's T3 Code thread; follow-ups start when it settles";
+
+export function isSessionOpenReason(reason: string | null): boolean {
+  return reason === SESSION_OPEN_REASON || reason === LEGACY_SESSION_OPEN_REASON;
+}
 
 interface Transition {
   from?: readonly JobState[];
@@ -167,7 +175,10 @@ export async function sessionBusy(ctx: MillContext, job: Job): Promise<boolean> 
     return false;
   }
 
-  const thread = await ctx.runner.show(job.threadId).catch(() => undefined);
+  const thread = await runnerFor(ctx, job)
+    .show(job.threadId)
+    .then(liveThread)
+    .catch(() => undefined);
 
   return thread !== undefined && threadBusy(thread);
 }
@@ -180,13 +191,13 @@ async function sessionRisk(ctx: MillContext, job: Job): Promise<string | undefin
   let thread: ThreadState | undefined;
 
   try {
-    thread = await ctx.runner.show(job.threadId);
+    thread = liveThread(await runnerFor(ctx, job).show(job.threadId));
   } catch (error) {
-    return `looking up its T3 Code thread failed: ${String(error)}`;
+    return `looking up its ${runnerLabel(ctx, job)} thread failed: ${String(error)}`;
   }
 
   return thread && threadBusy(thread)
-    ? "its T3 Code thread was still running a turn or background tasks"
+    ? `its ${runnerLabel(ctx, job)} thread was still running a turn or background tasks`
     : undefined;
 }
 

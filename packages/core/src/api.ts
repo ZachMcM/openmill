@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { RunnerName } from "./config.ts";
 import { PROMPT_KINDS } from "./prompts.ts";
 import { FINISHED_STATES, JOB_STATES, type JobState } from "./states.ts";
 import { ID_SOURCES, type TargetKind } from "./targets.ts";
@@ -81,6 +82,7 @@ export interface JobSummary {
   repo: string;
   state: string;
   reason: string | null;
+  runner: RunnerName;
   threadId: string | null;
   threadLink: string | null;
   prUrl: string | null;
@@ -113,9 +115,11 @@ export interface JobDetail extends JobSummary {
 
 export interface CancelResult {
   state: JobState;
+  runner: RunnerName;
   threadId: string | null;
   threadLink: string | null;
   stillRunning: boolean;
+  interrupted: boolean;
 }
 
 export const pruneRequestSchema = z.object({

@@ -33,7 +33,7 @@ import { PrWatcher } from "../github/watcher.ts";
 import { ApiError } from "../http/validate.ts";
 import { createNotify } from "../notifier/index.ts";
 import { ThreadWatcher, isTracked } from "../runner/thread-watcher.ts";
-import type { Runner } from "../runner/types.ts";
+import type { Runners } from "../runner/types.ts";
 import {
   writeConfigValue,
   writePromptOverride,
@@ -53,7 +53,7 @@ import {
 } from "./actions.ts";
 import { addBatch, addJob, suggestJobId } from "./add.ts";
 import { adoptJob } from "./adopt.ts";
-import type { MillContext } from "./context.ts";
+import { runnerFor, runnerLabel, unavailableRunnerReason, type MillContext } from "./context.ts";
 import { followUp } from "./followups.ts";
 import { fail } from "./lifecycle.ts";
 import { applyMergeable, applyPrEvents } from "./pr-events.ts";
@@ -67,7 +67,7 @@ export interface MillOptions {
   db: Db;
   paths: Paths;
   config: Config;
-  runner: Runner;
+  runners: Runners;
   github: GitHub;
   log?: (message: string) => void;
   debug?: (message: string) => void;
@@ -100,8 +100,11 @@ export class Mill {
       wakeThreads: () => this.threads.wake(),
     };
     this.threads = new ThreadWatcher({
-      runner: options.runner,
-      jobs: () => listJobs(this.ctx.db).filter(isTracked),
+      runnerFor: (job) => runnerFor(this.ctx, job),
+      jobs: () =>
+        listJobs(this.ctx.db)
+          .filter(isTracked)
+          .filter((job) => options.runners[job.runner] !== undefined),
       onThread: async (job, thread) => {
         await applyThread(this.ctx, job.key, thread);
         this.schedule();
@@ -376,12 +379,18 @@ export class Mill {
     const { db } = this.ctx;
 
     for (const job of listJobs(db)) {
-      if (job.state === "running" && job.threadId === null) {
+      if (job.state !== "running") {
+        continue;
+      }
+
+      if (this.ctx.runners[job.runner] === undefined) {
+        fail(this.ctx, job.key, latestRun(db, job.key), unavailableRunnerReason(job.runner));
+      } else if (job.threadId === null) {
         fail(
           this.ctx,
           job.key,
           latestRun(db, job.key),
-          "openmill stopped before T3 Code started the thread",
+          `openmill stopped before ${runnerLabel(this.ctx, job)} started the thread`,
         );
       }
     }

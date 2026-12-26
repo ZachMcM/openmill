@@ -19,7 +19,7 @@ import { insertJob, listJobs, setDependencies, type Job } from "@openmill/db";
 import type { ViewedPr } from "../github/client.ts";
 import { ApiError } from "../http/validate.ts";
 import { errorDetail } from "../sys/exec.ts";
-import type { ThreadState } from "../runner/types.ts";
+import { liveThread, type Runner, type ThreadState } from "../runner/types.ts";
 import {
   branchExists,
   currentBranch,
@@ -30,7 +30,7 @@ import {
   samePath,
   withRepoLock,
 } from "../sys/git.ts";
-import { modelOverrideError } from "./add.ts";
+import { resolveRunnerSettings } from "./add.ts";
 import type { MillContext } from "./context.ts";
 import { randomFallbackId } from "./job-id.ts";
 import { liveStackParent, repoGraph } from "./session.ts";
@@ -38,14 +38,15 @@ import { liveStackParent, repoGraph } from "./session.ts";
 export async function adoptJob(ctx: MillContext, request: AdoptRequest): Promise<AdoptResult> {
   const { db, paths } = ctx;
   const requestedId = validateOptionalId(request.id);
-  const provider = request.provider ?? null;
-  const model = request.model ?? null;
-  const effort = request.effort ?? null;
+  const settings = resolveRunnerSettings(ctx.config, {
+    runner: ctx.config.runner,
+    provider: request.provider ?? null,
+    model: request.model ?? null,
+    effort: request.effort ?? null,
+  });
 
-  const overrideError = modelOverrideError(provider, model, effort);
-
-  if (overrideError) {
-    throw new ApiError(400, overrideError);
+  if (!settings.ok) {
+    throw new ApiError(400, settings.error);
   }
 
   const repoPath = await resolveMainRepo(request.repo);
@@ -87,7 +88,14 @@ export async function adoptJob(ctx: MillContext, request: AdoptRequest): Promise
     requestedBase: request.base,
     defaultBranch,
   });
-  const thread = await findMatchingThread(ctx, repoPath, existing, branch, pr?.url ?? null);
+  const thread = await findMatchingThread(
+    ctx,
+    ctx.runners[settings.value.runner],
+    repoPath,
+    existing,
+    branch,
+    pr?.url ?? null,
+  );
   const resolvedWorktree = await resolveWorktree(paths, repoPath, id, branch, thread);
   const state: JobState = pr ? "done" : "needs_input";
   const blockedReason = pr ? null : `waiting for an open PR on ${branch}`;
@@ -104,9 +112,7 @@ export async function adoptJob(ctx: MillContext, request: AdoptRequest): Promise
       requestedBase: request.base ?? null,
       branchName: branch,
       worktreePath: resolvedWorktree,
-      provider,
-      model,
-      effort,
+      ...settings.value,
       state,
       blockedReason,
       prUrl: pr?.url ?? null,
@@ -382,18 +388,23 @@ function resolveBases({
 
 async function findMatchingThread(
   ctx: MillContext,
+  runner: Runner | undefined,
   repoPath: string,
   existing: Job[],
   branch: string,
   prUrl: string | null,
 ): Promise<ThreadState | undefined> {
+  if (!runner) {
+    return undefined;
+  }
+
   const ownedThreads = new Set(
     existing
       .filter((job) => !FINISHED_STATES.includes(job.state as JobState) && job.threadId !== null)
       .map((job) => job.threadId as string),
   );
-  const listed = await ctx.runner.list(repoPath).catch((error: unknown) => {
-    ctx.debug(`t3 thread list during adopt failed: ${String(error)}`);
+  const listed = await runner.list(repoPath).catch((error: unknown) => {
+    ctx.debug(`${runner.displayName} thread list during adopt failed: ${String(error)}`);
 
     return [];
   });
@@ -410,7 +421,12 @@ async function findMatchingThread(
     return match;
   }
 
-  return (await ctx.runner.show(match.threadId).catch(() => undefined)) ?? match;
+  const shown = await runner
+    .show(match.threadId)
+    .then(liveThread)
+    .catch(() => undefined);
+
+  return shown ?? match;
 }
 
 async function resolveWorktree(

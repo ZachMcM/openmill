@@ -17,6 +17,7 @@ function makeJob(overrides: Partial<JobSummary> = {}): JobSummary {
     repo: "/repos/app",
     state: "running",
     reason: null,
+    runner: "t3",
     threadId: "thr_1",
     threadLink: "t3://thread/thr_1",
     prUrl: "https://github.com/org/app/pull/1",

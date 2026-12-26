@@ -17,6 +17,8 @@ export type TargetKindRecord =
   | "pr"
   | "branch";
 
+export type RunnerRecord = "t3" | "rex";
+
 export type GateRecord = "closed" | "open";
 
 export interface TriggerRecord {
@@ -59,6 +61,7 @@ export interface Job {
   requestedBase: string | null;
   branchName: string;
   worktreePath: string;
+  runner: RunnerRecord;
   provider: string | null;
   model: string | null;
   effort: string | null;
@@ -67,6 +70,7 @@ export interface Job {
   prUrl: string | null;
   threadId: string | null;
   threadLink: string | null;
+  agentSessionId: string | null;
   nextRun: NextRunRecord | null;
   restack: RestackRecord | null;
   createdAt: Date;
@@ -88,7 +92,9 @@ export interface Run {
   startSha: string | null;
   restack: RestackRecord | null;
   threadId: string | null;
-  t3RunId: string | null;
+  runnerRunId: string | null;
+  statusAt: Date | null;
+  deliveredAt: Date | null;
   startedAt: Date;
   endedAt: Date | null;
   result: RunResultRecord | null;

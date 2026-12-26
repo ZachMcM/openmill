@@ -1,6 +1,8 @@
 import { homedir } from "node:os";
 import { isRecord } from "@openmill/core";
+import { ApiError } from "../http/validate.ts";
 import { exec, type ExecOptions } from "../sys/exec.ts";
+import { prepareBranchForNewThread, withRepoLock } from "../sys/git.ts";
 import type { Runner, StartThreadInput, StartThreadResult, ThreadState } from "./types.ts";
 
 export type Exec = (
@@ -19,7 +21,12 @@ export function effortOptionKey(provider: string): string {
   return EFFORT_OPTION_KEYS[provider] ?? "effort";
 }
 
-export function startArgs(input: StartThreadInput): string[] {
+type StartArgsInput = Omit<
+  StartThreadInput,
+  "worktreePath" | "interactive" | "existingBranch" | "isCurrent"
+>;
+
+export function startArgs(input: StartArgsInput): string[] {
   const { provider, model, effort } = input;
   const args = [
     "thread",
@@ -123,11 +130,21 @@ function json(stdout: string): unknown {
   return JSON.parse(stdout) as unknown;
 }
 
-export function createT3Runner(run: Exec = exec): Runner {
+export function createT3Runner(worktreesDir: string, run: Exec = exec): Runner {
   const t3 = (args: string[], cwd = homedir(), input?: string) =>
     run("t3", args, cwd, input === undefined ? undefined : { input });
 
-  const runner: Runner = {
+  const showThread = async (threadId: string): Promise<ThreadState | undefined> => {
+    const payload = record(
+      json(await t3(["thread", "show", threadId, "--messages", "0", "--json"])),
+    );
+
+    return parseThread(payload.thread, payload.error);
+  };
+
+  return {
+    displayName: "T3 Code",
+
     async ready() {
       try {
         await t3(["--version"]);
@@ -142,6 +159,16 @@ export function createT3Runner(run: Exec = exec): Runner {
     },
 
     async start(input) {
+      if (input.existingBranch) {
+        await withRepoLock(input.repoPath, () =>
+          prepareBranchForNewThread(input.repoPath, input.branchName, worktreesDir),
+        );
+
+        if (!input.isCurrent()) {
+          return undefined;
+        }
+      }
+
       const started = parseStart(json(await t3(startArgs(input), input.repoPath, input.message)));
 
       if (!started.threadId) {
@@ -154,7 +181,7 @@ export function createT3Runner(run: Exec = exec): Runner {
         return { ...started, threadId };
       }
 
-      const thread = await runner.show(threadId).catch(() => undefined);
+      const thread = await showThread(threadId).catch(() => undefined);
 
       return {
         threadId,
@@ -164,7 +191,7 @@ export function createT3Runner(run: Exec = exec): Runner {
       };
     },
 
-    async send(threadId, message) {
+    async send({ threadId, message }) {
       const payload = record(
         json(await t3(["thread", "send", threadId, "-", "--json"], homedir(), message)),
       );
@@ -178,18 +205,18 @@ export function createT3Runner(run: Exec = exec): Runner {
       return (Array.isArray(payload) ? payload : []).flatMap((thread) => parseThread(thread) ?? []);
     },
 
-    async show(threadId) {
-      const payload = record(
-        json(await t3(["thread", "show", threadId, "--messages", "0", "--json"])),
-      );
+    show: showThread,
 
-      return parseThread(payload.thread, payload.error);
-    },
+    async open({ jobId, threadId, link: savedLink }) {
+      const link = savedLink ?? (await showThread(threadId))?.link;
 
-    async open(link) {
+      if (!link) {
+        throw new ApiError(409, `${jobId} has no T3 Code thread yet`);
+      }
+
       await run(process.platform === "darwin" ? "open" : "xdg-open", [link], homedir());
+
+      return {};
     },
   };
-
-  return runner;
 }
