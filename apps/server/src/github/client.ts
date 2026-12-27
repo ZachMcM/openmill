@@ -5,6 +5,7 @@ import { pickDiscoveredPr, type DiscoveredPr, type ListedPr } from "./discover.t
 
 const viewedPrSchema = z.object({
   url: z.string(),
+  title: z.string(),
   number: z.number(),
   state: z.enum(["OPEN", "CLOSED", "MERGED"]),
   isDraft: z.boolean(),
@@ -17,7 +18,7 @@ const viewedPrSchema = z.object({
 export type ViewedPr = z.infer<typeof viewedPrSchema>;
 
 const VIEW_PR_FIELDS =
-  "url,number,state,isDraft,headRefName,baseRefName,headRefOid,isCrossRepository";
+  "url,title,number,state,isDraft,headRefName,baseRefName,headRefOid,isCrossRepository";
 
 export interface GitHub {
   findPr(repo: string, branch: string, since: Date): Promise<DiscoveredPr | undefined>;
@@ -46,7 +47,7 @@ export const ghCli: GitHub = {
         "--state",
         "all",
         "--json",
-        "url,state,isDraft,headRefOid,baseRefName,isCrossRepository,updatedAt",
+        "url,title,state,isDraft,headRefOid,baseRefName,isCrossRepository,updatedAt",
       ],
       repo,
     );

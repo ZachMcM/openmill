@@ -4,7 +4,8 @@ import { parseThread, startArgs } from "./t3.ts";
 const input = {
   repoPath: "/src/app",
   message: "do the thing",
-  title: "login",
+  jobId: "login",
+  prLabel: null,
   baseBranch: "origin/main",
   branchName: "openmill/login",
 };

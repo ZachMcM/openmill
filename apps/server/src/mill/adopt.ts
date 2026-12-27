@@ -1,6 +1,7 @@
 import {
   FINISHED_STATES,
   checkGraph,
+  cleanPrTitle,
   deriveBranchId,
   fallbackIdPrefix,
   nextAvailableId,
@@ -112,6 +113,7 @@ export async function adoptJob(ctx: MillContext, request: AdoptRequest): Promise
       state,
       blockedReason,
       prUrl: pr?.url ?? null,
+      prTitle: pr ? cleanPrTitle(pr.title) : null,
       threadId: thread?.threadId ?? null,
       threadLink: thread?.link ?? null,
     });

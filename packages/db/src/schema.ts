@@ -68,6 +68,7 @@ export interface Job {
   state: string;
   blockedReason: string | null;
   prUrl: string | null;
+  prTitle: string | null;
   threadId: string | null;
   threadLink: string | null;
   agentSessionId: string | null;

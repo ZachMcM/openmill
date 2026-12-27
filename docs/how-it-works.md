@@ -33,6 +33,11 @@ t3 thread start --json ...
 It doesn't pass `--wait`. Instead, a poller runs `t3 thread list --project <path> --json` every 2.5
 seconds to watch thread status, or every 15 seconds when all of a repo's jobs are `done`.
 
+A thread is named after the job ID, or `#<number> <title>` if the job already has a PR. The `t3` CLI
+can't rename a thread, so the prompt asks the agent to do it with T3 Code's `t3_thread_update` tool
+right after it opens the PR. Follow-up prompts ask again. The name can go stale if the PR's title
+changes between turns.
+
 ### Rex
 
 For `add` and `adopt`, the CLI sends the calling pane's `REX_BLOCK` to the background server.
@@ -96,6 +101,10 @@ Once a job has an open draft PR, the PR watcher tracks it through three layers:
 3. **Two-minute safety net.** A full GraphQL poll every 120 seconds catches state changes that REST
    ETags can miss, such as a resolved review thread. If GitHub rate-limits the fast lane, the
    2-minute poll keeps running.
+
+The watcher also keeps the PR's title current. The first two layers notice an edited title, and on
+Rex the job's tab is renamed to match. If the rename fails, such as when the tab is closed, openmill
+logs it and carries on.
 
 Reviews and threads only count when they come from repository owners, members, collaborators, or
 logins listed in [`trusted_bots`](./configuration.md). Set `OPENMILL_DEBUG=1` before starting the

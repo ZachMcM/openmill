@@ -61,6 +61,7 @@ import { runnerFor, runnerLabel, unavailableRunnerReason, type MillContext } fro
 import { followUp } from "./followups.ts";
 import { fail } from "./lifecycle.ts";
 import { applyMergeable, applyPrEvents } from "./pr-events.ts";
+import { savePrTitle } from "./pr-title.ts";
 import { pruneJobs } from "./prune.ts";
 import { graphFor, launch } from "./session.ts";
 import { applyGoneSession, applyThread } from "./threads.ts";
@@ -131,6 +132,7 @@ export class Mill {
         applyPrEvents(this.ctx, job.key, events, observation);
         this.schedule();
       },
+      onTitle: (job, title) => savePrTitle(this.ctx, job, title),
       onMergeable: (job, mergeable) => {
         applyMergeable(this.ctx, job.key, mergeable);
         this.schedule();

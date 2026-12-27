@@ -13,6 +13,7 @@ import { getJob, latestRun, listJobs, updateJob, type Job, type RestackRecord } 
 import type { DiscoveredPr } from "../github/discover.ts";
 import { runnerLabel, type MillContext } from "./context.ts";
 import { endRun, finish, removeWorktreeIfSafe, sessionGone, transition } from "./lifecycle.ts";
+import { savePrTitle } from "./pr-title.ts";
 
 const PR_STATE_EVENTS: ReadonlyArray<[PrEvent, JobState]> = [
   ["merged", "merged"],
@@ -110,7 +111,13 @@ export async function adoptPr(ctx: MillContext, job: Job, pr: DiscoveredPr): Pro
       });
     }
 
-    return finish(ctx, job.key, pr.url);
+    if (!finish(ctx, job.key, pr.url)) {
+      return false;
+    }
+
+    savePrTitle(ctx, job, pr.title);
+
+    return true;
   }
 
   const state = pr.state === "MERGED" ? "merged" : "closed";
@@ -124,6 +131,7 @@ export async function adoptPr(ctx: MillContext, job: Job, pr: DiscoveredPr): Pro
     return false;
   }
 
+  savePrTitle(ctx, job, pr.title);
   await prEnded(ctx, job, state, pr.headSha);
 
   return true;

@@ -23,7 +23,9 @@ export interface ThreadState {
 export interface StartThreadInput {
   repoPath: string;
   message: string;
-  title: string;
+  jobId: string;
+  // The name to open under once the job has a PR.
+  prLabel: string | null;
   rexSessionId: string | null;
   baseBranch: string;
   branchName: string;
@@ -52,6 +54,7 @@ export interface SessionRef {
   worktreePath: string;
   branchName: string;
   jobId: string;
+  prLabel: string | null;
   provider: string | null;
   model: string | null;
   effort: string | null;
@@ -113,6 +116,9 @@ export interface Runner {
   list(repoPath: string): Promise<ThreadState[]>;
   show(threadId: string): Promise<ThreadLookup>;
   open(input: OpenInput): Promise<OpenedSession>;
+  rename?(threadId: string, name: string): Promise<void>;
+  // For a runner without rename. Goes into the prompt so the agent names its own thread.
+  renameNote?: string;
   interrupt?(session: SessionRef): Promise<void>;
   close?(session: SessionRef): Promise<void>;
   // Explains why a gone session's agent exited, when the runner can tell.

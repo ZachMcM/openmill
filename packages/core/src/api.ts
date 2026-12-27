@@ -92,6 +92,7 @@ export interface JobSummary {
   threadId: string | null;
   threadLink: string | null;
   prUrl: string | null;
+  prTitle: string | null;
   dependsOn: string[];
   // The job to nest this one under. It may be missing from the list this job came in.
   parentId: string | null;

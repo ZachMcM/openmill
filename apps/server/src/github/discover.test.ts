@@ -4,6 +4,7 @@ import { pickDiscoveredPr, type ListedPr } from "./discover.ts";
 function pr(number: number, overrides: Partial<ListedPr> = {}): ListedPr {
   return {
     url: `https://github.com/org/repo/pull/${number}`,
+    title: `PR ${number}`,
     state: "OPEN",
     isDraft: false,
     headRefOid: `sha${number}`,
@@ -23,6 +24,7 @@ describe("pickDiscoveredPr", () => {
   it("finds an open draft PR", () => {
     expect(pickDiscoveredPr([pr(1, { isDraft: true })], jobCreated)).toEqual({
       url: pr(1).url,
+      title: "PR 1",
       state: "OPEN",
       headSha: "sha1",
     });

@@ -28,6 +28,7 @@ export const jobs: Table<Job> = {
     state: "text",
     blockedReason: "text",
     prUrl: "text",
+    prTitle: "text",
     threadId: "text",
     threadLink: "text",
     agentSessionId: "text",

@@ -12,6 +12,7 @@ function job(id: string, parentId: string | null = null, repo = "/repos/app"): J
     threadId: null,
     threadLink: null,
     prUrl: null,
+    prTitle: null,
     dependsOn: parentId === null ? [] : [parentId],
     parentId,
     updatedAt: 0,

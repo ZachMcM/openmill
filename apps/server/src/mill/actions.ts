@@ -351,6 +351,7 @@ function summary(
     threadId: job.threadId,
     threadLink: job.threadLink,
     prUrl: job.prUrl,
+    prTitle: job.prTitle,
     dependsOn,
     parentId,
     updatedAt: job.updatedAt.getTime(),

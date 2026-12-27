@@ -21,6 +21,10 @@ export function effortOptionKey(provider: string): string {
   return EFFORT_OPTION_KEYS[provider] ?? "effort";
 }
 
+// The t3 CLI can't rename a thread, but T3 Code gives its agents a tool that can.
+const RENAME_NOTE =
+  "Thread name: once this branch has a PR, name this thread `#<number> <title>`, using the PR's number and its title as written. Do it right after you open the draft PR, or first thing if the PR is already open. Call the `t3_thread_update` tool with `action: 'rename'` and the name as `title`, and leave out `threadId`. If you don't have that tool, skip this.";
+
 type StartArgsInput = Omit<
   StartThreadInput,
   "rexSessionId" | "worktreePath" | "interactive" | "existingBranch" | "isCurrent"
@@ -34,7 +38,7 @@ export function startArgs(input: StartArgsInput): string[] {
     input.repoPath,
     "-",
     "--title",
-    input.title,
+    input.prLabel ?? input.jobId,
     "--worktree",
     input.baseBranch,
     "--branch",
@@ -149,6 +153,7 @@ export function createT3Runner(worktreesDir: string, run: Exec = exec): Runner {
 
   return {
     displayName: RUNNER_LABELS.t3,
+    renameNote: RENAME_NOTE,
 
     async ready() {
       try {

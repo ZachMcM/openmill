@@ -1,4 +1,10 @@
-import type { Config, Paths, PrObservation, RunnerName } from "@openmill/core";
+import {
+  prLabel,
+  type Config,
+  type Paths,
+  type PrObservation,
+  type RunnerName,
+} from "@openmill/core";
 import type { Db, Job, Run } from "@openmill/db";
 import type { GitHub } from "../github/client.ts";
 import type { Notify } from "../notifier/index.ts";
@@ -77,6 +83,7 @@ export function sessionRef(job: Job, threadId: string, run: Run | undefined): Se
     worktreePath: job.worktreePath,
     branchName: job.branchName,
     jobId: job.id,
+    prLabel: prLabel(job),
     provider: run?.provider ?? job.provider,
     model: run?.model ?? job.model,
     effort: run?.effort ?? job.effort,

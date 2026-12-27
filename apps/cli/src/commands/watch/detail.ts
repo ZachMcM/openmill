@@ -19,6 +19,7 @@ export function formatDetail(job: JobSummary, detail: JobDetail | undefined): st
   return formatFields([
     ["branch", detail ? branchLabel(detail) : loading],
     ["pr", job.prUrl ?? "-"],
+    ...(job.prTitle ? [["title", job.prTitle] as const] : []),
     ["runner", `${RUNNER_LABELS[job.runner]} / ${agent}`],
     ["deps", job.dependsOn.join(", ") || "-"],
     ...(job.threadId ? [["thread", job.threadId] as const] : []),
