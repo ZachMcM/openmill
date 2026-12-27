@@ -21,6 +21,7 @@ import {
   updateJob,
   updateRun,
   type Job,
+  type Queryable,
   type Run,
 } from "@openmill/db";
 import { fetchDefaultBranch, git, remoteBranchExists, samePath, withRepoLock } from "../sys/git.ts";
@@ -335,7 +336,7 @@ async function branchBase(
   job: Job,
   config: Config,
 ): Promise<{ baseBranch: string; prBaseBranch: string }> {
-  const parent = liveStackParent(repoGraph(ctx, job.repoPath), job.id, (id) =>
+  const parent = liveStackParent(repoGraph(ctx.db, job.repoPath), job.id, (id) =>
     findJob(ctx.db, job.repoPath, id),
   );
 
@@ -379,12 +380,12 @@ export function graphFor(
   return graph;
 }
 
-export function repoGraph(ctx: MillContext, repoPath: string): Map<string, string[]> {
-  const jobs = listJobs(ctx.db);
+export function repoGraph(db: Queryable, repoPath: string): Map<string, string[]> {
+  const jobs = listJobs(db);
 
   return graphFor(
     jobs.filter((job) => job.repoPath === repoPath),
     new Map(jobs.map((job) => [job.key, job])),
-    listDependencies(ctx.db),
+    listDependencies(db),
   );
 }

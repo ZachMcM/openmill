@@ -436,7 +436,7 @@ function planRepoBatch(
     });
   }
 
-  const graph = repoGraph(ctx, repoPath);
+  const graph = repoGraph(ctx.db, repoPath);
 
   for (const plan of plans) {
     graph.set(plan.id, plan.dependsOn);

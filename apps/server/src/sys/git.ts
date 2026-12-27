@@ -13,7 +13,14 @@ const repoLocks = new Map<string, Promise<unknown>>();
 
 // git locks .git/config and refs, so concurrent worktree adds in one repo fail.
 export function withRepoLock<T>(repo: string, task: () => Promise<T>): Promise<T> {
-  const next = (repoLocks.get(repo) ?? Promise.resolve()).catch(() => {}).then(task);
+  const next = (repoLocks.get(repo) ?? Promise.resolve())
+    .catch(() => {})
+    .then(task)
+    .finally(() => {
+      if (repoLocks.get(repo) === next) {
+        repoLocks.delete(repo);
+      }
+    });
 
   repoLocks.set(repo, next);
 

@@ -1,7 +1,6 @@
 import { insertJob, openDb, setDependencies, updateJob, type Db } from "@openmill/db";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { listJobsView, showJob } from "./actions.ts";
-import type { MillContext } from "./context.ts";
 
 let db: Db;
 
@@ -26,13 +25,12 @@ function addJob(id: string, state: string, repoPath = "/repo") {
 }
 
 it("links each listed job to its dependencies and tree parent, hidden or not", async () => {
-  const ctx = { db } as MillContext;
   const a = addJob("a", "done");
   const b = addJob("b", "merged");
   const c = addJob("c", "running");
   const d = addJob("d", "queued");
   const links = async (query: Parameters<typeof listJobsView>[1]) =>
-    (await listJobsView(ctx, query)).jobs.map(({ id, dependsOn, parentId }) => [
+    (await listJobsView(db, query)).jobs.map(({ id, dependsOn, parentId }) => [
       id,
       dependsOn,
       parentId,
@@ -62,18 +60,13 @@ it("links each listed job to its dependencies and tree parent, hidden or not", a
 });
 
 it("keeps dependencies apart when two repos share a job ID", async () => {
-  const ctx = { db } as MillContext;
   const base = addJob("base", "running", "/one");
   const one = addJob("shared", "queued", "/one");
   const two = addJob("shared", "queued", "/two");
 
   setDependencies(db, one.key, [base.key]);
 
-  expect((await listJobsView(ctx, {})).jobs.map((job) => job.dependsOn)).toEqual([
-    [],
-    ["base"],
-    [],
-  ]);
-  expect(showJob(ctx, one)).toMatchObject({ dependsOn: ["base"], parentId: "base" });
-  expect(showJob(ctx, two)).toMatchObject({ dependsOn: [], parentId: null });
+  expect((await listJobsView(db, {})).jobs.map((job) => job.dependsOn)).toEqual([[], ["base"], []]);
+  expect(showJob(db, one)).toMatchObject({ dependsOn: ["base"], parentId: "base" });
+  expect(showJob(db, two)).toMatchObject({ dependsOn: [], parentId: null });
 });

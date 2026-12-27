@@ -68,7 +68,7 @@ export async function adoptJob(
   const byId = new Map(existing.map((job) => [job.id, job]));
   const id = resolveAdoptedId(requestedId, branch, pr, byId);
   const dependsOn = resolveDependencies(request.dependsOn, existing, pr);
-  const graph = repoGraph(ctx, repoPath);
+  const graph = repoGraph(ctx.db, repoPath);
 
   graph.set(id, dependsOn);
 

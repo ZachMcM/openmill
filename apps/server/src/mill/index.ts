@@ -127,7 +127,7 @@ export class Mill {
   }
 
   async suggestId({ repo, target }: Pick<AddRequest, "repo" | "target">): Promise<string> {
-    return suggestJobId(this.ctx, await repoRoot(repo), target);
+    return suggestJobId(this.ctx.db, await repoRoot(repo), target);
   }
 
   add(request: AddRequest): Promise<AddResult> {
@@ -145,19 +145,19 @@ export class Mill {
   list(query: JobListQuery): Promise<JobList> {
     this.checkHandOffs();
 
-    return listJobsView(this.ctx, query);
+    return listJobsView(this.ctx.db, query);
   }
 
   view(query: JobListQuery): Promise<JobList> {
-    return listJobsView(this.ctx, query);
+    return listJobsView(this.ctx.db, query);
   }
 
   resolve(id: string, repo?: string): Promise<Job> {
-    return resolveJob(this.ctx, id, repo);
+    return resolveJob(this.ctx.db, id, repo);
   }
 
   show(job: Job): JobDetail {
-    return showJob(this.ctx, job);
+    return showJob(this.ctx.db, job);
   }
 
   open(job: Job): Promise<OpenResult> {

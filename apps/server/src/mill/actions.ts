@@ -24,6 +24,7 @@ import {
   updateRun,
   type Job,
   type NextRunRecord,
+  type Queryable,
   type Run,
 } from "@openmill/db";
 import { ApiError } from "../http/validate.ts";
@@ -36,10 +37,9 @@ import { APPROVED_MESSAGE, graphFor, saveReplacement } from "./session.ts";
 import { busy } from "./turns.ts";
 
 export async function listJobsView(
-  ctx: MillContext,
+  db: Queryable,
   { since, state, repo, all }: JobListQuery,
 ): Promise<JobList> {
-  const { db } = ctx;
   const repoPath = repo
     ? await gitRoot(repo).catch(() => {
         throw new ApiError(400, `${repo} is not a git repository`);
@@ -98,8 +98,8 @@ function jobLinks(
   return links;
 }
 
-export async function resolveJob(ctx: MillContext, id: string, repo?: string): Promise<Job> {
-  const matches = findJobsById(ctx.db, id);
+export async function resolveJob(db: Queryable, id: string, repo?: string): Promise<Job> {
+  const matches = findJobsById(db, id);
 
   if (matches.length === 0) {
     throw new ApiError(404, `no job with id ${id}`);
@@ -124,11 +124,11 @@ export async function resolveJob(ctx: MillContext, id: string, repo?: string): P
   return match;
 }
 
-export function showJob(ctx: MillContext, job: Job): JobDetail {
-  const run = latestRun(ctx.db, job.key);
-  const current = getJob(ctx.db, job.key) ?? job;
-  const jobs = listJobs(ctx.db);
-  const links = jobLinks(jobs, listDependencies(ctx.db), jobs);
+export function showJob(db: Queryable, job: Job): JobDetail {
+  const run = latestRun(db, job.key);
+  const current = getJob(db, job.key) ?? job;
+  const jobs = listJobs(db);
+  const links = jobLinks(jobs, listDependencies(db), jobs);
 
   return {
     ...summary(current, run, links.get(current.key)),
