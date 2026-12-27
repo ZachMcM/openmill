@@ -19,14 +19,15 @@ notification work around it. You pick one runner for new jobs:
 
 - **T3 Code.** [T3 Code](https://t3.codes) is a desktop app and CLI (`t3`) for running coding agents
   in threads. Each job is a thread, and T3 Code's project settings pick the provider and model.
-- **Rex.** Rex is a terminal multiplexer. Each job is a tab running Claude Code or Codex.
+- **Rex.** Rex is a terminal multiplexer. Each job is a tab running Claude Code, Codex, Pi,
+  Grok Build, or Antigravity.
 
 Switch at any time with `openmill runner t3` or `openmill runner rex`. Jobs you already added stay
 on the runner they were added with. See [Choosing a runner](docs/usage.md#choosing-a-runner).
 
 openmill never calls the GitHub, Linear, Jira, or Notion issue APIs itself. The agent reads GitHub
 issues with `gh` and reads Linear, Jira, and Notion links through MCP servers. Configure those in T3
-Code, or in Claude Code or Codex itself if you use Rex. GitHub issues, local markdown files, and
+Code, or in the agent itself if you use Rex. GitHub issues, local markdown files, and
 inline prompts (`-p`) don't need any MCP setup.
 
 ## Install
@@ -35,8 +36,8 @@ Requires macOS or Linux, Node 24 or later, `git`, the GitHub CLI (`gh`) signed i
 `gh auth login`, and one runner:
 
 - T3 Code, with `t3` on your `PATH`
-- Rex, with Claude Code 2.1.295 or later, or Codex 0.163.0 or later. So far openmill's Rex runner
-  has only been tested on macOS.
+- Rex, with a [supported agent](docs/installation.md#prerequisites). So far openmill's Rex runner has
+  only been tested on macOS.
 
 You can install openmill first and the runner later.
 
@@ -127,7 +128,7 @@ closed and cancelled jobs as long as nothing would be lost.
     the job fails the same way again, run `openmill server stop` first so the server picks up your
     new `PATH`.
   - A Linear, Jira, or Notion job stalls in `needs_input`: configure that MCP server in T3 Code, or
-    in Claude Code or Codex if you use Rex.
+    in the agent itself if you use Rex.
 
 ## Documentation
 

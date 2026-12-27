@@ -38,7 +38,9 @@ time. openmill notices the new turn and waits for it to finish.
 - `openmill open <id>` focuses the job's tab, brings the Rex app forward on macOS, and prints the
   session and tab name. If the tab is closed, it reopens the same conversation without starting a
   turn.
-- `openmill cancel <id>` interrupts the agent's turn and leaves the agent open in its tab.
+- `openmill cancel <id>` interrupts the agent's turn and leaves the agent open in its tab. If Pi is
+  waiting for an answer, it closes the tab instead, because dismissing Pi's trust prompt would start
+  the job. Cancelling at Antigravity's trust prompt also ends the agent.
 - `openmill prune` closes the tabs of closed and cancelled jobs when it removes their worktrees. A
   merged job's tab closes when openmill removes its worktree after the merge.
 
@@ -46,15 +48,25 @@ If the session runs out of tabs, new jobs fail with a message telling you to run
 
 ### Approvals on Rex
 
-Rex jobs start in an automatic approval mode, not with approvals turned off:
+Rex jobs start in the most automatic mode that still has a safety check, if the agent has one:
 
 - **Claude Code** runs with `--permission-mode auto`.
 - **Codex** asks for approval on request, and its automatic reviewer answers. It runs in the
   workspace sandbox with network access and permission to write the repo's git data, except hooks.
+- **Grok Build** runs with `--permission-mode auto`.
+- **Antigravity** runs with `--mode auto`.
+- **Pi** has no approvals. It runs every command without asking.
 
 When the agent still needs you, for a question, a permission, a sign-in, or a prompt to trust the
 repo, the job moves to `needs_input` and you get a notification. Run `openmill open <id>` and answer
 in the tab.
+
+Each job runs in a new worktree, which some agents ask you to trust:
+
+- **Antigravity** asks in every new folder. If you already trust the repo in Antigravity, openmill
+  trusts the job's worktree for that session, so run `agy` in the repo once before you add jobs.
+- **Pi** asks when the repo has project settings, extensions, or skills. Pick "Trust parent folder"
+  the first time to cover the repo's later jobs.
 
 T3 Code jobs use whatever approval settings T3 Code has.
 
@@ -64,7 +76,7 @@ openmill doesn't use YAML frontmatter, read your markdown files itself, or fetch
 Linear, Jira, or Notion. Instead, `openmill add` drops the target path, URL, or inline prompt into a
 built-in prompt preamble and starts the agent. The agent reads local files from disk, reads GitHub
 issues with `gh`, and pulls Linear, Jira, and Notion tickets through the MCP servers you configured
-in T3 Code, or in Claude Code or Codex for Rex jobs.
+in T3 Code, or in the agent itself for Rex jobs.
 
 | Target type    | Example                                                                              | Derived ID                 |
 | -------------- | ------------------------------------------------------------------------------------ | -------------------------- |
@@ -87,8 +99,8 @@ What they accept depends on the runner:
 
 - **T3 Code.** Jobs without these flags use the T3 Code project's defaults. `--provider` requires
   `--model`, and `--effort` requires both, because `t3 thread start` does.
-- **Rex.** `--provider` is `claude` or `codex` and defaults to your default agent. Each flag works
-  on its own. Without `--model` or `--effort`, the agent uses its own defaults.
+- **Rex.** `--provider` is `claude`, `codex`, `pi`, `grok`, or `agy`, and defaults to your default
+  agent. Each flag works on its own. Without `--model` or `--effort`, the agent uses its own defaults.
 
 openmill saves the flags you pass on the job, so later config edits won't change them. Any other
 setting you leave out is resolved from config when the job launches, so config edits made while a

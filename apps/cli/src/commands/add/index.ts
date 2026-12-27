@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import * as p from "@clack/prompts";
-import { fallbackIdPrefix, parseEffort, parseModel, parseProvider } from "@openmill/core";
+import { AGENTS, fallbackIdPrefix, parseEffort, parseModel, parseProvider } from "@openmill/core";
 import { ApiClientError, type Client } from "@openmill/server/client";
 import { Command } from "commander";
 import pc from "picocolors";
@@ -112,7 +112,7 @@ export function addCommand(): Command {
     .option("--base <branch>", "base branch for jobs with no dependency")
     .option(
       "--provider <name>",
-      "agent for this job: claude or codex on Rex, a provider on T3 Code (needs --model there)",
+      `agent for this job: ${AGENTS.join(", ")} on Rex, a provider on T3 Code (needs --model there)`,
       parseOption(parseProvider),
     )
     .option("--model <name>", "model for this job", parseOption(parseModel))

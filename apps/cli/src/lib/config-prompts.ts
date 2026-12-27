@@ -2,6 +2,8 @@ import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import * as p from "@clack/prompts";
 import {
+  AGENT_LABELS,
+  AGENTS,
   isRepoConfigKey,
   parseConfigValue,
   parseRepoConfigValue,
@@ -24,6 +26,8 @@ export interface ResetOption {
 }
 
 export type Scope = { scope: "global" } | { scope: "repo"; repo: string };
+
+export const AGENT_OPTIONS = AGENTS.map((value) => ({ value, label: AGENT_LABELS[value] }));
 
 const RESET = "";
 

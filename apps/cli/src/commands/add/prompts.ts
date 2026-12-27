@@ -1,6 +1,6 @@
 import * as p from "@clack/prompts";
 import {
-  AGENTS,
+  AGENT_LABELS,
   EFFORTS,
   RUNNER_LABELS,
   parseEffort,
@@ -14,6 +14,7 @@ import {
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import {
+  AGENT_OPTIONS,
   configValidator,
   selectValue,
   type ResetOption,
@@ -135,9 +136,9 @@ async function promptBase(): Promise<string | undefined> {
 function promptRexAgent(fallback?: AgentName): Promise<string | undefined> {
   return selectValue(
     "Agent",
-    AGENTS.map((value) => ({ value })),
+    AGENT_OPTIONS,
     undefined,
-    fallback === undefined ? undefined : { label: `Default (${fallback})` },
+    fallback === undefined ? undefined : { label: `Default (${AGENT_LABELS[fallback]})` },
   );
 }
 

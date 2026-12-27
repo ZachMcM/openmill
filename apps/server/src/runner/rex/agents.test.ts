@@ -48,6 +48,15 @@ describe("launchAgent", () => {
     expect(agentSessionId).toBeUndefined();
   });
 
+  it("skips antigravity's trust prompt only for a trusted path", () => {
+    const trusted = launchAgent("agy", { ...input, trustedPath: "/work/login" }).command;
+
+    expect(trusted).toContain('{"trustedWorkspaces":["/work/login"]}');
+    expect(launchAgent("agy", input)).toEqual({
+      command: ["agy", "--mode", "auto", "--prompt-interactive", input.prompt],
+    });
+  });
+
   it("leaves out model and effort when they aren't set", () => {
     expect(launchAgent("claude", input).command).toHaveLength(6);
     expect(launchAgent("codex", input).command.join(" ")).not.toMatch(/--model|reasoning_effort/);

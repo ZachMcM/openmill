@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { RUNNER_LABELS } from "@openmill/core";
+import { RUNNER_LABELS, type AgentName } from "@openmill/core";
 import { ApiError } from "../../http/validate.ts";
 import {
   gitDirs,
@@ -17,7 +17,8 @@ import type {
   StartThreadInput,
   ThreadState,
 } from "../types.ts";
-import { launchAgent, requireAgent, resumeAgent } from "./agents.ts";
+import { interruptKey, launchAgent, requireAgent, resumeAgent } from "./agents.ts";
+import { findAntigravityConversation, isTrustedByAntigravity } from "./antigravity.ts";
 import { createRex, isNotFound, requireRex } from "./cli.ts";
 import { findCodexSession } from "./codex.ts";
 import { watchEvents } from "./events.ts";
@@ -35,6 +36,27 @@ const START_POLL_MS = 250;
 
 // Codex treats an Enter that closely follows typed text as part of a paste.
 const SUBMIT_DELAY_MS = 500;
+
+// Finds the conversation of an agent that can't be given a session ID at launch.
+async function findSession(agent: AgentName, worktreePath: string): Promise<string | undefined> {
+  switch (agent) {
+    case "codex":
+      return findCodexSession(worktreePath);
+    case "agy":
+      return findAntigravityConversation(worktreePath);
+    default:
+      return undefined;
+  }
+}
+
+// Trusting a repo in the agent covers its worktrees too.
+async function trustedWorktree(
+  agent: AgentName,
+  repoPath: string,
+  worktreePath: string,
+): Promise<string | undefined> {
+  return agent === "agy" && (await isTrustedByAntigravity(repoPath)) ? worktreePath : undefined;
+}
 
 export function createRexRunner(
   sessionFile: string,
@@ -206,10 +228,13 @@ export function createRexRunner(
       return undefined;
     }
 
-    const options = { ...dirs, model: session.model, effort: session.effort };
-    const sessionId =
-      session.agentSessionId ??
-      (agent === "codex" ? await findCodexSession(worktreePath) : undefined);
+    const options = {
+      ...dirs,
+      trustedPath: await trustedWorktree(agent, repoPath, worktreePath),
+      model: session.model,
+      effort: session.effort,
+    };
+    const sessionId = session.agentSessionId ?? (await findSession(agent, worktreePath));
 
     if (sessionId) {
       const command = resumeAgent(agent, { ...options, sessionId, message });
@@ -271,6 +296,7 @@ export function createRexRunner(
 
       const { command, agentSessionId } = launchAgent(agent, {
         ...dirs,
+        trustedPath: await trustedWorktree(agent, repoPath, worktreePath),
         prompt: input.message,
         sessionId: randomUUID(),
         model: input.model,
@@ -359,8 +385,17 @@ export function createRexRunner(
     },
 
     async interrupt({ threadId, provider }) {
-      await readAgent(threadId, provider);
-      await rex(["send-key", "-b", threadId, "escape"]);
+      const agent = requireAgent(provider);
+      const { pendingRequestCount } = await readAgent(threadId, agent);
+
+      // Dismissing Pi's trust prompt starts the job's prompt, so only closing the tab stops it.
+      if (agent === "pi" && pendingRequestCount > 0) {
+        await closeTab(threadId);
+
+        return;
+      }
+
+      await rex(["send-key", "-b", threadId, interruptKey(agent)]);
     },
 
     async close({ threadId }) {

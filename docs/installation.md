@@ -13,14 +13,24 @@ How to install openmill from GitHub Releases, set up notifications, update, and 
 
 Each runner needs different things:
 
-| Runner  | Needs                                                                                          |
-| ------- | ---------------------------------------------------------------------------------------------- |
-| T3 Code | `t3` on your `PATH`, T3 Code running, and each repo added as a T3 Code project                 |
-| Rex     | `Rex.app` in `/Applications` or `rex` on your `PATH`, plus Claude Code or Codex on your `PATH` |
+| Runner  | Needs                                                                                             |
+| ------- | ------------------------------------------------------------------------------------------------- |
+| T3 Code | `t3` on your `PATH`, T3 Code running, and each repo added as a T3 Code project                    |
+| Rex     | `Rex.app` in `/Applications` or `rex` on your `PATH`, plus one of the agents below on your `PATH` |
 
-Rex jobs need Claude Code 2.1.295 or later, or Codex 0.163.0 or later. Those are the first versions
-that report their status to the terminal, which is how openmill follows a Rex job. The macOS app
-includes its own `rex` binary, so you don't need to put `rex` on your `PATH`.
+Rex jobs need one of these agents. The name is what you pass to `--agent` and `--provider`, and the
+command openmill runs:
+
+| Agent       | Name     | Minimum version |
+| ----------- | -------- | --------------- |
+| Claude Code | `claude` | 2.1.295         |
+| Codex       | `codex`  | 0.163.0         |
+| Pi          | `pi`     | 1.6.1           |
+| Grok Build  | `grok`   | 1.0.52          |
+| Antigravity | `agy`    | 1.5.32          |
+
+Older versions don't report their status to the terminal reliably, which is how openmill follows a
+Rex job. The macOS app includes its own `rex` binary, so you don't need to put `rex` on your `PATH`.
 
 ## Install
 
@@ -55,7 +65,7 @@ At the end, `install.sh` runs `openmill install`.
 
 On first install, `openmill install` runs an interactive wizard that configures:
 
-1. The runner for new jobs, and for Rex the default agent (`claude` or `codex`).
+1. The runner for new jobs, and for Rex the default agent.
 2. Maximum concurrent jobs (`concurrency`).
 3. Workflow prompts: keep the built-in `feature` and `followup` prompts or customize them in your
    editor.
@@ -96,8 +106,8 @@ it starts, with a reason that says what to install. After you install it, run `o
 <id>`. You don't need to run `openmill runner` again. If the job fails the same way, the background
 server is still using your old `PATH`. Run `openmill server stop`, then requeue the job.
 
-Rex starts agents through a login shell, so `claude` or `codex` must also be on the `PATH` your
-login shell sets up. If a job says Rex couldn't find the agent, check that first.
+Rex starts agents through a login shell, so the agent must also be on the `PATH` your login shell
+sets up. If a job says Rex couldn't find the agent, check that first.
 
 `openmill doctor` reports a missing runner or agent as a failure until you install it.
 

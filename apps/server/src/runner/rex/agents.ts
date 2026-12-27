@@ -6,6 +6,8 @@ const CODEX_PROFILE = "openmill";
 interface AgentOptions {
   gitDir: string;
   gitCommonDir: string;
+  // Set when the agent should skip its trust prompt for this folder.
+  trustedPath?: string;
   model?: string | null;
   effort?: string | null;
 }
@@ -76,13 +78,12 @@ function codexPermissions({ gitDir, gitCommonDir }: AgentOptions): string[] {
   ];
 }
 
-function claudeOptions({ model, effort }: AgentOptions): string[] {
-  return [
-    "--permission-mode",
-    "auto",
-    ...(model ? ["--model", model] : []),
-    ...(effort ? ["--effort", effort] : []),
-  ];
+function modelOptions({ model, effort }: AgentOptions, effortFlag = "--effort"): string[] {
+  return [...(model ? ["--model", model] : []), ...(effort ? [effortFlag, effort] : [])];
+}
+
+function autoModeOptions(options: AgentOptions): string[] {
+  return ["--permission-mode", "auto", ...modelOptions(options)];
 }
 
 function codexOptions(options: AgentOptions): string[] {
@@ -93,22 +94,37 @@ function codexOptions(options: AgentOptions): string[] {
   ];
 }
 
+function piOptions(options: AgentOptions): string[] {
+  return modelOptions(options, "--thinking");
+}
+
+function agyOptions({ trustedPath, ...options }: AgentOptions): string[] {
+  return [
+    "--mode",
+    "auto",
+    ...modelOptions(options),
+    ...(trustedPath ? ["--settings", JSON.stringify({ trustedWorkspaces: [trustedPath] })] : []),
+  ];
+}
+
 interface Preset {
   launch(input: LaunchInput): Launch;
   resume(input: ResumeInput): string[];
+  // The key that stops a turn, when it isn't Escape.
+  interruptKey?: string;
 }
 
 const PRESETS: Record<AgentName, Preset> = {
   claude: {
     launch: ({ prompt, sessionId, ...options }) => ({
-      command: ["claude", "--session-id", sessionId, ...claudeOptions(options), prompt],
+      command: ["claude", "--session-id", sessionId, ...autoModeOptions(options), prompt],
       agentSessionId: sessionId,
     }),
     resume: ({ message, sessionId, ...options }) => [
       "claude",
       "--resume",
       sessionId,
-      ...claudeOptions(options),
+      ...autoModeOptions(options),
       ...(message === undefined ? [] : [message]),
     ],
   },
@@ -124,6 +140,46 @@ const PRESETS: Record<AgentName, Preset> = {
       ...(message === undefined ? [] : [message]),
     ],
   },
+  pi: {
+    launch: ({ prompt, sessionId, ...options }) => ({
+      command: ["pi", "--session-id", sessionId, ...piOptions(options), prompt],
+      agentSessionId: sessionId,
+    }),
+    // --session exits when the session is missing, while --session-id would start an empty one.
+    resume: ({ message, sessionId, ...options }) => [
+      "pi",
+      "--session",
+      sessionId,
+      ...piOptions(options),
+      ...(message === undefined ? [] : [message]),
+    ],
+  },
+  grok: {
+    launch: ({ prompt, sessionId, ...options }) => ({
+      command: ["grok", "--session-id", sessionId, ...autoModeOptions(options), prompt],
+      agentSessionId: sessionId,
+    }),
+    resume: ({ message, sessionId, ...options }) => [
+      "grok",
+      "--resume",
+      sessionId,
+      ...autoModeOptions(options),
+      ...(message === undefined ? [] : [message]),
+    ],
+    interruptKey: "ctrl+c",
+  },
+  agy: {
+    launch: ({ prompt, ...options }) => ({
+      command: ["agy", ...agyOptions(options), "--prompt-interactive", prompt],
+    }),
+    resume: ({ message, sessionId, ...options }) => [
+      "agy",
+      "--conversation",
+      sessionId,
+      ...agyOptions(options),
+      ...(message === undefined ? [] : ["--prompt-interactive", message]),
+    ],
+  },
 };
 
 export function launchAgent(agent: AgentName, input: LaunchInput): Launch {
@@ -132,4 +188,8 @@ export function launchAgent(agent: AgentName, input: LaunchInput): Launch {
 
 export function resumeAgent(agent: AgentName, input: ResumeInput): string[] {
   return PRESETS[agent].resume(input);
+}
+
+export function interruptKey(agent: AgentName): string {
+  return PRESETS[agent].interruptKey ?? "escape";
 }

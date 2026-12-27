@@ -2,7 +2,6 @@ import { resolve } from "node:path";
 import {
   JOB_STATES,
   REQUEUEABLE_STATES,
-  RUNNER_LABELS,
   canTransition,
   parseSince,
   type CancelResult,
@@ -48,12 +47,12 @@ export function isCancellableJob(job: JobSummary): boolean {
 
 export const CANCEL_WARNINGS: Record<RunnerName, string> = {
   t3: "openmill stops tracking it but can't interrupt its T3 Code turn.",
-  rex: "openmill stops its agent and leaves its Rex tab open.",
+  rex: "openmill stops its agent.",
 };
 
 export function cancelNote(id: string, result: CancelResult): string | undefined {
   if (result.interrupted) {
-    return `the agent was stopped; its ${RUNNER_LABELS[result.runner]} tab is still open`;
+    return "the agent was stopped";
   }
 
   if (!result.stillRunning) {
