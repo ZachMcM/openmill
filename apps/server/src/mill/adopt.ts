@@ -39,8 +39,8 @@ import { liveStackParent, repoGraph } from "./session.ts";
 export async function adoptJob(ctx: MillContext, request: AdoptRequest): Promise<AdoptResult> {
   const { db, paths } = ctx;
   const requestedId = validateOptionalId(request.id);
-  const settings = resolveRunnerSettings(ctx.config, {
-    runner: ctx.config.runner,
+  const settings = resolveRunnerSettings(ctx.config.get(), {
+    runner: ctx.config.get().runner,
     provider: request.provider ?? null,
     model: request.model ?? null,
     effort: request.effort ?? null,
@@ -372,7 +372,7 @@ function resolveBases({
     return { baseBranch: `origin/${parent.branchName}`, prBaseBranch: parent.branchName };
   }
 
-  const configured = requestedBase ?? resolveRepoConfig(ctx.config, repoPath).base;
+  const configured = requestedBase ?? resolveRepoConfig(ctx.config.get(), repoPath).base;
 
   if (configured) {
     return { baseBranch: configured, prBaseBranch: configured.replace(/^origin\//, "") };

@@ -348,5 +348,5 @@ function queueRun(ctx: MillContext, key: number, nextRun: NextRunRecord): void {
 }
 
 function repoConfig(ctx: MillContext, job: Job): ResolvedRepoConfig {
-  return resolveRepoConfig(ctx.config, job.repoPath);
+  return resolveRepoConfig(ctx.config.get(), job.repoPath);
 }

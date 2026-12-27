@@ -271,7 +271,7 @@ function buildPrompt(ctx: MillContext, job: Job, run: Run, prBaseBranch: string)
       checks: run.trigger.checks,
       push,
       renameNote,
-      instructions: resolvePrompt(ctx.config, "followup", job.repoPath).text,
+      instructions: resolvePrompt(ctx.config.get(), "followup", job.repoPath).text,
     });
   }
 
@@ -298,7 +298,7 @@ function buildPrompt(ctx: MillContext, job: Job, run: Run, prBaseBranch: string)
     branch,
     prBaseBranch,
     renameNote,
-    instructions: resolvePrompt(ctx.config, "feature", job.repoPath).text,
+    instructions: resolvePrompt(ctx.config.get(), "feature", job.repoPath).text,
   });
 }
 
@@ -340,7 +340,7 @@ async function branchBase(
     return { baseBranch, prBaseBranch: parent.branchName };
   }
 
-  const requested = job.requestedBase ?? resolveRepoConfig(ctx.config, job.repoPath).base;
+  const requested = job.requestedBase ?? resolveRepoConfig(ctx.config.get(), job.repoPath).base;
 
   if (requested) {
     return { baseBranch: requested, prBaseBranch: requested.replace(/^origin\//, "") };

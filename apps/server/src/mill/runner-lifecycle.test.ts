@@ -96,7 +96,7 @@ function makeContext(
     log: () => {},
     debug: () => {},
     notifier: () => {},
-    config: { ...DEFAULT_CONFIG, runner, agent: "claude" },
+    config: { get: () => ({ ...DEFAULT_CONFIG, runner, agent: "claude" }) },
     preparing: new Set(),
     launches: new Set(),
     followups: new Set(),

@@ -7,6 +7,7 @@ import {
   jobsToStart,
   resolvePaths,
   worktreePath,
+  type Config,
   type JobState,
 } from "@openmill/core";
 import {
@@ -159,7 +160,7 @@ function makeContext(
     log: () => {},
     debug: () => {},
     notifier: () => {},
-    config: DEFAULT_CONFIG,
+    config: { get: () => DEFAULT_CONFIG },
     preparing: new Set(),
     launches: new Set(),
     followups: new Set(),
@@ -238,15 +239,19 @@ describe("adoptJob", () => {
 
   it("stamps the configured runner and agent, and requires an agent for Rex", async () => {
     const { repo } = createRepo("https://github.com/org/repo.git");
-    const ctx = makeContext({ viewPr: async () => makePr() });
+    let config: Config = DEFAULT_CONFIG;
+    const ctx = {
+      ...makeContext({ viewPr: async () => makePr() }),
+      config: { get: () => config },
+    };
     const request = { repo, target: "42", dependsOn: [], effort: "high" };
 
     await expect(adoptJob(ctx, request)).rejects.toThrow(/--effort requires/);
 
-    ctx.config = { ...DEFAULT_CONFIG, runner: "rex" };
+    config = { ...DEFAULT_CONFIG, runner: "rex" };
     await expect(adoptJob(ctx, request)).rejects.toMatchObject({ status: 400 });
 
-    ctx.config = { ...DEFAULT_CONFIG, runner: "rex", agent: "claude" };
+    config = { ...DEFAULT_CONFIG, runner: "rex", agent: "claude" };
     await adoptJob(ctx, request);
     expect(listJobs(db)).toMatchObject([
       { runner: "rex", provider: "claude", model: null, effort: "high" },

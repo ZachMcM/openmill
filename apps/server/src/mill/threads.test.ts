@@ -80,7 +80,7 @@ function makeContext(pr?: DiscoveredPr, notified: NotificationPayload[] = []): M
     log: () => {},
     debug: () => {},
     notifier: (payload) => notified.push(payload),
-    config: DEFAULT_CONFIG,
+    config: { get: () => DEFAULT_CONFIG },
     preparing: new Set(),
     launches: new Set(),
     followups: new Set(),

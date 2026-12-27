@@ -155,7 +155,7 @@ export function send(
   }
 
   try {
-    ctx.notifier(notificationPayload(event, job, reason), ctx.config);
+    ctx.notifier(notificationPayload(event, job, reason), ctx.config.get());
   } catch (error) {
     ctx.log(`notification for ${job.id} failed: ${String(error)}`);
   }

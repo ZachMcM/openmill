@@ -408,8 +408,8 @@ function planRepoBatch(
     }
 
     const kept = action === "updated" ? job : undefined;
-    const settings = resolveRunnerSettings(ctx.config, {
-      runner: kept?.runner ?? ctx.config.runner,
+    const settings = resolveRunnerSettings(ctx.config.get(), {
+      runner: kept?.runner ?? ctx.config.get().runner,
       provider: item.request.provider ?? kept?.provider ?? null,
       model: item.request.model ?? kept?.model ?? null,
       effort: item.request.effort ?? kept?.effort ?? null,

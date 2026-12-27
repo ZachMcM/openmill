@@ -1,7 +1,6 @@
 import { iconPath } from "@openmill/assets";
 import {
   jobsToStart,
-  resolvePrompt,
   resolveRepoConfig,
   waitingUpdates,
   type AddBatchRequest,
@@ -11,8 +10,6 @@ import {
   type AdoptRequest,
   type AdoptResult,
   type CancelResult,
-  type Config,
-  type ConfigKey,
   type JobDetail,
   type JobList,
   type JobListQuery,
@@ -21,29 +18,17 @@ import {
   type Paths,
   type PruneRequest,
   type PruneResult,
-  type PromptKind,
-  type PromptSource,
-  type RepoConfig,
-  type RepoConfigKey,
-  type ResolvedRepoConfig,
-  type RunnerSetRequest,
   type SchedulableJob,
 } from "@openmill/core";
 import { latestRun, listDependencies, listJobs, updateJob, type Db, type Job } from "@openmill/db";
 import type { GitHub } from "../github/client.ts";
 import { PrWatcher } from "../github/watcher.ts";
-import { ApiError } from "../http/validate.ts";
 import { createNotify } from "../notifier/index.ts";
 import { ThreadWatcher, isTracked } from "../runner/thread-watcher.ts";
 import type { Runners } from "../runner/types.ts";
-import {
-  writeConfigValue,
-  writePromptOverride,
-  writeRepoConfigValue,
-  writeSetupFields,
-} from "../sys/config-store.ts";
+import type { ConfigReader } from "../sys/config-store.ts";
 import { createEventBus, type EventBus } from "../sys/events.ts";
-import { gitRoot } from "../sys/git.ts";
+import { repoRoot } from "../sys/git.ts";
 import {
   awaitsHandOff,
   cancelJob,
@@ -72,7 +57,7 @@ const HAND_OFF_CHECK_MS = 60_000;
 export interface MillOptions {
   db: Db;
   paths: Paths;
-  config: Config;
+  config: ConfigReader;
   runners: Runners;
   github: GitHub;
   log?: (message: string) => void;
@@ -127,7 +112,7 @@ export class Mill {
     this.watcher = new PrWatcher({
       db: options.db,
       github: options.github,
-      config: () => this.ctx.config,
+      config: options.config,
       onChange: (job, events, observation) => {
         applyPrEvents(this.ctx, job.key, events, observation);
         this.schedule();
@@ -205,85 +190,6 @@ export class Mill {
     return this.events.subscribe(listener);
   }
 
-  getConfig(): Config {
-    return this.ctx.config;
-  }
-
-  async setConfig(
-    key: ConfigKey,
-    value: Config[ConfigKey] | undefined,
-  ): Promise<{ config: Config }> {
-    this.ctx.config = await writeConfigValue(this.ctx.paths.config, key, value);
-
-    this.schedule();
-
-    return { config: this.ctx.config };
-  }
-
-  async setRunner({ allowMissing, ...choice }: RunnerSetRequest): Promise<{ config: Config }> {
-    if (!allowMissing) {
-      const ready = await runnerFor(this.ctx, choice).ready();
-
-      if (!ready.ok) {
-        throw new ApiError(
-          409,
-          `the openmill server can't use this runner: ${ready.reason}. If you just installed it, run openmill server stop and try again.`,
-        );
-      }
-    }
-
-    this.ctx.config = await writeSetupFields(this.ctx.paths.config, choice);
-
-    return { config: this.ctx.config };
-  }
-
-  async getRepoConfig(
-    repo: string,
-  ): Promise<{ path: string; overrides: RepoConfig; resolved: ResolvedRepoConfig }> {
-    const path = await repoRoot(repo);
-
-    return {
-      path,
-      overrides: this.ctx.config.repos?.[path] ?? {},
-      resolved: resolveRepoConfig(this.ctx.config, path),
-    };
-  }
-
-  async setRepoConfig(
-    repo: string,
-    key: RepoConfigKey,
-    value: RepoConfig[RepoConfigKey],
-  ): Promise<{ config: Config }> {
-    const path = await repoRoot(repo);
-
-    this.ctx.config = await writeRepoConfigValue(this.ctx.paths.config, path, key, value);
-
-    this.schedule();
-
-    return { config: this.ctx.config };
-  }
-
-  async getPrompt(
-    kind: PromptKind,
-    repo?: string,
-  ): Promise<{ kind: PromptKind; text: string; source: PromptSource }> {
-    const path = repo === undefined ? undefined : await repoRoot(repo);
-
-    return { kind, ...resolvePrompt(this.ctx.config, kind, path) };
-  }
-
-  async setPrompt(
-    kind: PromptKind,
-    value: string | undefined,
-    repo?: string,
-  ): Promise<{ kind: PromptKind; text: string; source: PromptSource }> {
-    const path = repo === undefined ? undefined : await repoRoot(repo);
-
-    this.ctx.config = await writePromptOverride(this.ctx.paths.config, kind, value, path);
-
-    return { kind, ...resolvePrompt(this.ctx.config, kind, path) };
-  }
-
   status(): { pid: number; running: number; queued: number } {
     const jobs = listJobs(this.ctx.db);
 
@@ -310,11 +216,11 @@ export class Mill {
     const repos = Map.groupBy(jobs, (job) => job.repoPath);
     const edges = listDependencies(db);
     const starts: number[] = [];
-    let slots = this.ctx.config.concurrency - countRunning(jobs);
+    let slots = this.ctx.config.get().concurrency - countRunning(jobs);
 
     for (const [repoPath, repoJobs] of repos) {
       const repoSlots =
-        resolveRepoConfig(this.ctx.config, repoPath).concurrency - countRunning(repoJobs);
+        resolveRepoConfig(this.ctx.config.get(), repoPath).concurrency - countRunning(repoJobs);
       const graph = graphFor(repoJobs, byKey, edges);
       const byId = new Map(repoJobs.map((job) => [job.id, job]));
       const states = new Map<string, SchedulableJob>(
@@ -445,14 +351,6 @@ export class Mill {
       Promise.allSettled(this.ctx.launches),
       Promise.allSettled(this.ctx.followups),
     ]);
-  }
-}
-
-async function repoRoot(repo: string): Promise<string> {
-  try {
-    return await gitRoot(repo);
-  } catch {
-    throw new ApiError(400, `${repo} is not inside a git repository`);
   }
 }
 

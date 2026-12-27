@@ -1,14 +1,9 @@
-import {
-  prLabel,
-  type Config,
-  type Paths,
-  type PrObservation,
-  type RunnerName,
-} from "@openmill/core";
+import { prLabel, type Paths, type PrObservation, type RunnerName } from "@openmill/core";
 import type { Db, Job, Run } from "@openmill/db";
 import type { GitHub } from "../github/client.ts";
 import type { Notify } from "../notifier/index.ts";
 import type { Runner, Runners, SessionRef } from "../runner/types.ts";
+import type { ConfigReader } from "../sys/config-store.ts";
 
 export interface Launch extends Promise<unknown> {
   jobKey: number;
@@ -22,7 +17,7 @@ export interface MillContext {
   log: (message: string) => void;
   debug: (message: string) => void;
   notifier: Notify;
-  config: Config;
+  readonly config: ConfigReader;
   preparing: Set<number>;
   launches: Set<Launch>;
   followups: Set<Promise<void>>;
@@ -37,7 +32,10 @@ export function unavailableRunnerReason(runner: RunnerName): string {
   return `the ${runner} runner isn't available`;
 }
 
-export function runnerFor(ctx: MillContext, { runner }: { runner: RunnerName }): Runner {
+export function runnerFor(
+  ctx: Pick<MillContext, "runners">,
+  { runner }: { runner: RunnerName },
+): Runner {
   const found = ctx.runners[runner];
 
   if (!found) {

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_CONFIG, resolvePaths, type AddRequest } from "@openmill/core";
+import { DEFAULT_CONFIG, resolvePaths, type AddRequest, type Config } from "@openmill/core";
 import {
   insertJob,
   insertRun,
@@ -87,7 +87,7 @@ function makeContext(onSchedule = () => {}): MillContext {
     log: () => {},
     debug: () => {},
     notifier: () => {},
-    config: DEFAULT_CONFIG,
+    config: { get: () => DEFAULT_CONFIG },
     preparing: new Set(),
     launches: new Set(),
     followups: new Set(),
@@ -499,21 +499,22 @@ describe("addBatch", () => {
 
   it("stamps the configured runner and agent and keeps them on a queued job", async () => {
     const repo = createRepo();
-    const ctx = makeContext();
+    let config: Config = DEFAULT_CONFIG;
+    const ctx = { ...makeContext(), config: { get: () => config } };
     const stored = () => listJobs(db)[0];
 
-    ctx.config = { ...DEFAULT_CONFIG, runner: "rex" };
+    config = { ...DEFAULT_CONFIG, runner: "rex" };
     await expect(addJob(ctx, promptReq(repo, { id: "job" }))).rejects.toMatchObject({
       status: 400,
       message: expect.stringContaining("no agent"),
     });
     expect(listJobs(db)).toEqual([]);
 
-    ctx.config = { ...DEFAULT_CONFIG, runner: "rex", agent: "codex" };
+    config = { ...DEFAULT_CONFIG, runner: "rex", agent: "codex" };
     await addJob(ctx, promptReq(repo, { id: "job", effort: "high" }));
     expect(stored()).toMatchObject({ runner: "rex", provider: "codex", model: null });
 
-    ctx.config = { ...DEFAULT_CONFIG, agent: "claude" };
+    config = { ...DEFAULT_CONFIG, agent: "claude" };
     await addJob(ctx, promptReq(repo, { id: "job" }));
     expect(stored()).toMatchObject({ runner: "rex", provider: "codex", effort: "high" });
 
