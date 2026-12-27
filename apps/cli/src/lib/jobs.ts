@@ -19,10 +19,12 @@ import {
 } from "@openmill/core";
 import type { Command } from "commander";
 import pc from "picocolors";
-import { fitLastColumn, hyperlink, table } from "./output.ts";
+import stringWidth from "string-width";
+import { columnWidths, fitLastColumn, hyperlink, spareWidth, table, truncate } from "./output.ts";
 import { age, state } from "./ui.ts";
 
 const HEADER = ["JOB", "STATE", "PR", "UPDATED", "REASON"];
+const PR_COLUMN = HEADER.indexOf("PR");
 
 export interface ListOptions {
   since?: string;
@@ -125,6 +127,20 @@ function prCell(prUrl: string | null): string {
   return process.stdout.isTTY ? hyperlink(text, prUrl) : text;
 }
 
+// Titles only get the room every other column leaves, so they shorten before anything else does.
+function addTitles(jobs: JobRow[], cells: string[][], reserved: number): string[][] {
+  const numberWidth = columnWidths(HEADER, cells)[PR_COLUMN] ?? 0;
+  const prWidth = numberWidth + Math.max(0, spareWidth(HEADER, cells, reserved));
+
+  return cells.map((row, index) => {
+    const number = row[PR_COLUMN] ?? "";
+    const title = jobs[index]?.job.prTitle;
+    const room = prWidth - stringWidth(number) - 1;
+
+    return title && room > 1 ? row.with(PR_COLUMN, `${number} ${truncate(title, room)}`) : row;
+  });
+}
+
 function jobCell({ job, prefix, hiddenParent }: JobRow, selected: boolean): string {
   const id = selected ? pc.cyan(pc.bold(job.id)) : pc.bold(job.id);
 
@@ -132,19 +148,19 @@ function jobCell({ job, prefix, hiddenParent }: JobRow, selected: boolean): stri
 }
 
 function formatTable(rows: readonly TreeRow[], { selected, window }: FormatJobsOptions): string {
-  const cells = rows
-    .filter(isJobRow)
-    .map((row) => [
-      jobCell(row, row.job === selected),
-      state(row.job.state),
-      prCell(row.job.prUrl),
-      age(row.job.updatedAt),
-      row.job.reason ?? "",
-    ]);
+  const jobs = rows.filter(isJobRow);
+  const cells = jobs.map((row) => [
+    jobCell(row, row.job === selected),
+    state(row.job.state),
+    prCell(row.job.prUrl),
+    age(row.job.updatedAt),
+    (row.job.reason ?? "").replace(/\s+/g, " ").trim(),
+  ]);
+  // Two for the marker, and one kept free because watch clears from the cursor after each row.
+  const reserved = selected ? 3 : 0;
   const [header = "", ...jobLines] = table(
     HEADER,
-    // Two for the marker, and one kept free because watch clears from the cursor after each row.
-    fitLastColumn(HEADER, cells, selected ? 3 : 0),
+    fitLastColumn(HEADER, addTitles(jobs, cells, reserved), reserved),
   ).split("\n");
   const lines: string[] = [];
 

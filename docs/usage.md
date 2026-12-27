@@ -40,8 +40,13 @@ Jobs use the shared `openmill` session if you run the command outside Rex, the p
 on openmill's Rex server, or the saved session is gone. Older jobs without a saved session also
 use the shared session.
 
-Each job opens a background tab named `<repo folder>/<job id>`, such as `app/eng-142`. You can type
-to the agent at any time. openmill notices the new turn and waits for it to finish.
+Each job opens a background tab named `<repo folder>/<job id>`, such as `app/eng-142`. Once the
+job has a PR, openmill renames the tab to `#<number> <title>`, such as `#57 Add OAuth login`. It
+renames the tab again only when the PR or its title changes, so a name you give the tab lasts until
+then. A tab opened after the PR exists starts with the PR's name. Rex allows 128 characters, so a
+longer name is cut to fit.
+
+You can type to the agent at any time. openmill notices the new turn and waits for it to finish.
 
 - `openmill open <id>` focuses the job's tab, brings the Rex app forward on macOS, and prints the
   session and tab name. If the tab is closed, it reopens the same conversation without starting a
@@ -247,8 +252,8 @@ openmill prune --older-than 1w          # delete finished jobs untouched for a w
 ```
 
 `openmill ls` and `openmill watch` draw each job under the one it's stacked on, with its state, PR
-number, last update, and reason. For the thread, worktree, and full PR URL, run `openmill show <id>`
-or press `i` in watch.
+number and title, last update, and reason. A narrow terminal shortens the titles first. For the
+thread, worktree, and full PR title and URL, run `openmill show <id>` or press `i` in watch.
 
 Plain `openmill ls` hides `merged`, `cancelled`, and `closed` jobs and reports how many it hid.
 `openmill watch` accepts the same filter flags as `openmill ls`, subscribes to the server's SSE
@@ -274,7 +279,8 @@ openmill ignores bot reviewers such as Copilot or CodeRabbit until you add their
 openmill splits every run prompt into two parts:
 
 1. A built-in context preamble with the target, target-specific read instructions for files and
-   tickets, branch and base branch details, and PR threads or failing checks on follow-ups.
+   tickets, branch and base branch details, and PR threads or failing checks on follow-ups. On T3 Code,
+   it also asks the agent to name its thread after the PR.
 2. Configurable workflow instructions for `feature` and `followup` runs.
 
 Inspect and edit instructions globally or per repo:

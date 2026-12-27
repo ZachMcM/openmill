@@ -13,6 +13,7 @@ describe("parseWatchResponse", () => {
     });
     expect(prs.get(1)?.snapshot).toMatchObject({ state: "MERGED", threads: [], reviews: [] });
     expect(prs.get(2)).toEqual({
+      title: "feat: watch PR titles",
       snapshot: {
         state: "OPEN",
         isDraft: true,

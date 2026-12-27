@@ -179,6 +179,7 @@ async function addJobs(
             prBaseBranch: null,
             blockedReason: null,
             prUrl: null,
+            prTitle: null,
             threadId: null,
             threadLink: null,
             agentSessionId: null,

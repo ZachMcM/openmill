@@ -24,6 +24,7 @@ export function showCommand(): Command {
       const mode: Array<[string, string]> = job.interactive ? [["mode", "interactive"]] : [];
       const unset = pc.dim(job.runner === "t3" ? "(T3 Code default)" : "(agent default)");
       const link: Array<[string, string]> = job.threadLink ? [["threadLink", job.threadLink]] : [];
+      const title: Array<[string, string]> = job.prTitle ? [["title", job.prTitle]] : [];
       const fields: Array<[string, string]> = [
         ["id", pc.bold(job.id)],
         ["repo", job.repo],
@@ -40,6 +41,7 @@ export function showCommand(): Command {
         ["thread", job.threadId ?? "-"],
         ...link,
         ["pr", job.prUrl ?? "-"],
+        ...title,
         ["result", job.lastResult ? JSON.stringify(job.lastResult) : "-"],
       ];
 

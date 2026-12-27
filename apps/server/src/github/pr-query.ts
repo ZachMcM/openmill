@@ -4,6 +4,7 @@ import { z } from "zod";
 type PagedConnection = "reviewThreads" | "reviews";
 
 interface WatchedPr {
+  title: string;
   snapshot: PrSnapshot;
   more: Array<{ connection: PagedConnection; after: string }>;
 }
@@ -31,7 +32,7 @@ function connectionField(connection: PagedConnection, after = ""): string {
 }
 
 const PR_FIELDS = [
-  "state merged isDraft headRefOid baseRefName",
+  "title state merged isDraft headRefOid baseRefName",
   "commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes {",
   "type: __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state }",
   "} } } } } }",
@@ -100,6 +101,7 @@ const contextSchema = z.discriminatedUnion("type", [
 ]);
 
 const pullRequestSchema = z.object({
+  title: z.string(),
   state: z.enum(["OPEN", "CLOSED", "MERGED"]),
   merged: z.boolean(),
   isDraft: z.boolean(),
@@ -192,6 +194,7 @@ function watchedPr(pr: z.infer<typeof pullRequestSchema>): WatchedPr {
   const rollup = pr.commits.nodes[0]?.commit.statusCheckRollup ?? null;
 
   return {
+    title: pr.title,
     snapshot: {
       state: pr.merged ? "MERGED" : pr.state,
       isDraft: pr.isDraft,

@@ -3,6 +3,7 @@ import {
   buildFollowupPrompt,
   buildInteractivePrompt,
   buildRestackPrompt,
+  prLabel,
   resolvePrompt,
   resolveRepoConfig,
   stackParent,
@@ -154,7 +155,8 @@ async function startRun(
     const started = await runner.start({
       repoPath: job.repoPath,
       message: text,
-      title: job.id,
+      jobId: job.id,
+      prLabel: prLabel(job),
       rexSessionId: job.rexSessionId,
       baseBranch: existingBranch ? `origin/${job.branchName}` : branches.baseBranch,
       branchName: job.branchName,
@@ -258,6 +260,7 @@ function buildPrompt(ctx: MillContext, job: Job, run: Run, prBaseBranch: string)
   const push = run.gate === null;
   const branch = job.branchName;
   const restack = run.restack ?? job.restack;
+  const { renameNote } = runnerFor(ctx, job);
 
   if (run.kind === "followup" && run.trigger && job.prUrl) {
     return buildFollowupPrompt({
@@ -267,6 +270,7 @@ function buildPrompt(ctx: MillContext, job: Job, run: Run, prBaseBranch: string)
       threads: run.trigger.threads,
       checks: run.trigger.checks,
       push,
+      renameNote,
       instructions: resolvePrompt(ctx.config, "followup", job.repoPath).text,
     });
   }
@@ -282,7 +286,7 @@ function buildPrompt(ctx: MillContext, job: Job, run: Run, prBaseBranch: string)
   }
 
   if (job.interactive) {
-    return buildInteractivePrompt({ target, branch, prBaseBranch });
+    return buildInteractivePrompt({ target, branch, prBaseBranch, renameNote });
   }
 
   if (!target) {
@@ -293,6 +297,7 @@ function buildPrompt(ctx: MillContext, job: Job, run: Run, prBaseBranch: string)
     target,
     branch,
     prBaseBranch,
+    renameNote,
     instructions: resolvePrompt(ctx.config, "feature", job.repoPath).text,
   });
 }

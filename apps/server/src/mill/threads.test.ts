@@ -186,7 +186,7 @@ describe("failed thread recovery", () => {
 
   it("finishes a failed feature job when a newer turn completed with a PR between polls", async () => {
     const job = addFailedJob();
-    const ctx = makeContext({ url: PR_URL, state: "OPEN" });
+    const ctx = makeContext({ url: PR_URL, title: "Add OAuth", state: "OPEN" });
 
     await applyThread(
       ctx,
@@ -218,7 +218,11 @@ describe("failed thread recovery", () => {
     await applyThread(makeContext(), job.key, thread);
     expect(getJob(db, job.key)).toMatchObject({ state: "failed", prUrl: null });
 
-    await applyThread(makeContext({ url: PR_URL, state: "OPEN" }), job.key, thread);
+    await applyThread(
+      makeContext({ url: PR_URL, title: "Add OAuth", state: "OPEN" }),
+      job.key,
+      thread,
+    );
     expect(getJob(db, job.key)).toMatchObject({ state: "done", prUrl: PR_URL });
   });
 
@@ -318,7 +322,7 @@ describe("PR discovery", () => {
     const notified: NotificationPayload[] = [];
 
     await applyThread(
-      makeContext({ url: PR_URL, state: "MERGED" }, notified),
+      makeContext({ url: PR_URL, title: "Add OAuth", state: "MERGED" }, notified),
       job.key,
       makeThread(),
     );
@@ -332,7 +336,11 @@ describe("PR discovery", () => {
     const job = addSessionJob("needs_input");
     const notified: NotificationPayload[] = [];
 
-    await applyThread(makeContext({ url: PR_URL, state: "OPEN" }, notified), job.key, idleThread);
+    await applyThread(
+      makeContext({ url: PR_URL, title: "Add OAuth", state: "OPEN" }, notified),
+      job.key,
+      idleThread,
+    );
 
     expect(getJob(db, job.key)).toMatchObject({ state: "done", prUrl: PR_URL });
     expect(latestRun(db, job.key)?.result).toEqual({ status: "done" });
@@ -343,7 +351,11 @@ describe("PR discovery", () => {
     const job = addSessionJob("needs_input");
     const notified: NotificationPayload[] = [];
 
-    await applyThread(makeContext({ url: PR_URL, state: "MERGED" }, notified), job.key, idleThread);
+    await applyThread(
+      makeContext({ url: PR_URL, title: "Add OAuth", state: "MERGED" }, notified),
+      job.key,
+      idleThread,
+    );
 
     expect(getJob(db, job.key)).toMatchObject({ state: "merged", prUrl: PR_URL });
     expect(latestRun(db, job.key)?.endedAt).not.toBeNull();
@@ -353,7 +365,11 @@ describe("PR discovery", () => {
   it("finishes a settled run whose PR is open and ready for review", async () => {
     const job = addSessionJob("running");
 
-    await applyThread(makeContext({ url: PR_URL, state: "OPEN" }), job.key, idleThread);
+    await applyThread(
+      makeContext({ url: PR_URL, title: "Add OAuth", state: "OPEN" }),
+      job.key,
+      idleThread,
+    );
 
     expect(getJob(db, job.key)).toMatchObject({ state: "done", prUrl: PR_URL });
     expect(latestRun(db, job.key)?.result).toEqual({ status: "done" });
@@ -363,7 +379,11 @@ describe("PR discovery", () => {
     const job = addSessionJob("running");
     const notified: NotificationPayload[] = [];
 
-    await applyThread(makeContext({ url: PR_URL, state: "MERGED" }, notified), job.key, idleThread);
+    await applyThread(
+      makeContext({ url: PR_URL, title: "Add OAuth", state: "MERGED" }, notified),
+      job.key,
+      idleThread,
+    );
 
     expect(getJob(db, job.key)).toMatchObject({ state: "merged", prUrl: PR_URL });
     expect(latestRun(db, job.key)?.result).toEqual({ status: "done" });

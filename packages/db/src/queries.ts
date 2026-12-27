@@ -154,6 +154,11 @@ export function updateJob(db: Queryable, key: number, patch: Partial<NewJob>): v
   update(db, jobs, { ...patch, updatedAt: new Date() }, `"key" = ?`, key);
 }
 
+// Leaves updatedAt alone, because an edited title isn't progress on the job.
+export function setPrTitle(db: Queryable, key: number, prTitle: string): void {
+  update(db, jobs, { prTitle }, `"key" = ?`, key);
+}
+
 export function deleteJobs(db: Queryable, keys: number[]): void {
   if (keys.length > 0) {
     db.$client

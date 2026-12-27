@@ -14,6 +14,7 @@ import {
   latestRun,
   listJobs,
   listRuns,
+  setPrTitle,
   updateJob,
 } from "./queries.ts";
 
@@ -310,4 +311,26 @@ test("migrates v6 Rex jobs without mistaking the agent conversation for the Rex 
   db = openDb(path);
 
   expect(getJob(db, 1)).toMatchObject({ agentSessionId: "agent-1", rexSessionId: "session-1" });
+});
+
+test("migrates v7 jobs without a PR title, and saving one doesn't count as a job update", () => {
+  const path = join(dir, "openmill.db");
+  const v7 = new DatabaseSync(path);
+
+  for (const migration of migrations.slice(0, 7)) {
+    v7.exec(migration);
+  }
+
+  v7.exec(`
+    PRAGMA user_version = 7;
+    INSERT INTO jobs (id, repoPath, branchName, worktreePath, prUrl, updatedAt)
+      VALUES ('auth', '/repo', 'openmill/auth', '/worktrees/auth', 'https://github.com/o/r/pull/7', 1000);
+  `);
+  v7.close();
+
+  db = openDb(path);
+  expect(getJob(db, 1)).toMatchObject({ prTitle: null, updatedAt: new Date(1000) });
+
+  setPrTitle(db, 1, "Add auth");
+  expect(getJob(db, 1)).toMatchObject({ prTitle: "Add auth", updatedAt: new Date(1000) });
 });

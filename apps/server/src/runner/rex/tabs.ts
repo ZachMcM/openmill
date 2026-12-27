@@ -8,6 +8,9 @@ import { isNotFound, type Rex, type RexCallOptions } from "./cli.ts";
 const SESSION_LABEL = "openmill";
 const APP_BUNDLE_ID = "com.superlogical.rex";
 
+// Rex rejects a tab name with more code points than this, and GitHub allows longer titles.
+const MAX_LABEL_LENGTH = 128;
+
 const WINDOW_LIMIT = /maximum of (\d+) windows/;
 
 const sessionsSchema = z.object({
@@ -35,6 +38,7 @@ interface Tab {
   repoPath: string;
   worktreePath: string;
   jobId: string;
+  prLabel: string | null;
   isCurrent: () => boolean;
 }
 
@@ -44,7 +48,17 @@ export interface Tabs {
   open(tab: Tab, command: string[]): Promise<string | undefined>;
   // Returns where to find the tab.
   focus(blockId: string): Promise<string>;
+  // Renames the tab the block is in, never its session.
+  rename(blockId: string, label: string): Promise<void>;
   close(blockId: string): Promise<void>;
+}
+
+export function fitLabel(label: string): string {
+  const characters = [...label];
+
+  return characters.length > MAX_LABEL_LENGTH
+    ? `${characters.slice(0, MAX_LABEL_LENGTH - 1).join("")}…`
+    : label;
 }
 
 export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
@@ -110,7 +124,7 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
   }
 
   async function openBlock(tab: Tab, command: string[]): Promise<string> {
-    const label = `${basename(tab.repoPath)}/${tab.jobId}`;
+    const label = fitLabel(tab.prLabel ?? `${basename(tab.repoPath)}/${tab.jobId}`);
     const terminal = ["--cwd", tab.worktreePath, "--json", "--", ...command];
 
     if (tab.rexSessionId) {
@@ -189,6 +203,12 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
     return hint;
   }
 
+  async function rename(blockId: string, label: string): Promise<void> {
+    const { session_id: sessionId, block } = await inspectBlock(blockId);
+
+    await rex(["window", "rename", "-s", sessionId, "--", block.window_id, fitLabel(label)]);
+  }
+
   async function describeTab(blockId: string): Promise<string> {
     const { session_id: sessionId, block } = await inspectBlock(blockId);
     const [{ sessions }, { windows }] = await Promise.all([
@@ -201,5 +221,5 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
     return `Rex session "${session?.label ?? sessionId}", tab "${window?.label ?? block.window_id}"`;
   }
 
-  return { callerSessionId, open, focus, close };
+  return { callerSessionId, open, focus, rename, close };
 }

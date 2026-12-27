@@ -202,7 +202,7 @@ describe("timed statuses", () => {
     });
 
     await applyThread(
-      makeContext({}, { pr: { url: PR_URL, state: "OPEN" } }),
+      makeContext({}, { pr: { url: PR_URL, title: "Add OAuth", state: "OPEN" } }),
       job.key,
       makeThread({ statusUpdatedAt: answered }),
     );
@@ -267,7 +267,7 @@ describe("gone sessions", () => {
     const withPr = addStarted();
     const without = addStarted({ id: "job-2", interactive: true });
 
-    await applyGone(withPr, { url: PR_URL, state: "OPEN" });
+    await applyGone(withPr, { url: PR_URL, title: "Add OAuth", state: "OPEN" });
     await applyGone(without);
 
     expect(getJob(db, withPr.key)).toMatchObject({ state: "done", prUrl: PR_URL });
@@ -321,7 +321,7 @@ describe("gone sessions", () => {
     await applyGone(job);
     expect(getJob(db, job.key)?.state).toBe(state);
 
-    await applyGone(job, { url: PR_URL, state: "OPEN" });
+    await applyGone(job, { url: PR_URL, title: "Add OAuth", state: "OPEN" });
     expect(getJob(db, job.key)?.state).toBe("done");
   });
 

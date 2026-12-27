@@ -2,6 +2,7 @@ import type { PrState } from "@openmill/core";
 
 export interface ListedPr {
   url: string;
+  title: string;
   state: PrState;
   isDraft: boolean;
   headRefOid?: string;
@@ -12,6 +13,7 @@ export interface ListedPr {
 
 export interface DiscoveredPr {
   url: string;
+  title: string;
   state: PrState;
   headSha?: string;
   baseRefName?: string;
@@ -38,6 +40,7 @@ export function pickDiscoveredPr(prs: ListedPr[], since: Date): DiscoveredPr | u
   return (
     pr && {
       url: pr.url,
+      title: pr.title,
       state: pr.state,
       headSha: pr.headRefOid,
       baseRefName: pr.baseRefName,

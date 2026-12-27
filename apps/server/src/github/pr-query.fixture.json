@@ -7,6 +7,7 @@
     },
     "repository": {
       "pr1": {
+        "title": "Add the watcher",
         "state": "MERGED",
         "merged": true,
         "isDraft": false,
@@ -62,6 +63,7 @@
         }
       },
       "pr2": {
+        "title": "feat: watch PR titles",
         "state": "OPEN",
         "merged": false,
         "isDraft": true,

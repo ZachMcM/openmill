@@ -43,6 +43,7 @@ export interface WatcherOptions {
   github: GitHub;
   config: () => Config;
   onChange: (job: Job, events: PrEvent[], observation: PrObservation) => void;
+  onTitle: (job: Job, title: string) => void;
   onMergeable: (job: Job, mergeable: boolean | null) => void;
   log: (message: string) => void;
   debug: (message: string) => void;
@@ -249,7 +250,7 @@ export class PrWatcher {
         pages.push(...appendPage(pr.snapshot, json));
       }
 
-      const observation = this.record(job, pr.snapshot);
+      const observation = this.record(job, pr.title, pr.snapshot);
 
       if (observation) {
         observations.set(job.key, observation);
@@ -293,13 +294,15 @@ export class PrWatcher {
     this.options.log(`PR watcher waiting until ${resetAt.toISOString()}: ${why}`);
   }
 
-  private record(job: Job, snapshot: PrSnapshot): PrObservation | undefined {
-    const { db, config, debug, onChange } = this.options;
+  private record(job: Job, title: string, snapshot: PrSnapshot): PrObservation | undefined {
+    const { db, config, debug, onChange, onTitle } = this.options;
     const current = getJob(db, job.key);
 
     if (!current || current.prUrl !== job.prUrl || job.prUrl === null) {
       return undefined;
     }
+
+    onTitle(current, title);
 
     const trustedBots = resolveRepoConfig(config(), job.repoPath).trusted_bots;
 

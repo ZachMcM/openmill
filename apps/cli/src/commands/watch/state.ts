@@ -1,6 +1,6 @@
-import { stripVTControlCharacters as visible } from "node:util";
 import { RUNNER_LABELS, type JobSummary, type TreeRow } from "@openmill/core";
 import pc from "picocolors";
+import stringWidth from "string-width";
 import {
   CANCEL_WARNINGS,
   isCancellableJob,
@@ -250,7 +250,7 @@ export function toggleDetail(state: WatchViewState): WatchViewState {
 function wrappedHeight(text: string, columns: number): number {
   return text
     .split("\n")
-    .reduce((sum, line) => sum + Math.max(1, Math.ceil(visible(line).length / columns)), 0);
+    .reduce((sum, line) => sum + Math.max(1, Math.ceil(stringWidth(line) / columns)), 0);
 }
 
 export interface FrameInput {

@@ -68,6 +68,7 @@ function createRepo(originUrl?: string): { root: string; repo: string; origin: s
 function makePr(overrides: Partial<ViewedPr> = {}): ViewedPr {
   return {
     url: "https://github.com/org/repo/pull/42",
+    title: "Add OAuth",
     number: 42,
     state: "OPEN",
     isDraft: false,
@@ -229,6 +230,7 @@ describe("adoptJob", () => {
       baseBranch: "origin/main",
       prBaseBranch: "main",
       prUrl: pr.url,
+      prTitle: "Add OAuth",
       threadId: "t-42",
       threadLink: "https://app.t3.codes/threads/p/t-42",
     });
@@ -394,6 +396,7 @@ describe("adoptJob", () => {
 
     const promoted = await adoptPr(ctx, row, {
       url: "https://github.com/org/repo/pull/99",
+      title: "Add OAuth",
       state: "OPEN",
       baseRefName: "release",
     });

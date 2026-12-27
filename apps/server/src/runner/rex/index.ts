@@ -304,7 +304,7 @@ export function createRexRunner(
         effort: input.effort,
       });
 
-      const threadId = await tabs.open({ ...input, jobId: input.title }, command);
+      const threadId = await tabs.open(input, command);
 
       return threadId === undefined
         ? undefined
@@ -384,6 +384,8 @@ export function createRexRunner(
         throw error;
       }
     },
+
+    rename: tabs.rename,
 
     async interrupt({ threadId, provider }) {
       const agent = requireAgent(provider);
