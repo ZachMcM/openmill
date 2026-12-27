@@ -20,6 +20,7 @@ import type { Runner } from "../runner/types.ts";
 import { addBatch, addJob } from "./add.ts";
 import { resolveRunnerSettings } from "./runner-settings.ts";
 import type { MillContext } from "./context.ts";
+import { createLaunchTracker } from "./launches.ts";
 
 let db: Db;
 const tempDirs: string[] = [];
@@ -88,10 +89,7 @@ function makeContext(onSchedule = () => {}): MillContext {
     log: () => {},
     debug: () => {},
     notifier: () => {},
-    preparing: new Set(),
-    launches: new Set(),
-    followups: new Set(),
-    staleHeads: new Map(),
+    launches: createLaunchTracker(),
     schedule: onSchedule,
     emitChange: () => {},
     refresh: async () => undefined,

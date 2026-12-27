@@ -37,28 +37,65 @@ import {
 } from "./lifecycle.ts";
 import { conflictDecision, markDependents } from "./pr-events.ts";
 
-export function followUp(ctx: MillContext, config: Config): void {
-  for (const job of listJobs(ctx.db)) {
-    if (job.state !== "done") {
-      continue;
-    }
+export interface FollowupRunner {
+  run(config: Config): void;
+  forget(jobKey: number): void;
+  close(): Promise<void>;
+}
 
-    notifyReady(ctx, job);
+export function createFollowupRunner(ctx: MillContext): FollowupRunner {
+  const preparing = new Set<number>();
+  const followups = new Set<Promise<void>>();
+  const staleHeads = new Map<number, string>();
 
-    if (ctx.preparing.has(job.key)) {
-      continue;
-    }
+  function inBackground(job: Job, task: () => Promise<void>): void {
+    preparing.add(job.key);
 
-    const { restack } = job;
+    const pending = task()
+      .catch((error: unknown) => {
+        ctx.log(`follow-up for ${job.id} failed: ${String(error)}`);
+        needsInput(ctx, job.key, errorDetail(error));
+      })
+      .finally(() => {
+        preparing.delete(job.key);
+        followups.delete(pending);
+        ctx.schedule();
+      });
 
-    if (restack) {
-      inBackground(ctx, job, () => restackJob(ctx, job.key, restack, config));
-    } else if (conflictDecision(ctx, job, storedMergeable(ctx, job)) === "reconcile") {
-      inBackground(ctx, job, () => reconcile(ctx, job.key, config));
-    } else if (decide(ctx, job, config).action !== "none") {
-      inBackground(ctx, job, () => prepareFollowup(ctx, job.key, config));
-    }
+    followups.add(pending);
   }
+
+  return {
+    run(config) {
+      for (const job of listJobs(ctx.db)) {
+        if (job.state !== "done") {
+          continue;
+        }
+
+        notifyReady(ctx, job);
+
+        if (preparing.has(job.key)) {
+          continue;
+        }
+
+        const { restack } = job;
+
+        if (restack) {
+          inBackground(job, () => restackJob(ctx, job.key, restack, config));
+        } else if (conflictDecision(ctx, job, storedMergeable(ctx, job)) === "reconcile") {
+          inBackground(job, () => reconcile(ctx, job.key, config));
+        } else if (decide(ctx, job, config, staleHeads).action !== "none") {
+          inBackground(job, () => prepareFollowup(ctx, job.key, config, staleHeads));
+        }
+      }
+    },
+    forget(jobKey) {
+      staleHeads.delete(jobKey);
+    },
+    async close() {
+      await Promise.allSettled(followups);
+    },
+  };
 }
 
 export async function completeFollowup(ctx: MillContext, key: number, run: Run): Promise<void> {
@@ -104,38 +141,31 @@ function notifyReady(ctx: MillContext, job: Job): void {
   }
 }
 
-function decide(ctx: MillContext, job: Job, config: Config): FollowupDecision {
+function decide(
+  ctx: MillContext,
+  job: Job,
+  config: Config,
+  staleHeads: ReadonlyMap<number, string>,
+): FollowupDecision {
   return decideFollowup({
     state: job.state as JobState,
     observation: observationOf(ctx, job),
     runs: listRuns(ctx.db, job.key),
     attempts: resolveRepoConfig(config, job.repoPath).followup_attempts,
-    staleHead: ctx.staleHeads.get(job.key),
+    staleHead: staleHeads.get(job.key),
   });
-}
-
-function inBackground(ctx: MillContext, job: Job, task: () => Promise<void>): void {
-  ctx.preparing.add(job.key);
-
-  const pending = task()
-    .catch((error: unknown) => {
-      ctx.log(`follow-up for ${job.id} failed: ${String(error)}`);
-      needsInput(ctx, job.key, errorDetail(error));
-    })
-    .finally(() => {
-      ctx.preparing.delete(job.key);
-      ctx.followups.delete(pending);
-      ctx.schedule();
-    });
-
-  ctx.followups.add(pending);
 }
 
 function stillDone(ctx: MillContext, key: number): boolean {
   return getJob(ctx.db, key)?.state === "done";
 }
 
-async function prepareFollowup(ctx: MillContext, key: number, config: Config): Promise<void> {
+async function prepareFollowup(
+  ctx: MillContext,
+  key: number,
+  config: Config,
+  staleHeads: Map<number, string>,
+): Promise<void> {
   const job = getJob(ctx.db, key);
 
   if (!job) {
@@ -149,11 +179,11 @@ async function prepareFollowup(ctx: MillContext, key: number, config: Config): P
   const observed = getObservation(ctx.db, key)?.headSha;
 
   if (observed && observed !== remoteHead) {
-    ctx.staleHeads.set(key, observed);
+    staleHeads.set(key, observed);
   }
 
   const current = getJob(ctx.db, key);
-  const decision = current ? decide(ctx, current, config) : { action: "none" as const };
+  const decision = current ? decide(ctx, current, config, staleHeads) : { action: "none" as const };
 
   if (decision.action === "none") {
     return;

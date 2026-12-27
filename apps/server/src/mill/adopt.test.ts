@@ -27,7 +27,8 @@ import { listJobsView } from "./actions.ts";
 import { addJob } from "./add.ts";
 import { adoptJob } from "./adopt.ts";
 import type { MillContext } from "./context.ts";
-import { followUp } from "./followups.ts";
+import { createFollowupRunner } from "./followups.ts";
+import { createLaunchTracker } from "./launches.ts";
 import { adoptPr, applyPrEvents } from "./pr-events.ts";
 import { graphFor, launch } from "./session.ts";
 import { applyThread } from "./threads.ts";
@@ -160,10 +161,7 @@ function makeContext(
     log: () => {},
     debug: () => {},
     notifier: () => {},
-    preparing: new Set(),
-    launches: new Set(),
-    followups: new Set(),
-    staleHeads: new Map(),
+    launches: createLaunchTracker(),
     schedule: options.scheduled ?? (() => {}),
     emitChange: () => {},
     refresh: async () => undefined,
@@ -525,8 +523,10 @@ describe("adoptJob", () => {
       latestReviewId: null,
     });
 
-    followUp(ctx, DEFAULT_CONFIG);
-    await Promise.allSettled(ctx.followups);
+    const followups = createFollowupRunner(ctx);
+
+    followups.run(DEFAULT_CONFIG);
+    await followups.close();
 
     const queued = getJob(db, job.key)!;
 
@@ -534,7 +534,7 @@ describe("adoptJob", () => {
     expect(queued.nextRun).toMatchObject({ kind: "followup", startSha: headSha });
 
     launch(ctx, job.key, DEFAULT_CONFIG);
-    await Promise.allSettled(ctx.launches);
+    await ctx.launches.drain();
 
     expect(started).toHaveLength(1);
     expect(started[0]).toMatchObject({

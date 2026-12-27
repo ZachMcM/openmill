@@ -20,6 +20,7 @@ import type { NotificationPayload } from "../notifier/types.ts";
 import type { Runner, ThreadState } from "../runner/types.ts";
 import { isTracked } from "../runner/thread-watcher.ts";
 import type { MillContext } from "./context.ts";
+import { createLaunchTracker } from "./launches.ts";
 import { SESSION_OPEN_REASON } from "./lifecycle.ts";
 import { applyThread } from "./threads.ts";
 
@@ -80,10 +81,7 @@ function makeContext(pr?: DiscoveredPr, notified: NotificationPayload[] = []): M
     log: () => {},
     debug: () => {},
     notifier: (payload) => notified.push(payload),
-    preparing: new Set(),
-    launches: new Set(),
-    followups: new Set(),
-    staleHeads: new Map(),
+    launches: createLaunchTracker(),
     schedule: () => {},
     emitChange: () => {},
     refresh: async () => undefined,

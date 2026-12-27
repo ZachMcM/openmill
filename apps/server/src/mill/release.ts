@@ -3,7 +3,7 @@ import type { Job } from "@openmill/db";
 import type { ApiError } from "../http/validate.ts";
 import { errorDetail } from "../sys/exec.ts";
 import { findBranchWorktree, git, removalRisk, removeWorktree, withRepoLock } from "../sys/git.ts";
-import { isLaunching, type MillContext } from "./context.ts";
+import type { MillContext } from "./context.ts";
 import { closeSession, sessionRisk } from "./lifecycle.ts";
 
 export interface Requeue {
@@ -67,7 +67,7 @@ export function assertReleased(ctx: MillContext, requeues: Requeue[], released: 
 
     if (
       needsRelease(ctx, requeue) &&
-      (isLaunching(ctx, job.key) || !released.has(releaseId(requeue)))
+      (ctx.launches.isLaunching(job.key) || !released.has(releaseId(requeue)))
     ) {
       throw conflict(`${job.id} changed while it was being re-queued; try again`);
     }
@@ -77,7 +77,7 @@ export function assertReleased(ctx: MillContext, requeues: Requeue[], released: 
 async function releaseBlocker(ctx: MillContext, requeue: Requeue): Promise<string | undefined> {
   const { job } = requeue;
 
-  if (isLaunching(ctx, job.key)) {
+  if (ctx.launches.isLaunching(job.key)) {
     return `${job.id} is still starting; try again in a moment`;
   }
 

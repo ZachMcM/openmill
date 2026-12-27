@@ -27,6 +27,7 @@ import { ThreadWatcher } from "../runner/thread-watcher.ts";
 import { cancelJob, openJob } from "./actions.ts";
 import { addBatch, addJob } from "./add.ts";
 import type { MillContext } from "./context.ts";
+import { createLaunchTracker } from "./launches.ts";
 import { SESSION_OPEN_REASON, removeWorktreeIfSafe } from "./lifecycle.ts";
 import { launch } from "./session.ts";
 import { applyGoneSession, applyThread } from "./threads.ts";
@@ -104,10 +105,7 @@ function makeContext(
     log: () => {},
     debug: () => {},
     notifier: () => {},
-    preparing: new Set(),
-    launches: new Set(),
-    followups: new Set(),
-    staleHeads: new Map(),
+    launches: createLaunchTracker(),
     schedule: () => {},
     emitChange: () => {},
     refresh: async () => undefined,
@@ -336,7 +334,7 @@ describe("gone sessions", () => {
     const job = addStarted();
     const ctx = makeContext({});
 
-    ctx.launches.add(Object.assign(Promise.resolve(), { jobKey: job.key }));
+    void ctx.launches.track(job.key, () => new Promise(() => {}));
     await applyGoneSession(ctx, job.key, "block-1");
 
     expect(getJob(db, job.key)?.state).toBe("running");
@@ -421,7 +419,7 @@ describe("add --force", () => {
 
     await expect(addJob(ctx, forced(), CONFIG)).rejects.toMatchObject({ status: 409 });
 
-    ctx.launches.add(Object.assign(Promise.resolve(), { jobKey: job.key }));
+    void ctx.launches.track(job.key, () => new Promise(() => {}));
     await expect(addJob(ctx, forced(), CONFIG)).rejects.toThrow(/still starting/);
     expect(getJob(db, job.key)).toMatchObject({ state: "running", threadId: "block-1" });
   });
@@ -493,7 +491,7 @@ describe("reopened sessions", () => {
     launch(ctx, job.key, CONFIG);
     reopened.resolve();
     await opening;
-    await Promise.all(ctx.launches);
+    await ctx.launches.drain();
 
     expect(sentTo).toEqual(["block-2"]);
     expect(getJob(db, job.key)).toMatchObject({
