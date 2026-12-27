@@ -20,7 +20,7 @@ notification work around it. You pick one runner for new jobs:
 - **T3 Code.** [T3 Code](https://t3.codes) is a desktop app and CLI (`t3`) for running coding agents
   in threads. Each job is a thread, and T3 Code's project settings pick the provider and model.
 - **Rex.** Rex is a terminal multiplexer. Each job is a tab running Claude Code, Codex, Pi,
-  Grok Build, OpenCode, or Antigravity.
+  Grok Build, or Antigravity.
 
 Switch at any time with `openmill runner t3` or `openmill runner rex`. Jobs you already added stay
 on the runner they were added with. See [Choosing a runner](docs/usage.md#choosing-a-runner).

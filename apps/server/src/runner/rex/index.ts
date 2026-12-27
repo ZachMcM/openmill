@@ -17,7 +17,7 @@ import type {
   StartThreadInput,
   ThreadState,
 } from "../types.ts";
-import { interruptKeys, launchAgent, requireAgent, resumeAgent } from "./agents.ts";
+import { interruptKey, launchAgent, requireAgent, resumeAgent } from "./agents.ts";
 import { findAntigravityConversation, isTrustedByAntigravity } from "./antigravity.ts";
 import { createRex, isNotFound, requireRex } from "./cli.ts";
 import { findCodexSession } from "./codex.ts";
@@ -395,9 +395,7 @@ export function createRexRunner(
         return;
       }
 
-      for (const key of interruptKeys(agent)) {
-        await rex(["send-key", "-b", threadId, key]);
-      }
+      await rex(["send-key", "-b", threadId, interruptKey(agent)]);
     },
 
     async close({ threadId }) {

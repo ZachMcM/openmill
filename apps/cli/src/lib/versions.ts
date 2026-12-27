@@ -11,7 +11,6 @@ const MIN_AGENT_VERSIONS: Record<AgentName, string> = {
   codex: "0.163.0",
   pi: "1.6.1",
   grok: "1.0.52",
-  opencode: "2.2.0",
   agy: "1.5.32",
 };
 

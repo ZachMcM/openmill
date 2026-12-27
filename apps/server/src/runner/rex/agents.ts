@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { AGENT_LABELS, AGENTS, type AgentName } from "@openmill/core";
+import { AGENTS, type AgentName } from "@openmill/core";
 
 const CODEX_PROFILE = "openmill";
 
@@ -42,15 +42,6 @@ export function requireAgent(name: string | null | undefined): AgentName {
   }
 
   return name;
-}
-
-export function agentSettingsError(
-  agent: AgentName,
-  { model, effort }: Pick<AgentOptions, "model" | "effort">,
-): string | undefined {
-  return agent === "opencode" && effort && !model
-    ? `${AGENT_LABELS.opencode} sets the effort as part of the model, so --effort needs --model`
-    : undefined;
 }
 
 function toml(value: unknown): string {
@@ -107,19 +98,6 @@ function piOptions(options: AgentOptions): string[] {
   return modelOptions(options, "--thinking");
 }
 
-// OpenCode has no model flag. Its background server outlives the tab and doesn't read this
-// environment, so each job runs its own server with --standalone.
-function opencodeCommand({ model, effort }: AgentOptions): string[] {
-  const config = JSON.stringify({ model: effort ? `${model}#${effort}` : model });
-
-  return [
-    ...(model ? ["env", `OPENCODE_CONFIG_CONTENT=${config}`] : []),
-    "opencode",
-    "--standalone",
-    "--auto",
-  ];
-}
-
 function agyOptions({ trustedPath, ...options }: AgentOptions): string[] {
   return [
     "--mode",
@@ -132,8 +110,8 @@ function agyOptions({ trustedPath, ...options }: AgentOptions): string[] {
 interface Preset {
   launch(input: LaunchInput): Launch;
   resume(input: ResumeInput): string[];
-  // The keys that stop a turn, when it isn't a single Escape.
-  interruptKeys?: string[];
+  // The key that stops a turn, when it isn't Escape.
+  interruptKey?: string;
 }
 
 const PRESETS: Record<AgentName, Preset> = {
@@ -188,24 +166,7 @@ const PRESETS: Record<AgentName, Preset> = {
       ...autoModeOptions(options),
       ...(message === undefined ? [] : [message]),
     ],
-    interruptKeys: ["ctrl+c"],
-  },
-  opencode: {
-    launch: ({ prompt, sessionId, ...options }) => {
-      const agentSessionId = `ses_${sessionId.replaceAll("-", "")}`;
-
-      return {
-        command: [...opencodeCommand(options), "--session", agentSessionId, "--prompt", prompt],
-        agentSessionId,
-      };
-    },
-    resume: ({ message, sessionId, ...options }) => [
-      ...opencodeCommand(options),
-      "--session",
-      sessionId,
-      ...(message === undefined ? [] : ["--prompt", message]),
-    ],
-    interruptKeys: ["escape", "escape"],
+    interruptKey: "ctrl+c",
   },
   agy: {
     launch: ({ prompt, ...options }) => ({
@@ -229,6 +190,6 @@ export function resumeAgent(agent: AgentName, input: ResumeInput): string[] {
   return PRESETS[agent].resume(input);
 }
 
-export function interruptKeys(agent: AgentName): string[] {
-  return PRESETS[agent].interruptKeys ?? ["escape"];
+export function interruptKey(agent: AgentName): string {
+  return PRESETS[agent].interruptKey ?? "escape";
 }

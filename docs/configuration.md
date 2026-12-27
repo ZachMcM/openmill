@@ -47,7 +47,7 @@ Schema give autocomplete and inline validation automatically.
 | ------------------- | ------- | ---------------------------------------------------------------------------------------------- |
 | `setupComplete`     | `false` | Set to `true` after `openmill install` completes so future updates skip the wizard             |
 | `runner`            | `t3`    | Where new jobs run, `t3` or `rex`. Change it with `openmill runner`, not `openmill config set` |
-| `agent`             | unset   | Default agent for Rex jobs, `claude`, `codex`, `pi`, `grok`, `opencode`, or `agy`              |
+| `agent`             | unset   | Default agent for Rex jobs, `claude`, `codex`, `pi`, `grok`, or `agy`                          |
 | `concurrency`       | `2`     | Maximum jobs running at once. `needs_input` jobs don't count                                   |
 | `notify_desktop`    | `true`  | Enable native desktop notifications (`Openmill.app` on macOS, `notify-send` on Linux)          |
 | `trusted_bots`      | `[]`    | Bot GitHub logins whose reviews and comments trigger follow-ups                                |

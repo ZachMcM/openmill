@@ -30,9 +30,9 @@ import {
   samePath,
   withRepoLock,
 } from "../sys/git.ts";
+import { resolveRunnerSettings } from "./add.ts";
 import type { MillContext } from "./context.ts";
 import { randomFallbackId } from "./job-id.ts";
-import { resolveRunnerSettings } from "./runner-settings.ts";
 import { liveStackParent, repoGraph } from "./session.ts";
 
 export async function adoptJob(ctx: MillContext, request: AdoptRequest): Promise<AdoptResult> {

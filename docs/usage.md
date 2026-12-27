@@ -40,7 +40,7 @@ time. openmill notices the new turn and waits for it to finish.
   turn.
 - `openmill cancel <id>` interrupts the agent's turn and leaves the agent open in its tab. If Pi is
   waiting for an answer, it closes the tab instead, because dismissing Pi's trust prompt would start
-  the job.
+  the job. Cancelling at Antigravity's trust prompt also ends the agent.
 - `openmill prune` closes the tabs of closed and cancelled jobs when it removes their worktrees. A
   merged job's tab closes when openmill removes its worktree after the merge.
 
@@ -55,7 +55,6 @@ Rex jobs start in the most automatic mode that still has a safety check, if the 
   workspace sandbox with network access and permission to write the repo's git data, except hooks.
 - **Grok Build** runs with `--permission-mode auto`.
 - **Antigravity** runs with `--mode auto`.
-- **OpenCode** runs with `--auto`, which approves everything your OpenCode config doesn't deny.
 - **Pi** has no approvals. It runs every command without asking.
 
 When the agent still needs you, for a question, a permission, a sign-in, or a prompt to trust the
@@ -100,10 +99,8 @@ What they accept depends on the runner:
 
 - **T3 Code.** Jobs without these flags use the T3 Code project's defaults. `--provider` requires
   `--model`, and `--effort` requires both, because `t3 thread start` does.
-- **Rex.** `--provider` is `claude`, `codex`, `pi`, `grok`, `opencode`, or `agy`, and defaults to
-  your default agent. Each flag works on its own, except that `--effort` needs `--model` on
-  OpenCode. Without `--model` or `--effort`, the agent uses its own defaults. OpenCode models look
-  like `openai/gpt-6`.
+- **Rex.** `--provider` is `claude`, `codex`, `pi`, `grok`, or `agy`, and defaults to your default
+  agent. Each flag works on its own. Without `--model` or `--effort`, the agent uses its own defaults.
 
 openmill saves the flags you pass on the job, so later config edits won't change them. Any other
 setting you leave out is resolved from config when the job launches, so config edits made while a

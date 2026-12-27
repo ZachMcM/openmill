@@ -46,8 +46,10 @@ The agent reports its status to the terminal, and Rex passes it on:
 - **Backup check.** openmill also reads every Rex job's status every 30 seconds. If the event
   process stops, it goes back to checking every 2.5 seconds and restarts the process.
 - **When a turn ends.** `done` or `error` ends the turn at once. `idle` has to last 15 seconds,
-  because Codex reports it briefly before starting. OpenCode reports `idle` after a turn by default,
-  so its turns take that long to settle. A status from before openmill sent its prompt never counts.
+  because Codex reports it briefly before starting. A status from before openmill sent its prompt
+  never counts.
+- **Sign-in requests.** A sign-in request has to last 5 seconds before the job moves to
+  `needs_input`, because Antigravity reports one briefly at every start.
 - **When a turn doesn't start.** If the agent reports nothing new within 2 minutes of the prompt,
   the job moves to `needs_input`.
 
@@ -169,11 +171,13 @@ These apply to Rex jobs unless noted:
 - openmill finds a Codex conversation through `codex app-server`, which Codex marks as experimental.
   If that lookup fails, the job fails instead of starting over. It finds an Antigravity conversation
   in `~/.gemini/antigravity-cli/cache/last_conversations.json`, which Antigravity doesn't document.
-- If you delete a job's OpenCode or Antigravity conversation, its next follow-up starts a new one
-  without the original prompt, because those agents don't report that the old one is missing.
+- If you delete a job's Antigravity conversation, its next follow-up starts a new one without the
+  original prompt, because Antigravity doesn't report that the old one is missing.
 - openmill's Grok Build support hasn't been tested with a signed-in account.
-- An agent older than the minimum version runs, but never reports its status. The job moves to
-  `needs_input` after 2 minutes. Update the agent, then re-add the job with `--force`.
+- openmill doesn't stop a job whose agent is older than the minimum version. Old versions of most
+  agents never report their status, so the job moves to `needs_input` after 2 minutes. Old Pi
+  versions don't report their trust prompt, and old Antigravity versions can send the job's prompt
+  before you trust the folder. Update the agent, then re-add the job with `--force`.
 - `openmill doctor` checks only the default agent, not one you picked with `--provider`.
 - If you cancel a job at the moment openmill sends it a message, the agent may keep running.
 - Re-adding a job with `--force` can briefly show it as `failed` and send a notification before it is

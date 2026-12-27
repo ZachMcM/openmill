@@ -5,7 +5,7 @@ export const PUSH_MODES = ["wait", "auto"] as const;
 
 export const RUNNERS = ["t3", "rex"] as const;
 // Each name is the command that starts the agent.
-export const AGENTS = ["claude", "codex", "pi", "grok", "opencode", "agy"] as const;
+export const AGENTS = ["claude", "codex", "pi", "grok", "agy"] as const;
 
 export type PushMode = (typeof PUSH_MODES)[number];
 export type RunnerName = (typeof RUNNERS)[number];
@@ -18,7 +18,6 @@ export const AGENT_LABELS: Record<AgentName, string> = {
   codex: "Codex",
   pi: "Pi",
   grok: "Grok Build",
-  opencode: "OpenCode",
   agy: "Antigravity",
 };
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentSettingsError, launchAgent, requireAgent, resumeAgent } from "./agents.ts";
+import { launchAgent, requireAgent, resumeAgent } from "./agents.ts";
 
 const input = {
   prompt: 'fix `$HOME` and "quotes"\nthen stop',
@@ -46,24 +46,6 @@ describe("launchAgent", () => {
       input.prompt,
     ]);
     expect(agentSessionId).toBeUndefined();
-  });
-
-  it("gives opencode its model and effort through its config, and a session ID it accepts", () => {
-    expect(launchAgent("opencode", { ...input, model: "openai/gpt-6", effort: "low" })).toEqual({
-      command: [
-        "env",
-        'OPENCODE_CONFIG_CONTENT={"model":"openai/gpt-6#low"}',
-        "opencode",
-        "--standalone",
-        "--auto",
-        "--session",
-        "ses_11111111222243338444555555555555",
-        "--prompt",
-        input.prompt,
-      ],
-      agentSessionId: "ses_11111111222243338444555555555555",
-    });
-    expect(launchAgent("opencode", input).command[0]).toBe("opencode");
   });
 
   it("skips antigravity's trust prompt only for a trusted path", () => {
@@ -121,16 +103,6 @@ describe("resumeAgent", () => {
       "auto",
     ]);
     expect(resumeAgent("codex", session).at(-1)).toBe(input.sessionId);
-  });
-});
-
-describe("agentSettingsError", () => {
-  it("needs a model for opencode's effort", () => {
-    expect(agentSettingsError("opencode", { effort: "high" })).toMatch(/--effort needs --model/);
-    expect(agentSettingsError("opencode", { model: "openai/gpt-6", effort: "high" })).toBe(
-      undefined,
-    );
-    expect(agentSettingsError("pi", { effort: "high" })).toBe(undefined);
   });
 });
 
