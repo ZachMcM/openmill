@@ -381,7 +381,7 @@ describe("add --force", () => {
     const closed: string[] = [];
     const ctx = makeContext({
       rex: makeRunner({
-        close: async ({ threadId }) => {
+        close: async (threadId) => {
           expect(getJob(db, job.key)?.state).toBe("running");
           closed.push(threadId);
         },

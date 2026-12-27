@@ -7,7 +7,6 @@ import {
 } from "@openmill/core";
 import {
   getJob,
-  latestRun,
   updateJob,
   updateRun,
   type Job,
@@ -19,7 +18,7 @@ import type { DiscoveredPr } from "../github/discover.ts";
 import { notificationPayload } from "../notifier/index.ts";
 import { liveThread, type ThreadState } from "../runner/types.ts";
 import { removalRisk, removeWorktree, withRepoLock } from "../sys/git.ts";
-import { runnerFor, runnerLabel, sessionRef, type MillContext } from "./context.ts";
+import { runnerFor, runnerLabel, type MillContext } from "./context.ts";
 
 export const SESSION_OPEN_REASON =
   "someone is still using the job's session; follow-ups start when it settles";
@@ -193,9 +192,7 @@ export async function sessionGone(ctx: MillContext, job: Job): Promise<boolean> 
 
 export async function closeSession(ctx: MillContext, job: Job): Promise<void> {
   if (job.threadId) {
-    await ctx.runners[job.runner]?.close?.(
-      sessionRef(job, job.threadId, latestRun(ctx.db, job.key)),
-    );
+    await ctx.runners[job.runner]?.close?.(job.threadId);
   }
 }
 

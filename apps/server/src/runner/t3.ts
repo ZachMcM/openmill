@@ -27,7 +27,7 @@ const RENAME_NOTE =
 
 type StartArgsInput = Omit<
   StartThreadInput,
-  "rexSessionId" | "worktreePath" | "interactive" | "existingBranch" | "isCurrent"
+  "callerSessionId" | "worktreePath" | "interactive" | "existingBranch" | "isCurrent"
 >;
 
 export function startArgs(input: StartArgsInput): string[] {

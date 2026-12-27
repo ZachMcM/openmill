@@ -8,7 +8,7 @@ import {
 import { getJob, updateRun, type Job, type Run } from "@openmill/db";
 import type { ThreadState } from "../runner/types.ts";
 import { branchState, git, withRepoLock } from "../sys/git.ts";
-import { runnerLabel, sessionRef, type MillContext } from "./context.ts";
+import { runnerLabel, type MillContext } from "./context.ts";
 import { completeFollowup } from "./followups.ts";
 import { awaitPush, endRun, fail, findPr, inEditTurn, notify, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
@@ -111,7 +111,11 @@ async function exitReason(ctx: MillContext, job: Job, run: Run | undefined): Pro
     job.threadId === null
       ? undefined
       : await ctx.runners[job.runner]
-          ?.exitReason?.(sessionRef(job, job.threadId, run))
+          ?.exitReason?.({
+            threadId: job.threadId,
+            provider: run?.provider ?? job.provider,
+            jobId: job.id,
+          })
           .catch(() => undefined);
 
   return reason ?? EXITED_REASON;

@@ -26,7 +26,7 @@ export interface StartThreadInput {
   jobId: string;
   // The name to open under once the job has a PR.
   prLabel: string | null;
-  rexSessionId: string | null;
+  callerSessionId: string | null;
   baseBranch: string;
   branchName: string;
   worktreePath: string;
@@ -59,7 +59,7 @@ export interface SessionRef {
   model: string | null;
   effort: string | null;
   agentSessionId: string | null;
-  rexSessionId: string | null;
+  callerSessionId: string | null;
 }
 
 export interface OpenInput extends SessionRef {
@@ -119,10 +119,14 @@ export interface Runner {
   rename?(threadId: string, name: string): Promise<void>;
   // For a runner without rename. Goes into the prompt so the agent names its own thread.
   renameNote?: string;
-  interrupt?(session: SessionRef): Promise<void>;
-  close?(session: SessionRef): Promise<void>;
+  interrupt?(target: { threadId: string; provider: string | null }): Promise<void>;
+  close?(threadId: string): Promise<void>;
   // Explains why a gone session's agent exited, when the runner can tell.
-  exitReason?(session: SessionRef): Promise<string | undefined>;
+  exitReason?(target: {
+    threadId: string;
+    provider: string | null;
+    jobId: string;
+  }): Promise<string | undefined>;
   // Returns a function that stops watching. The listener isn't called after that.
   watch?(listener: WatchListener): () => void;
 }

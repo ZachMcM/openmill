@@ -88,6 +88,6 @@ export function sessionRef(job: Job, threadId: string, run: Run | undefined): Se
     model: run?.model ?? job.model,
     effort: run?.effort ?? job.effort,
     agentSessionId: job.agentSessionId,
-    rexSessionId: job.rexSessionId,
+    callerSessionId: job.rexSessionId,
   };
 }

@@ -157,7 +157,7 @@ async function startRun(
       message: text,
       jobId: job.id,
       prLabel: prLabel(job),
-      rexSessionId: job.rexSessionId,
+      callerSessionId: job.rexSessionId,
       baseBranch: existingBranch ? `origin/${job.branchName}` : branches.baseBranch,
       branchName: job.branchName,
       worktreePath: job.worktreePath,

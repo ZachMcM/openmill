@@ -34,7 +34,7 @@ const newSessionSchema = z.object({
 const newWindowSchema = z.object({ block_ids: z.tuple([z.string()]) });
 
 interface Tab {
-  rexSessionId: string | null;
+  callerSessionId: string | null;
   repoPath: string;
   worktreePath: string;
   jobId: string;
@@ -127,9 +127,9 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
     const label = fitLabel(tab.prLabel ?? `${basename(tab.repoPath)}/${tab.jobId}`);
     const terminal = ["--cwd", tab.worktreePath, "--json", "--", ...command];
 
-    if (tab.rexSessionId) {
+    if (tab.callerSessionId) {
       try {
-        return await openWindow(tab.rexSessionId, label, terminal);
+        return await openWindow(tab.callerSessionId, label, terminal);
       } catch (error) {
         if (!isNotFound(error)) {
           throw error;
