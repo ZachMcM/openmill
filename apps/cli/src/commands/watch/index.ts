@@ -1,5 +1,12 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { JobList, JobSummary } from "@openmill/core";
+import {
+  isJobRow,
+  jobTree,
+  type JobDetail,
+  type JobList,
+  type JobSummary,
+  type TreeRow,
+} from "@openmill/core";
 import type { Client } from "@openmill/server/client";
 import { Command } from "commander";
 import pc from "picocolors";
@@ -15,8 +22,10 @@ import {
 } from "../../lib/jobs.ts";
 import { openUrl } from "../../lib/system.ts";
 import { isInteractive } from "../../lib/ui.ts";
+import { formatDetail } from "./detail.ts";
 import {
   confirmCancelJob,
+  fitFrame,
   formatWatchFooter,
   initialWatchState,
   jobKey,
@@ -24,6 +33,7 @@ import {
   parseKeys,
   selectedJob,
   syncWatchState,
+  toggleDetail,
   unavailableReason,
   visibleWindow,
   type WatchAction,
@@ -37,6 +47,8 @@ const CLEAR_LINE = "\x1b[K";
 const CLEAR_BELOW = "\x1b[J";
 const HIDE_CURSOR = "\x1b[?25l";
 const SHOW_CURSOR = "\x1b[?25h";
+const WRAP_OFF = "\x1b[?7l";
+const WRAP_ON = "\x1b[?7h";
 const REFRESH_MS = 30_000;
 const MIN_BACKOFF_MS = 500;
 const MAX_BACKOFF_MS = 5_000;
@@ -44,6 +56,7 @@ const MAX_BACKOFF_MS = 5_000;
 const WATCH_HELP = `
 Keys (in a terminal):
   ↑/↓, j/k   select a job
+  i, enter   show or hide the selected job's details
   o          open the selected job's agent thread
   p          open the selected job's PR in the browser
   r          requeue a failed/needs_input job, or approve an awaiting_push job
@@ -79,6 +92,11 @@ async function watch(options: ListOptions): Promise<void> {
 
   let client: Client | undefined;
   let latest: JobList | undefined;
+  let rows: TreeRow[] = [];
+  // In the order the tree shows them, which is the order ↑ and ↓ move through.
+  let jobs: JobSummary[] = [];
+  let detail: JobDetail | undefined;
+  let detailRequest = 0;
   let view = initialWatchState();
   let busyLabel: string | null = null;
   let disconnected = false;
@@ -107,7 +125,6 @@ async function watch(options: ListOptions): Promise<void> {
       return;
     }
 
-    const jobs = latest.jobs;
     const selected = selectedJob(view, jobs);
     const confirmCancel = confirmCancelJob(view, jobs);
     const footer = formatWatchFooter({
@@ -117,30 +134,60 @@ async function watch(options: ListOptions): Promise<void> {
       disconnected,
       notice: view.notice,
     });
+    let panel = selected && view.detailOpen ? `\n${formatDetail(selected, detail)}` : undefined;
     let window: { start: number; end: number } | undefined;
 
-    if (jobs.length > 0 && process.stdout.rows) {
-      const footerLines = footer.split("\n").length;
-      const hiddenLines = latest.hidden > 0 ? 1 : 0;
-      const baseChrome = 1 + hiddenLines + footerLines + 1;
-      const rowsWithoutIndicator = Math.max(1, process.stdout.rows - baseChrome);
-      const maxRows =
-        jobs.length > rowsWithoutIndicator
-          ? Math.max(1, rowsWithoutIndicator - 1)
-          : rowsWithoutIndicator;
-      const nextWindow = visibleWindow(view.selectedIndex, view.scrollOffset, jobs.length, maxRows);
+    if (selected && process.stdout.rows) {
+      const frame = fitFrame({
+        terminal: { rows: process.stdout.rows, columns: process.stdout.columns },
+        tableRows: rows.length,
+        hiddenNote: latest.hidden > 0,
+        detail: panel,
+        footer,
+      });
+      const selectedRow = rows.findIndex((row) => isJobRow(row) && row.job === selected);
+      const nextWindow = visibleWindow(rows, selectedRow, view.scrollOffset, frame.maxRows);
 
       view = { ...view, scrollOffset: nextWindow.scrollOffset };
+      panel = frame.detail;
       window = nextWindow;
     }
 
-    const body = formatJobs(latest, {
-      selectedIndex: selected ? view.selectedIndex : undefined,
-      window,
-    });
+    const body = formatJobs(latest, { selected, window });
+    const below = panel === undefined ? footer : `${panel}\n${footer}`;
 
-    process.stdout.write(paintTty(`${body}\n${footer}`, fullClear));
+    // Each table row has to stay on one line for the frame to fit.
+    process.stdout.write(paintTty(`${WRAP_OFF}${body}${WRAP_ON}\n${below}`, fullClear));
     fullClear = false;
+  };
+
+  const loadDetail = () => {
+    const job = selectedJob(view, jobs);
+    const request = ++detailRequest;
+
+    if (!client || !job || !view.detailOpen) {
+      detail = undefined;
+
+      return;
+    }
+
+    if (detail && jobKey(detail) !== jobKey(job)) {
+      detail = undefined;
+    }
+
+    void client.jobs
+      .get(job.id, job.repo)
+      .then((loaded) => {
+        if (request === detailRequest) {
+          detail = loaded;
+          render();
+        }
+      })
+      .catch((error: unknown) => {
+        if (request === detailRequest) {
+          setNotice({ tone: "error", text: errorText(error) });
+        }
+      });
   };
 
   const setNotice = (notice: WatchNotice | null) => {
@@ -179,11 +226,7 @@ async function watch(options: ListOptions): Promise<void> {
     });
   };
 
-  const triggerAction = (
-    activeClient: Client,
-    jobs: readonly JobSummary[],
-    action: WatchAction,
-  ) => {
+  const triggerAction = (activeClient: Client, action: WatchAction) => {
     if (busyLabel !== null) {
       return;
     }
@@ -260,7 +303,7 @@ async function watch(options: ListOptions): Promise<void> {
 
     if (view.confirmCancelKey !== null) {
       if (key.kind === "confirm") {
-        const target = confirmCancelJob(view, latest.jobs);
+        const target = confirmCancelJob(view, jobs);
 
         view = { ...view, confirmCancelKey: null };
 
@@ -273,7 +316,7 @@ async function watch(options: ListOptions): Promise<void> {
         return;
       }
 
-      if (key.kind === "dismiss") {
+      if (key.kind === "dismiss" || key.kind === "deny" || key.kind === "enter") {
         view = { ...view, confirmCancelKey: null };
         render();
       }
@@ -283,17 +326,26 @@ async function watch(options: ListOptions): Promise<void> {
 
     switch (key.kind) {
       case "move":
-        view = moveSelection(view, latest.jobs, key.delta);
+        view = moveSelection(view, jobs, key.delta);
+        loadDetail();
         render();
         break;
       case "action":
-        triggerAction(client, latest.jobs, key.action);
+        triggerAction(client, key.action);
+        break;
+      case "details":
+      case "enter":
+        view = toggleDetail(view);
+        loadDetail();
+        render();
         break;
       case "dismiss":
-        if (view.notice !== null) {
-          setNotice(null);
-        }
-
+        view = { ...view, detailOpen: false, notice: null };
+        loadDetail();
+        render();
+        break;
+      case "deny":
+        setNotice(null);
         break;
       case "confirm":
         break;
@@ -344,9 +396,12 @@ async function watch(options: ListOptions): Promise<void> {
             const reconnected = disconnected;
 
             latest = data;
+            rows = jobTree(data.jobs);
+            jobs = rows.filter(isJobRow).map((row) => row.job);
             disconnected = false;
             backoff = MIN_BACKOFF_MS;
-            view = syncWatchState(reconnected ? { ...view, notice: null } : view, data.jobs);
+            view = syncWatchState(reconnected ? { ...view, notice: null } : view, jobs);
+            loadDetail();
             render();
           },
         });

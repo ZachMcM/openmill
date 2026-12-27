@@ -59,6 +59,24 @@ agent on `origin/<branch>` when a follow-up or conflicting restack needs one.
 
 Print a fast, one-shot table of jobs. Hides `merged`, `cancelled`, and `closed` jobs by default.
 
+Jobs are drawn as a tree, with each job under the one it's stacked on:
+
+```text
+JOB                  STATE        PR   UPDATED  REASON
+runner-contract      done         #41  12m
+└─ runner-lifecycle  running           2m
+   ├─ rex-runner     queued            15m
+   └─ runner-cli     queued            15m
+fix-typo             needs_input  #39  1h       agent asked which config key to keep
+```
+
+- In a terminal that supports links, click a PR number to open it.
+- When the list covers several repos, each repo gets its own labeled tree.
+- When a filter leaves out the job another one is stacked on, the child shows it as `← <parent>`.
+  Hidden finished jobs aren't marked. Their children move up to the next job in the stack.
+
+Use [`openmill show`](#openmill-show-id) for a job's thread ID, full PR URL, and worktree.
+
 | Flag               | Description                                                                                      |
 | ------------------ | ------------------------------------------------------------------------------------------------ |
 | `-a, --all`        | Include `merged`, `cancelled`, and `closed` jobs                                                 |
@@ -77,11 +95,15 @@ In an interactive terminal, select a job and run single-key actions without leav
 | Key                | Action                                                                     |
 | ------------------ | -------------------------------------------------------------------------- |
 | `↑` / `↓`, `j`/`k` | Move selection up or down                                                  |
+| `i`, `enter`       | Show or hide the selected job's details                                    |
 | `o`                | Open the selected job's T3 Code thread or Rex tab                          |
 | `p`                | Open the selected job's pull request in your browser                       |
 | `r`                | Requeue a `failed` or `needs_input` job, or approve an `awaiting_push` job |
 | `c`                | Cancel the selected job (prompts `[y/N]` to confirm)                       |
 | `q`, `Ctrl-C`      | Exit                                                                       |
+
+The details panel shows the branch, base branch, PR URL, runner, provider, model, effort,
+dependencies, thread, and worktree. It follows the selection as you move, and `esc` also closes it.
 
 When stdout or stdin is not a terminal, `openmill watch` prints updates without selection or key
 actions.

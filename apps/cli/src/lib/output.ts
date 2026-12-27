@@ -1,6 +1,14 @@
 import { stripVTControlCharacters as visible } from "node:util";
 import pc from "picocolors";
 
+export function hyperlink(text: string, url: string): string {
+  return `\x1b]8;;${url}\x07${text}\x1b]8;;\x07`;
+}
+
+export function formatFields(fields: ReadonlyArray<readonly [string, string]>): string {
+  return fields.map(([label, value]) => `${pc.dim(`${label}:`.padEnd(12))}${value}`).join("\n");
+}
+
 export function fitLastColumn(header: string[], rows: string[][], reserved = 0): string[][] {
   const columns = process.stdout.isTTY ? process.stdout.columns : undefined;
   const last = header.length - 1;

@@ -2,6 +2,8 @@ import { RUNNER_LABELS } from "@openmill/core";
 import { Command } from "commander";
 import pc from "picocolors";
 import { resolveJob } from "../lib/job-picker.ts";
+import { branchLabel } from "../lib/jobs.ts";
+import { formatFields } from "../lib/output.ts";
 import { state } from "../lib/ui.ts";
 
 export function showCommand(): Command {
@@ -27,9 +29,9 @@ export function showCommand(): Command {
         ["repo", job.repo],
         ["target", targetLabel],
         ...mode,
-        ["deps", job.dependsOn.length > 0 ? job.dependsOn.join(", ") : "-"],
+        ["deps", job.dependsOn.join(", ") || "-"],
         ["state", `${state(job.state)}${job.reason ? ` (${job.reason})` : ""}`],
-        ["branch", `${job.branch}${job.prBaseBranch ? ` -> ${job.prBaseBranch}` : ""}`],
+        ["branch", branchLabel(job)],
         ["worktree", job.worktree],
         ["runner", RUNNER_LABELS[job.runner]],
         ["provider", job.provider ?? unset],
@@ -41,8 +43,6 @@ export function showCommand(): Command {
         ["result", job.lastResult ? JSON.stringify(job.lastResult) : "-"],
       ];
 
-      console.log(
-        fields.map(([label, value]) => `${pc.dim(`${label}:`.padEnd(12))}${value}`).join("\n"),
-      );
+      console.log(formatFields(fields));
     });
 }

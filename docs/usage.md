@@ -213,7 +213,7 @@ The first command that needs the background server starts it automatically. Stat
 `~/.openmill`, or in `OPENMILL_HOME` when set.
 
 ```sh
-openmill ls                             # fast one-shot table of active jobs
+openmill ls                             # fast one-shot tree of active jobs
 openmill ls --all                       # include merged, cancelled, and closed jobs
 openmill ls --since 2d --state failed   # failed jobs updated in the last 2 days
 openmill ls --repo .                    # jobs in the current git repo
@@ -226,12 +226,16 @@ openmill prune --dry-run                # list the finished jobs prune would del
 openmill prune --older-than 1w          # delete finished jobs untouched for a week
 ```
 
+`openmill ls` and `openmill watch` draw each job under the one it's stacked on, with its state, PR
+number, last update, and reason. For the thread, worktree, and full PR URL, run `openmill show <id>`
+or press `i` in watch.
+
 Plain `openmill ls` hides `merged`, `cancelled`, and `closed` jobs and reports how many it hid.
 `openmill watch` accepts the same filter flags as `openmill ls`, subscribes to the server's SSE
 stream (`GET /events`) on the Unix socket, updates in place as jobs transition, and reconnects if
-the server restarts. In a terminal, move through jobs with `↑`/`↓` or `j`/`k`, then press `o` to
-open the T3 Code thread or Rex tab, `p` to open the PR, `r` to requeue or approve a push, `c` to
-cancel (with confirmation), or `q` to exit.
+the server restarts. In a terminal, move through jobs with `↑`/`↓` or `j`/`k`, then press `i` or
+`enter` to show the job's details, `o` to open the T3 Code thread or Rex tab, `p` to open the PR, `r`
+to requeue or approve a push, `c` to cancel (with confirmation), or `q` to exit.
 
 `openmill cancel <id>` interrupts the turn of a Rex job. It can't interrupt a T3 Code turn, so if one is
 still running, it prints the thread link and you stop it in T3 Code.

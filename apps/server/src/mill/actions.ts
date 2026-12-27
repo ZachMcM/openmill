@@ -5,6 +5,7 @@ import {
   REQUEUEABLE_STATES,
   canTransition,
   filterJobs,
+  treeParent,
   type CancelResult,
   type JobDetail,
   type JobList,
@@ -31,7 +32,7 @@ import { gitRoot } from "../sys/git.ts";
 import { runnerFor, runnerLabel, sessionRef, trackLaunch, type MillContext } from "./context.ts";
 import { endRun, findPr, sessionGone, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
-import { APPROVED_MESSAGE, saveReplacement } from "./session.ts";
+import { APPROVED_MESSAGE, graphFor, saveReplacement } from "./session.ts";
 import { busy } from "./turns.ts";
 
 export async function listJobsView(
@@ -44,7 +45,8 @@ export async function listJobsView(
         throw new ApiError(400, `${repo} is not a git repository`);
       })
     : undefined;
-  const { jobs, hidden } = filterJobs(listJobs(db), {
+  const allJobs = listJobs(db);
+  const { jobs, hidden } = filterJobs(allJobs, {
     since: since === undefined ? undefined : new Date(since),
     states: state === undefined ? undefined : [state].flat(),
     repo: repoPath,
@@ -55,7 +57,45 @@ export async function listJobsView(
     jobs.map((job) => job.key),
   );
 
-  return { jobs: jobs.map((job) => summary(job, runs.get(job.key))), hidden };
+  const links = jobLinks(allJobs, listDependencies(db), jobs);
+
+  return {
+    jobs: jobs.map((job) => summary(job, runs.get(job.key), links.get(job.key))),
+    hidden,
+  };
+}
+
+type JobLinks = Pick<JobSummary, "dependsOn" | "parentId">;
+
+function jobLinks(
+  allJobs: Job[],
+  edges: Array<[number, number]>,
+  listed: Job[],
+): Map<number, JobLinks> {
+  const listedKeys = new Set(listed.map((job) => job.key));
+  const links = new Map<number, JobLinks>();
+
+  for (const jobs of Map.groupBy(allJobs, (job) => job.repoPath).values()) {
+    // Only this repo's jobs, since another repo can have a job with the same ID.
+    const byKey = new Map(jobs.map((job) => [job.key, job]));
+    const graph = graphFor(jobs, byKey, edges);
+    const passedOver = new Set(
+      jobs
+        .filter(
+          (job) => !listedKeys.has(job.key) && FINISHED_STATES.includes(job.state as JobState),
+        )
+        .map((job) => job.id),
+    );
+
+    for (const { key, id } of jobs) {
+      links.set(key, {
+        dependsOn: graph.get(id) ?? [],
+        parentId: treeParent(graph, id, passedOver),
+      });
+    }
+  }
+
+  return links;
 }
 
 export async function resolveJob(ctx: MillContext, id: string, repo?: string): Promise<Job> {
@@ -87,18 +127,14 @@ export async function resolveJob(ctx: MillContext, id: string, repo?: string): P
 export function showJob(ctx: MillContext, job: Job): JobDetail {
   const run = latestRun(ctx.db, job.key);
   const current = getJob(ctx.db, job.key) ?? job;
-  const byKey = new Map(listJobs(ctx.db).map((item) => [item.key, item.id]));
-  const dependsOn = listDependencies(ctx.db)
-    .filter(([jobKey]) => jobKey === current.key)
-    .map(([, depKey]) => byKey.get(depKey))
-    .filter((depId): depId is string => depId !== undefined);
+  const jobs = listJobs(ctx.db);
+  const links = jobLinks(jobs, listDependencies(ctx.db), jobs);
 
   return {
-    ...summary(current, run),
+    ...summary(current, run, links.get(current.key)),
     targetKind: current.targetKind,
     targetRef: current.targetRef,
     interactive: current.interactive,
-    dependsOn,
     branch: current.branchName,
     worktree: current.worktreePath,
     prBaseBranch: current.prBaseBranch,
@@ -298,7 +334,11 @@ export async function detectHandFinished(ctx: MillContext, jobs: Job[]): Promise
   return moved;
 }
 
-function summary(job: Job, run: Run | undefined): JobSummary {
+function summary(
+  job: Job,
+  run: Run | undefined,
+  { dependsOn, parentId }: JobLinks = { dependsOn: [], parentId: null },
+): JobSummary {
   const runReason =
     job.state === "needs_input" || job.state === "failed" ? (run?.result?.reason ?? null) : null;
 
@@ -311,6 +351,8 @@ function summary(job: Job, run: Run | undefined): JobSummary {
     threadId: job.threadId,
     threadLink: job.threadLink,
     prUrl: job.prUrl,
+    dependsOn,
+    parentId,
     updatedAt: job.updatedAt.getTime(),
   };
 }

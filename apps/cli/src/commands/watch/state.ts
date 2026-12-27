@@ -1,4 +1,5 @@
-import { RUNNER_LABELS, type JobSummary } from "@openmill/core";
+import { stripVTControlCharacters as visible } from "node:util";
+import { RUNNER_LABELS, type JobSummary, type TreeRow } from "@openmill/core";
 import pc from "picocolors";
 import {
   CANCEL_WARNINGS,
@@ -12,7 +13,10 @@ export type WatchAction = "open-thread" | "open-pr" | "requeue" | "cancel";
 export type WatchKey =
   | { kind: "move"; delta: -1 | 1 }
   | { kind: "action"; action: WatchAction }
+  | { kind: "details" }
+  | { kind: "enter" }
   | { kind: "confirm" }
+  | { kind: "deny" }
   | { kind: "dismiss" }
   | { kind: "quit" };
 
@@ -26,6 +30,7 @@ export interface WatchViewState {
   selectedIndex: number;
   scrollOffset: number;
   confirmCancelKey: string | null;
+  detailOpen: boolean;
   notice: WatchNotice | null;
 }
 
@@ -41,6 +46,7 @@ export function initialWatchState(): WatchViewState {
     selectedIndex: 0,
     scrollOffset: 0,
     confirmCancelKey: null,
+    detailOpen: false,
     notice: null,
   };
 }
@@ -162,9 +168,14 @@ export function parseKeys(input: string): WatchKey[] {
         break;
       case "n":
       case "N":
+        keys.push({ kind: "deny" });
+        break;
       case "\r":
       case "\n":
-        keys.push({ kind: "dismiss" });
+        keys.push({ kind: "enter" });
+        break;
+      case "i":
+        keys.push({ kind: "details" });
         break;
     }
 
@@ -192,6 +203,7 @@ export function syncWatchState(state: WatchViewState, jobs: readonly JobSummary[
       selectedIndex: 0,
       scrollOffset: 0,
       confirmCancelKey: null,
+      detailOpen: false,
     };
   }
 
@@ -231,22 +243,76 @@ export function moveSelection(
   };
 }
 
+export function toggleDetail(state: WatchViewState): WatchViewState {
+  return { ...state, detailOpen: state.selectedKey !== null && !state.detailOpen };
+}
+
+function wrappedHeight(text: string, columns: number): number {
+  return text
+    .split("\n")
+    .reduce((sum, line) => sum + Math.max(1, Math.ceil(visible(line).length / columns)), 0);
+}
+
+export interface FrameInput {
+  terminal: { rows: number; columns: number };
+  tableRows: number;
+  hiddenNote: boolean;
+  detail: string | undefined;
+  footer: string;
+}
+
+// A short terminal drops detail lines before it drops the selected row or the footer.
+export function fitFrame({ terminal, tableRows, hiddenNote, detail, footer }: FrameInput): {
+  maxRows: number;
+  detail: string | undefined;
+} {
+  // The table header, plus the empty line the cursor ends on.
+  const chrome = 2 + (hiddenNote ? 1 : 0) + wrappedHeight(footer, terminal.columns);
+  const minTableRows = Math.min(tableRows, 2);
+  const detailLines: string[] = [];
+  let room = terminal.rows - chrome;
+
+  for (const line of detail?.split("\n") ?? []) {
+    const height = wrappedHeight(line, terminal.columns);
+
+    if (room - height < minTableRows) {
+      break;
+    }
+
+    detailLines.push(line);
+    room -= height;
+  }
+
+  return {
+    // When the table has to scroll, one line goes to the "showing x-y of z" note.
+    maxRows: Math.max(1, tableRows > room ? room - 1 : room),
+    detail: detailLines.length > 0 ? detailLines.join("\n") : undefined,
+  };
+}
+
 export function visibleWindow(
-  selectedIndex: number,
+  rows: readonly TreeRow[],
+  selectedRow: number,
   scrollOffset: number,
-  total: number,
   maxRows: number,
 ): VisibleWindow {
+  const total = rows.length;
+
   if (total === 0 || maxRows <= 0 || total <= maxRows) {
     return { start: 0, end: total, scrollOffset: 0 };
   }
 
   let offset = Math.max(0, Math.min(scrollOffset, total - maxRows));
 
-  if (selectedIndex < offset) {
-    offset = selectedIndex;
-  } else if (selectedIndex >= offset + maxRows) {
-    offset = selectedIndex - maxRows + 1;
+  if (selectedRow < offset) {
+    offset = selectedRow;
+  } else if (selectedRow >= offset + maxRows) {
+    offset = selectedRow - maxRows + 1;
+  }
+
+  // Selection skips repo rows, so scrolling up to a repo's first job has to bring its label along.
+  if (maxRows > 1 && offset === selectedRow && rows[offset - 1]?.kind === "repo") {
+    offset -= 1;
   }
 
   return { start: offset, end: offset + maxRows, scrollOffset: offset };
@@ -331,6 +397,7 @@ export function formatWatchFooter({
     lines.push(
       [
         hint("↑/↓ j/k", "move"),
+        hint("i/enter", "details"),
         hint("o", "thread", isOpenableJob(selected)),
         hint("p", "pr", selected.prUrl !== null),
         hint("r", requeueLabel, isRequeueableJob(selected)),
