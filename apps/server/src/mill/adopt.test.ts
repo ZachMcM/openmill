@@ -22,15 +22,15 @@ import {
 } from "@openmill/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GitHub, ViewedPr } from "../github/client.ts";
-import type { Runner, StartThreadInput, ThreadState } from "../runner/types.ts";
+import type { StartThreadInput, ThreadState } from "../runner/types.ts";
 import { listJobsView } from "./actions.ts";
 import { addJob } from "./add.ts";
 import { adoptJob } from "./adopt.ts";
-import type { MillContext } from "./context.ts";
+import type { MillDeps } from "./context.ts";
 import { createFollowupRunner } from "./followups.ts";
-import { createLaunchTracker } from "./launches.ts";
 import { adoptPr, applyPrEvents } from "./pr-events.ts";
 import { graphFor, launch } from "./session.ts";
+import { makeMillDeps, makeRunner, noRefresh } from "./test-helpers.ts";
 import { applyThread } from "./threads.ts";
 
 let db: Db;
@@ -100,7 +100,7 @@ function makeThread(overrides: Partial<ThreadState> = {}): ThreadState {
   };
 }
 
-function makeContext(
+function makeDeps(
   options: {
     viewPr?: GitHub["viewPr"];
     findOpenPr?: GitHub["findOpenPr"];
@@ -108,65 +108,43 @@ function makeContext(
     started?: StartThreadInput[];
     scheduled?: () => void;
   } = {},
-): MillContext {
+): MillDeps {
   const worktreesRoot = mkdtempSync(join(tmpdir(), "openmill-home-"));
 
   tempDirs.push(worktreesRoot);
 
-  const github: GitHub = {
-    findPr: async () => undefined,
-    viewPr:
-      options.viewPr ??
-      (async () => {
-        throw new Error("no PR");
-      }),
-    findOpenPr: options.findOpenPr ?? (async () => undefined),
-    graphql: async () => {
-      throw new Error("unexpected graphql");
-    },
-    graphqlResetAt: async () => {
-      throw new Error("unexpected graphqlResetAt");
-    },
-    editPrBase: async () => {},
-    token: async () => {
-      throw new Error("unexpected token");
-    },
-  };
-  const runner: Runner = {
-    displayName: "T3 Code",
-    ready: async () => ({ ok: true }),
-    start: async (input) => {
-      options.started?.push(input);
-
-      return {
-        threadId: "t-new",
-        link: "https://app.t3.codes/threads/p/t-new",
-        runId: "run:1",
-        worktreePath: join(worktreesRoot, "t3-wt"),
-      };
-    },
-    send: async () => ({ runId: "run:2" }),
-    // t3 thread list leaves out the branch and worktree.
-    list: async () =>
-      (options.threads ?? []).map((thread) => ({ ...thread, branch: null, worktreePath: null })),
-    show: async (id) => options.threads?.find((thread) => thread.threadId === id),
-    open: async () => ({}),
-  };
-
-  return {
+  return makeMillDeps({
     db,
     paths: { ...resolvePaths(), worktreesDir: join(worktreesRoot, "worktrees") },
-    runners: { t3: runner },
-    github,
-    log: () => {},
-    debug: () => {},
-    notifier: () => {},
-    launches: createLaunchTracker(),
-    schedule: options.scheduled ?? (() => {}),
-    emitChange: () => {},
-    refresh: async () => undefined,
-    wakeThreads: () => {},
-  };
+    runners: {
+      t3: makeRunner({
+        start: async (input) => {
+          options.started?.push(input);
+
+          return {
+            threadId: "t-new",
+            link: "https://app.t3.codes/threads/p/t-new",
+            runId: "run:1",
+            worktreePath: join(worktreesRoot, "t3-wt"),
+          };
+        },
+        send: async () => ({ runId: "run:2" }),
+        // t3 thread list leaves out the branch and worktree.
+        list: async () =>
+          (options.threads ?? []).map((thread) => ({
+            ...thread,
+            branch: null,
+            worktreePath: null,
+          })),
+        show: async (id) => options.threads?.find((thread) => thread.threadId === id),
+      }),
+    },
+    github: {
+      findOpenPr: options.findOpenPr ?? (async () => undefined),
+      ...(options.viewPr ? { viewPr: options.viewPr } : {}),
+    },
+    onSchedule: options.scheduled ?? (() => {}),
+  });
 }
 
 beforeEach(() => {
@@ -186,7 +164,7 @@ describe("adoptJob", () => {
     const { repo } = createRepo("https://github.com/org/repo.git");
     const pr = makePr();
     let scheduled = 0;
-    const ctx = makeContext({
+    const ctx = makeDeps({
       viewPr: async () => pr,
       threads: [
         makeThread({
@@ -240,7 +218,7 @@ describe("adoptJob", () => {
 
   it("stamps the configured runner and agent, and requires an agent for Rex", async () => {
     const { repo } = createRepo("https://github.com/org/repo.git");
-    const ctx = makeContext({ viewPr: async () => makePr() });
+    const ctx = makeDeps({ viewPr: async () => makePr() });
     const request = { repo, target: "42", dependsOn: [], effort: "high" };
 
     await expect(adoptJob(ctx, request, DEFAULT_CONFIG)).rejects.toThrow(/--effort requires/);
@@ -259,7 +237,7 @@ describe("adoptJob", () => {
 
   it("auto-infers dependency edges from the PR base branch and lets children stack and restack", async () => {
     const { repo } = createRepo();
-    const ctx = makeContext({
+    const ctx = makeDeps({
       viewPr: async (_repo, ref) =>
         ref === "10"
           ? makePr({
@@ -333,7 +311,7 @@ describe("adoptJob", () => {
 
   it("rejects --deps when an open PR targets a different branch than its live stack parent", async () => {
     const { repo } = createRepo();
-    const ctx = makeContext({
+    const ctx = makeDeps({
       viewPr: async () =>
         makePr({
           url: "https://github.com/org/repo/pull/20",
@@ -365,7 +343,7 @@ describe("adoptJob", () => {
 
     run(repo, "branch", "feat/wip", "main");
 
-    const ctx = makeContext({ findOpenPr: async () => undefined });
+    const ctx = makeDeps({ findOpenPr: async () => undefined });
     const adopted = await adoptJob(
       ctx,
       { repo, target: "feat/wip", dependsOn: [] },
@@ -432,7 +410,7 @@ describe("adoptJob", () => {
 
     await expect(
       adoptJob(
-        makeContext({ viewPr: async () => makePr({ state: "MERGED" }) }),
+        makeDeps({ viewPr: async () => makePr({ state: "MERGED" }) }),
         {
           repo,
           target: "#42",
@@ -444,7 +422,7 @@ describe("adoptJob", () => {
 
     await expect(
       adoptJob(
-        makeContext({ viewPr: async () => makePr({ isCrossRepository: true }) }),
+        makeDeps({ viewPr: async () => makePr({ isCrossRepository: true }) }),
         {
           repo,
           target: "#42",
@@ -456,7 +434,7 @@ describe("adoptJob", () => {
 
     await expect(
       adoptJob(
-        makeContext({ viewPr: async () => makePr() }),
+        makeDeps({ viewPr: async () => makePr() }),
         {
           repo,
           target: "https://github.com/other/repo/pull/42",
@@ -469,19 +447,19 @@ describe("adoptJob", () => {
     const { repo: localRepo } = createRepo();
 
     await expect(
-      adoptJob(makeContext(), { repo: localRepo, target: "main", dependsOn: [] }, DEFAULT_CONFIG),
+      adoptJob(makeDeps(), { repo: localRepo, target: "main", dependsOn: [] }, DEFAULT_CONFIG),
     ).rejects.toThrow(/default branch/);
 
     await expect(
       adoptJob(
-        makeContext(),
+        makeDeps(),
         { repo: localRepo, target: "does-not-exist", dependsOn: [] },
         DEFAULT_CONFIG,
       ),
     ).rejects.toThrow(/not found locally or on origin/);
 
     const pr = makePr();
-    const ctx = makeContext({ viewPr: async () => pr });
+    const ctx = makeDeps({ viewPr: async () => pr });
 
     await adoptJob(ctx, { repo: localRepo, target: "#42", dependsOn: [] }, DEFAULT_CONFIG);
     await expect(
@@ -502,7 +480,7 @@ describe("adoptJob", () => {
 
     const pr = makePr({ headRefName: branch, headRefOid: headSha });
     const started: StartThreadInput[] = [];
-    const ctx = makeContext({ viewPr: async () => pr, started });
+    const ctx = makeDeps({ viewPr: async () => pr, started });
 
     await adoptJob(ctx, { repo, target: "#42", dependsOn: [] }, DEFAULT_CONFIG);
 
@@ -533,7 +511,7 @@ describe("adoptJob", () => {
     expect(queued.state).toBe("queued");
     expect(queued.nextRun).toMatchObject({ kind: "followup", startSha: headSha });
 
-    launch(ctx, job.key, DEFAULT_CONFIG);
+    launch(ctx, job.key, DEFAULT_CONFIG, () => {});
     await ctx.launches.drain();
 
     expect(started).toHaveLength(1);
@@ -560,7 +538,7 @@ describe("adoptJob", () => {
     const request = { repo, target: "#42", dependsOn: [] };
 
     const alone = await adoptJob(
-      makeContext({ viewPr: async () => pr, threads: [other] }),
+      makeDeps({ viewPr: async () => pr, threads: [other] }),
       request,
       DEFAULT_CONFIG,
     );
@@ -570,7 +548,7 @@ describe("adoptJob", () => {
     updateJob(db, listJobs(db)[0]!.key, { state: "cancelled" });
 
     const both = await adoptJob(
-      makeContext({ viewPr: async () => pr, threads: [other, own] }),
+      makeDeps({ viewPr: async () => pr, threads: [other, own] }),
       {
         ...request,
         id: "oauth-again",
@@ -596,37 +574,57 @@ describe("adoptJob", () => {
       worktreePath: wt,
       linkedPullRequestUrl: pr.url,
     });
-    const ctx = makeContext({ viewPr: async () => pr, threads: [baseThread] });
+    const ctx = makeDeps({ viewPr: async () => pr, threads: [baseThread] });
 
     await adoptJob(ctx, { repo, target: "#42", dependsOn: [] }, DEFAULT_CONFIG);
 
     const job = listJobs(db)[0]!;
 
     // A thread reporting the main repo as worktreePath must never overwrite job.worktreePath.
-    await applyThread(ctx, job.key, { ...baseThread, worktreePath: repo });
+    await applyThread(ctx, job.key, { ...baseThread, worktreePath: repo }, noRefresh);
     expect(getJob(db, job.key)?.worktreePath).toBe(wt);
 
     // Manual turn starts (done -> running) and finishes cleanly (running -> done) with no prior runs.
-    await applyThread(ctx, job.key, { ...baseThread, status: "running", activeRunId: "run:2" });
+    await applyThread(
+      ctx,
+      job.key,
+      { ...baseThread, status: "running", activeRunId: "run:2" },
+      noRefresh,
+    );
     expect(getJob(db, job.key)?.state).toBe("running");
 
-    await applyThread(ctx, job.key, {
-      ...baseThread,
-      status: "completed",
-      activeRunId: null,
-      latestRunId: "run:2",
-    });
+    await applyThread(
+      ctx,
+      job.key,
+      {
+        ...baseThread,
+        status: "completed",
+        activeRunId: null,
+        latestRunId: "run:2",
+      },
+      noRefresh,
+    );
     expect(getJob(db, job.key)?.state).toBe("done");
 
     // Manual turn that errors transitions running -> failed instead of hanging in running.
-    await applyThread(ctx, job.key, { ...baseThread, status: "running", activeRunId: "run:3" });
-    await applyThread(ctx, job.key, {
-      ...baseThread,
-      status: "failed",
-      activeRunId: null,
-      latestRunId: "run:3",
-      error: "boom",
-    });
+    await applyThread(
+      ctx,
+      job.key,
+      { ...baseThread, status: "running", activeRunId: "run:3" },
+      noRefresh,
+    );
+    await applyThread(
+      ctx,
+      job.key,
+      {
+        ...baseThread,
+        status: "failed",
+        activeRunId: null,
+        latestRunId: "run:3",
+        error: "boom",
+      },
+      noRefresh,
+    );
     expect(getJob(db, job.key)?.state).toBe("failed");
   });
 });

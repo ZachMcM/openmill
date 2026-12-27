@@ -12,7 +12,7 @@ import {
 import { getJob, latestRun, listJobs, updateJob, type Job, type RestackRecord } from "@openmill/db";
 import type { DiscoveredPr } from "../github/discover.ts";
 import { runnerLabel } from "../runner/types.ts";
-import type { MillContext } from "./context.ts";
+import type { MillDeps } from "./context.ts";
 import { endRun, finish, removeWorktreeIfSafe, sessionGone, transition } from "./lifecycle.ts";
 import { savePrTitle } from "./pr-title.ts";
 
@@ -23,7 +23,7 @@ const PR_STATE_EVENTS: ReadonlyArray<[PrEvent, JobState]> = [
 ];
 
 export function applyPrEvents(
-  ctx: MillContext,
+  ctx: MillDeps,
   key: number,
   events: PrEvent[],
   observation: PrObservation,
@@ -47,7 +47,7 @@ export function applyPrEvents(
   }
 }
 
-export function applyMergeable(ctx: MillContext, key: number, mergeable: boolean | null): void {
+export function applyMergeable(ctx: MillDeps, key: number, mergeable: boolean | null): void {
   const job = getJob(ctx.db, key);
 
   if (job && conflictDecision(ctx, job, mergeable) === "clear") {
@@ -56,7 +56,7 @@ export function applyMergeable(ctx: MillContext, key: number, mergeable: boolean
 }
 
 export function conflictDecision(
-  ctx: MillContext,
+  ctx: MillDeps,
   job: Job,
   mergeable: boolean | null,
 ): ConflictDecision {
@@ -81,7 +81,7 @@ const RESTACK_RUN_STATES: readonly JobState[] = [
   "awaiting_push",
 ];
 
-function parentRestacking(ctx: MillContext, job: Job): boolean {
+function parentRestacking(ctx: MillDeps, job: Job): boolean {
   const parent = listJobs(ctx.db).find(
     (other) =>
       other.repoPath === job.repoPath &&
@@ -97,7 +97,7 @@ function parentRestacking(ctx: MillContext, job: Job): boolean {
   );
 }
 
-export async function adoptPr(ctx: MillContext, job: Job, pr: DiscoveredPr): Promise<boolean> {
+export async function adoptPr(ctx: MillDeps, job: Job, pr: DiscoveredPr): Promise<boolean> {
   if (pr.state === "OPEN") {
     const run = latestRun(ctx.db, job.key);
 
@@ -139,7 +139,7 @@ export async function adoptPr(ctx: MillContext, job: Job, pr: DiscoveredPr): Pro
 }
 
 async function prEnded(
-  ctx: MillContext,
+  ctx: MillDeps,
   job: Job,
   state: JobState,
   headSha: string | undefined,
@@ -160,11 +160,11 @@ async function prEnded(
   }
 
   if (live) {
-    ctx.schedule();
+    ctx.onSchedule();
   }
 }
 
-export function markDependents(ctx: MillContext, parent: Job, restack: RestackRecord): void {
+export function markDependents(ctx: MillDeps, parent: Job, restack: RestackRecord): void {
   for (const job of listJobs(ctx.db)) {
     if (!stackedOn(job, parent)) {
       continue;
@@ -184,7 +184,7 @@ export function markDependents(ctx: MillContext, parent: Job, restack: RestackRe
 }
 
 async function cleanUpMerged(
-  ctx: MillContext,
+  ctx: MillDeps,
   job: Job,
   live: boolean,
   headSha: string | undefined,

@@ -7,14 +7,14 @@ import {
   type PrunedJob,
 } from "@openmill/core";
 import { deleteJobs, getJob, listDependencies, listJobs, type Job } from "@openmill/db";
-import type { MillContext } from "./context.ts";
+import type { MillDeps } from "./context.ts";
 import type { FollowupRunner } from "./followups.ts";
 import { removeWorktreeIfSafe } from "./lifecycle.ts";
 
 const CLEANED_STATES: readonly JobState[] = ["closed", "cancelled"];
 
 export async function pruneJobs(
-  ctx: MillContext,
+  ctx: MillDeps,
   followups: Pick<FollowupRunner, "forget">,
   filter: PruneFilter,
   dryRun: boolean,
@@ -60,7 +60,7 @@ export async function pruneJobs(
   }
 
   result.pruned = stillFinished.map(pruned);
-  ctx.emitChange();
+  ctx.onChange();
 
   return result;
 }

@@ -30,7 +30,7 @@ import {
 import { ApiError } from "../http/validate.ts";
 import { liveThread, runnerFor, runnerLabel } from "../runner/types.ts";
 import { gitRoot } from "../sys/git.ts";
-import { sessionRef, type MillContext } from "./context.ts";
+import { sessionRef, type MillDeps } from "./context.ts";
 import { endRun, findPr, sessionGone, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
 import { APPROVED_MESSAGE, graphFor, saveReplacement } from "./session.ts";
@@ -145,7 +145,7 @@ export function showJob(db: Queryable, job: Job): JobDetail {
   };
 }
 
-export async function openJob(ctx: MillContext, requested: Job): Promise<OpenResult> {
+export async function openJob(ctx: MillDeps, requested: Job): Promise<OpenResult> {
   const { key } = requested;
 
   requireThread(ctx, requested);
@@ -177,7 +177,7 @@ export async function openJob(ctx: MillContext, requested: Job): Promise<OpenRes
   });
 }
 
-function requireThread(ctx: MillContext, job: Job): string {
+function requireThread(ctx: MillDeps, job: Job): string {
   if (!job.threadId) {
     throw new ApiError(409, `${job.id} has no ${runnerLabel(ctx.runners, job)} thread yet`);
   }
@@ -186,7 +186,7 @@ function requireThread(ctx: MillContext, job: Job): string {
 }
 
 // add --force, prune and a merged PR all drop the session a job had.
-function ownsSession(ctx: MillContext, { key, threadId, state }: Job): boolean {
+function ownsSession(ctx: MillDeps, { key, threadId, state }: Job): boolean {
   const current = getJob(ctx.db, key);
 
   return (
@@ -195,7 +195,7 @@ function ownsSession(ctx: MillContext, { key, threadId, state }: Job): boolean {
   );
 }
 
-export async function cancelJob(ctx: MillContext, job: Job): Promise<CancelResult> {
+export async function cancelJob(ctx: MillDeps, job: Job): Promise<CancelResult> {
   if (!canTransition(job.state as JobState, "cancelled")) {
     throw new ApiError(409, `${job.id} is ${job.state} and can't be cancelled`);
   }
@@ -218,7 +218,7 @@ export async function cancelJob(ctx: MillContext, job: Job): Promise<CancelResul
 
   const interrupted = lookup !== "gone" && (await interruptSession(ctx, job, run));
 
-  ctx.schedule();
+  ctx.onSchedule();
 
   return {
     state: "cancelled",
@@ -230,11 +230,7 @@ export async function cancelJob(ctx: MillContext, job: Job): Promise<CancelResul
   };
 }
 
-async function interruptSession(
-  ctx: MillContext,
-  job: Job,
-  run: Run | undefined,
-): Promise<boolean> {
+async function interruptSession(ctx: MillDeps, job: Job, run: Run | undefined): Promise<boolean> {
   const runner = ctx.runners[job.runner];
 
   if (!job.threadId || !runner?.interrupt) {
@@ -252,11 +248,11 @@ async function interruptSession(
   }
 }
 
-export async function requeueJob(ctx: MillContext, job: Job): Promise<JobState> {
+export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
   const { db } = ctx;
 
   if ((await detectHandFinished(ctx, [job])).has(job.key)) {
-    ctx.schedule();
+    ctx.onSchedule();
 
     return getJob(db, job.key)?.state as JobState;
   }
@@ -287,7 +283,7 @@ export async function requeueJob(ctx: MillContext, job: Job): Promise<JobState> 
       to: "done",
       fields: { blockedReason: null },
     });
-    ctx.schedule();
+    ctx.onSchedule();
 
     return "done";
   }
@@ -303,7 +299,7 @@ export async function requeueJob(ctx: MillContext, job: Job): Promise<JobState> 
     to: "queued",
     fields: { blockedReason: null, nextRun },
   });
-  ctx.schedule();
+  ctx.onSchedule();
 
   return "queued";
 }
@@ -312,7 +308,7 @@ export function awaitsHandOff(job: Job): boolean {
   return job.prUrl === null && HAND_OFF_STATES.includes(job.state as JobState);
 }
 
-export async function detectHandFinished(ctx: MillContext, jobs: Job[]): Promise<Set<number>> {
+export async function detectHandFinished(ctx: MillDeps, jobs: Job[]): Promise<Set<number>> {
   const candidates = jobs.filter(awaitsHandOff);
   const found = await Promise.all(candidates.map((job) => findPr(ctx, job)));
   const moved = new Set<number>();

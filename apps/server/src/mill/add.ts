@@ -27,7 +27,7 @@ import {
 } from "@openmill/db";
 import { ApiError } from "../http/validate.ts";
 import { gitRoot, listJobBranchIds } from "../sys/git.ts";
-import type { MillContext } from "./context.ts";
+import type { MillDeps } from "./context.ts";
 import {
   derivedBase,
   jobsById,
@@ -67,7 +67,7 @@ interface RepoBatchPlan {
 }
 
 export async function addJob(
-  ctx: MillContext,
+  ctx: MillDeps,
   request: AddRequest,
   config: Config,
 ): Promise<AddResult> {
@@ -86,7 +86,7 @@ export async function addJob(
 }
 
 export async function addBatch(
-  ctx: MillContext,
+  ctx: MillDeps,
   request: AddBatchRequest,
   config: Config,
 ): Promise<AddBatchResult> {
@@ -94,7 +94,7 @@ export async function addBatch(
 }
 
 async function addJobs(
-  ctx: MillContext,
+  ctx: MillDeps,
   { jobs: requests, rexBlock }: AddBatchRequest,
   formatError: JobErrorFormatter,
   config: Config,
@@ -224,7 +224,7 @@ async function addJobs(
       }));
   });
 
-  ctx.schedule();
+  ctx.onSchedule();
 
   return results;
 }
@@ -322,7 +322,7 @@ async function normalizeRequests(
 }
 
 function planRepoBatch(
-  ctx: MillContext,
+  ctx: MillDeps,
   tx: Queryable,
   repoPath: string,
   items: readonly NormalizedRequest[],

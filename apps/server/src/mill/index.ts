@@ -28,7 +28,7 @@ import { createNotify } from "../notifier/index.ts";
 import { ThreadWatcher } from "../runner/thread-watcher.ts";
 import { runnerLabel, unavailableRunnerReason, type Runners } from "../runner/types.ts";
 import type { ConfigReader } from "../sys/config-store.ts";
-import { createEventBus, type EventBus } from "../sys/events.ts";
+import type { EventBus } from "../sys/events.ts";
 import {
   awaitsHandOff,
   cancelJob,
@@ -42,7 +42,8 @@ import {
 import { addBatch, addJob } from "./add.ts";
 import { suggestJobId } from "./job-id.ts";
 import { adoptJob } from "./adopt.ts";
-import type { MillContext } from "./context.ts";
+import type { MillDeps } from "./context.ts";
+import type { RefreshPr } from "./finish-run.ts";
 import { createFollowupRunner, type FollowupRunner } from "./followups.ts";
 import { createLaunchTracker } from "./launches.ts";
 import { fail } from "./lifecycle.ts";
@@ -61,45 +62,45 @@ export interface MillOptions {
   config: ConfigReader;
   runners: Runners;
   github: GitHub;
+  events: EventBus;
   log?: (message: string) => void;
   debug?: (message: string) => void;
 }
 
 export class Mill {
-  private readonly ctx: MillContext;
+  private readonly ctx: MillDeps;
   private readonly config: ConfigReader;
   private readonly followups: FollowupRunner;
   private readonly watcher: PrWatcher;
   private readonly threads: ThreadWatcher;
-  private readonly events: EventBus;
   private readonly handOffCheckedAt = new Map<number, number>();
   private handOffTimer: NodeJS.Timeout | undefined;
   private handOffCheck: Promise<void> | undefined;
   private closed = false;
 
-  constructor({ config, log = () => {}, debug = () => {}, ...options }: MillOptions) {
+  constructor({ config, log = () => {}, debug = () => {}, events, ...options }: MillOptions) {
     this.config = config;
-    this.events = createEventBus(log);
     this.ctx = {
       ...options,
       log,
       debug,
       notifier: createNotify({ config, log, notifierApp: options.paths.notifierApp, iconPath }),
       launches: createLaunchTracker(),
-      schedule: () => this.schedule(),
-      emitChange: () => this.events.emit(),
-      refresh: (job) => this.watcher.refresh(job),
-      wakeThreads: () => this.threads.wake(),
+      onChange: () => events.emit(),
+      onSchedule: () => this.schedule(),
     };
+
+    const refreshPr: RefreshPr = (job) => this.watcher.refresh(job);
+
     this.followups = createFollowupRunner(this.ctx, config);
     this.threads = new ThreadWatcher({
       db: options.db,
       runners: options.runners,
       onThread: async (job, thread) => {
         if (thread === "gone") {
-          await applyGoneSession(this.ctx, job.key, job.threadId);
+          await applyGoneSession(this.ctx, job.key, job.threadId, refreshPr);
         } else {
-          await applyThread(this.ctx, job.key, thread);
+          await applyThread(this.ctx, job.key, thread, refreshPr);
         }
 
         // Waking the thread watcher from its own check would make it check forever.
@@ -112,8 +113,8 @@ export class Mill {
       db: options.db,
       github: options.github,
       config,
-      onChange: (job, events, observation) => {
-        applyPrEvents(this.ctx, job.key, events, observation);
+      onChange: (job, prEvents, observation) => {
+        applyPrEvents(this.ctx, job.key, prEvents, observation);
         this.schedule();
       },
       onTitle: (job, title) => savePrTitle(this.ctx, job, title),
@@ -185,10 +186,6 @@ export class Mill {
     return result;
   }
 
-  subscribe(listener: () => void): () => void {
-    return this.events.subscribe(listener);
-  }
-
   status(): { pid: number; running: number; queued: number } {
     const jobs = listJobs(this.ctx.db);
 
@@ -246,13 +243,13 @@ export class Mill {
     }
 
     for (const key of starts) {
-      launch(this.ctx, key, config);
+      launch(this.ctx, key, config, () => this.threads.wake());
     }
 
     this.followups.run();
     this.watcher.wake();
     this.scheduleHandOffCheck(jobs);
-    this.events.emit();
+    this.ctx.onChange();
   }
 
   private scheduleHandOffCheck(jobs: Job[]): void {

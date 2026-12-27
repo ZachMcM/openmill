@@ -4,11 +4,12 @@ import {
   triggerCleared,
   type BranchState,
   type FollowupOutcome,
+  type PrObservation,
 } from "@openmill/core";
 import { getJob, updateRun, type Job, type Run } from "@openmill/db";
 import { runnerLabel, type ThreadState } from "../runner/types.ts";
 import { branchState, git, withRepoLock } from "../sys/git.ts";
-import type { MillContext } from "./context.ts";
+import type { MillDeps } from "./context.ts";
 import { completeFollowup } from "./followups.ts";
 import { awaitPush, endRun, fail, findPr, inEditTurn, notify, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
@@ -21,15 +22,18 @@ const FAILED_STATUSES = ["error", "failed"];
 
 const EXITED_REASON = "the agent exited";
 
+export type RefreshPr = (job: Job) => Promise<PrObservation | undefined>;
+
 export function interactiveReadyReason(runner: string): string {
   return `interactive session ready in ${runner}`;
 }
 
 export async function finishRun(
-  ctx: MillContext,
+  ctx: MillDeps,
   job: Job,
   run: Run | undefined,
   thread: ThreadState | "gone",
+  refreshPr: RefreshPr,
 ): Promise<void> {
   if (thread !== "gone" && (thread.error || FAILED_STATUSES.includes(thread.status))) {
     fail(
@@ -95,7 +99,8 @@ export async function finishRun(
   );
 
   const finished =
-    outcome === "done" || (outcome === "needs_input" && (await nothingToFix(ctx, job, run)));
+    outcome === "done" ||
+    (outcome === "needs_input" && (await nothingToFix(ctx, job, run, refreshPr)));
 
   if (!onSameSession(ctx, job)) {
     return;
@@ -111,7 +116,7 @@ export async function finishRun(
   }
 }
 
-async function exitReason(ctx: MillContext, job: Job, run: Run | undefined): Promise<string> {
+async function exitReason(ctx: MillDeps, job: Job, run: Run | undefined): Promise<string> {
   const reason =
     job.threadId === null
       ? undefined
@@ -127,18 +132,18 @@ async function exitReason(ctx: MillContext, job: Job, run: Run | undefined): Pro
 }
 
 // A thread can link PRs from other branches, so only a PR found by the job's branch is adopted.
-export async function adoptBranchPr(ctx: MillContext, job: Job): Promise<boolean> {
+export async function adoptBranchPr(ctx: MillDeps, job: Job): Promise<boolean> {
   const pr = await findPr(ctx, job);
 
   return pr !== undefined && onSameSession(ctx, job) && (await adoptPr(ctx, job, pr));
 }
 
 // add --force can drop the session and re-queue the job while a check awaits git or GitHub.
-function onSameSession(ctx: MillContext, job: Job): boolean {
+function onSameSession(ctx: MillDeps, job: Job): boolean {
   return getJob(ctx.db, job.key)?.threadId === job.threadId;
 }
 
-function pauseForInput(ctx: MillContext, job: Job, run: Run | undefined, reason: string): boolean {
+function pauseForInput(ctx: MillDeps, job: Job, run: Run | undefined, reason: string): boolean {
   if (
     !transition(ctx, job.key, {
       from: ["running"],
@@ -156,19 +161,14 @@ function pauseForInput(ctx: MillContext, job: Job, run: Run | undefined, reason:
   return true;
 }
 
-export function waitForInput(
-  ctx: MillContext,
-  job: Job,
-  run: Run | undefined,
-  reason: string,
-): void {
+export function waitForInput(ctx: MillDeps, job: Job, run: Run | undefined, reason: string): void {
   if (pauseForInput(ctx, job, run, reason)) {
     notify(ctx, job.key, "running", "needs_input", reason);
   }
 }
 
 async function readOutcome<T extends string>(
-  ctx: MillContext,
+  ctx: MillDeps,
   job: Job,
   run: Run | undefined,
   decide: (branch: BranchState) => T | "needs_input",
@@ -186,13 +186,18 @@ async function readOutcome<T extends string>(
   }
 }
 
-async function nothingToFix(ctx: MillContext, job: Job, run: Run): Promise<boolean> {
+async function nothingToFix(
+  ctx: MillDeps,
+  job: Job,
+  run: Run,
+  refreshPr: RefreshPr,
+): Promise<boolean> {
   if (!run.trigger) {
     return false;
   }
 
   try {
-    const observation = await ctx.refresh(job);
+    const observation = await refreshPr(job);
 
     return observation !== undefined && triggerCleared(run.trigger, observation);
   } catch (error) {

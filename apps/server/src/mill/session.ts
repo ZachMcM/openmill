@@ -26,7 +26,7 @@ import {
 } from "@openmill/db";
 import { fetchDefaultBranch, git, remoteBranchExists, samePath, withRepoLock } from "../sys/git.ts";
 import { runnerFor, runnerLabel, type SessionReplacement } from "../runner/types.ts";
-import { sessionRef, type MillContext } from "./context.ts";
+import { sessionRef, type MillDeps } from "./context.ts";
 import { fail, send, transition } from "./lifecycle.ts";
 import { interactiveReadyReason } from "./finish-run.ts";
 
@@ -36,7 +36,12 @@ export const APPROVED_MESSAGE =
 export const RESUMED_MESSAGE =
   "openmill restarted this job. Check where you left off and continue until the work is done.";
 
-export function launch(ctx: MillContext, key: number, config: Config): void {
+export function launch(
+  ctx: MillDeps,
+  key: number,
+  config: Config,
+  onThreadStarted: () => void,
+): void {
   const job = transition(ctx, key, {
     from: ["queued"],
     to: "running",
@@ -66,22 +71,23 @@ export function launch(ctx: MillContext, key: number, config: Config): void {
   void ctx.launches.track(key, async () => {
     try {
       // An open that was already running may have replaced the job's session.
-      await startRun(ctx, getJob(ctx.db, key) ?? job, run, message, config);
+      await startRun(ctx, getJob(ctx.db, key) ?? job, run, message, config, onThreadStarted);
     } catch (error) {
       if (latestRun(ctx.db, key)?.id === run.id) {
         fail(ctx, key, getRun(ctx.db, run.id), (error as Error).message ?? String(error));
-        ctx.schedule();
+        ctx.onSchedule();
       }
     }
   });
 }
 
 async function startRun(
-  ctx: MillContext,
+  ctx: MillDeps,
   job: Job,
   run: Run,
   message: string | undefined,
   config: Config,
+  onThreadStarted: () => void,
 ): Promise<void> {
   const isCurrentRun = () =>
     getJob(ctx.db, job.key)?.state === "running" && latestRun(ctx.db, job.key)?.id === run.id;
@@ -194,7 +200,7 @@ async function startRun(
 
     if (!ownsJob || current.state !== "running") {
       if (ownsJob && current.threadId === null) {
-        ctx.emitChange();
+        ctx.onChange();
       }
 
       return;
@@ -205,13 +211,13 @@ async function startRun(
     }
   }
 
-  ctx.emitChange();
-  ctx.wakeThreads();
+  ctx.onChange();
+  onThreadStarted();
 }
 
 // Only applies while the job is still on the session the runner replaced.
 export function saveReplacement(
-  ctx: MillContext,
+  ctx: MillDeps,
   key: number,
   replacedThreadId: string,
   { threadId, agentSessionId }: SessionReplacement,
@@ -232,7 +238,7 @@ export function saveReplacement(
     updateRun(ctx.db, run.id, { threadId });
   }
 
-  ctx.emitChange();
+  ctx.onChange();
 }
 
 function promptTarget(job: Job): PromptTarget | undefined {
@@ -259,7 +265,7 @@ function promptTarget(job: Job): PromptTarget | undefined {
 }
 
 function buildPrompt(
-  ctx: MillContext,
+  ctx: MillDeps,
   job: Job,
   run: Run,
   prBaseBranch: string,
@@ -332,7 +338,7 @@ export function liveStackParent(
 }
 
 async function branchBase(
-  ctx: MillContext,
+  ctx: MillDeps,
   job: Job,
   config: Config,
 ): Promise<{ baseBranch: string; prBaseBranch: string }> {

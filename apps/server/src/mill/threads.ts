@@ -11,8 +11,8 @@ import {
 } from "@openmill/db";
 import { runnerLabel, type ThreadState } from "../runner/types.ts";
 import { branchState, samePath } from "../sys/git.ts";
-import type { MillContext } from "./context.ts";
-import { adoptBranchPr, finishRun, waitForInput } from "./finish-run.ts";
+import type { MillDeps } from "./context.ts";
+import { adoptBranchPr, finishRun, waitForInput, type RefreshPr } from "./finish-run.ts";
 import { completeFollowup } from "./followups.ts";
 import {
   endRun,
@@ -27,9 +27,10 @@ import { busy, hasNewerTurn, statusFields, syncRun, turnStatus } from "./turns.t
 const NEVER_STARTED_REASON = "the agent never started working on its prompt";
 
 export async function applyThread(
-  ctx: MillContext,
+  ctx: MillDeps,
   key: number,
   thread: ThreadState,
+  refreshPr: RefreshPr,
 ): Promise<void> {
   const stored = getJob(ctx.db, key);
 
@@ -43,12 +44,12 @@ export async function applyThread(
   switch (job.state) {
     case "running":
       if (run || job.prUrl !== null) {
-        await onRunning(ctx, job, run, thread);
+        await onRunning(ctx, job, run, thread, refreshPr);
       }
 
       return;
     case "needs_input":
-      await onNeedsInput(ctx, job, run, thread);
+      await onNeedsInput(ctx, job, run, thread, refreshPr);
 
       return;
     case "awaiting_push":
@@ -58,7 +59,7 @@ export async function applyThread(
 
       return;
     case "failed":
-      await onFailed(ctx, job, run, thread);
+      await onFailed(ctx, job, run, thread, refreshPr);
 
       return;
     case "done":
@@ -77,9 +78,10 @@ export async function applyThread(
 }
 
 export async function applyGoneSession(
-  ctx: MillContext,
+  ctx: MillDeps,
   key: number,
   threadId: string,
+  refreshPr: RefreshPr,
 ): Promise<void> {
   const job = getJob(ctx.db, key);
 
@@ -91,7 +93,7 @@ export async function applyGoneSession(
 
   switch (job.state) {
     case "running":
-      await finishRun(ctx, job, run, "gone");
+      await finishRun(ctx, job, run, "gone", refreshPr);
 
       return;
     case "awaiting_push":
@@ -119,11 +121,11 @@ export async function applyGoneSession(
   }
 }
 
-function leaveOpenSession(ctx: MillContext, key: number): void {
+function leaveOpenSession(ctx: MillDeps, key: number): void {
   transition(ctx, key, { from: ["needs_input"], to: "done", fields: { blockedReason: null } });
 }
 
-function syncThread(ctx: MillContext, job: Job, thread: ThreadState): Job {
+function syncThread(ctx: MillDeps, job: Job, thread: ThreadState): Job {
   const fields: Partial<NewJob> = {};
 
   if (thread.link && thread.link !== job.threadLink) {
@@ -143,16 +145,17 @@ function syncThread(ctx: MillContext, job: Job, thread: ThreadState): Job {
   }
 
   updateJob(ctx.db, job.key, fields);
-  ctx.emitChange();
+  ctx.onChange();
 
   return { ...job, ...fields };
 }
 
 async function onRunning(
-  ctx: MillContext,
+  ctx: MillDeps,
   job: Job,
   run: Run | undefined,
   thread: ThreadState,
+  refreshPr: RefreshPr,
 ): Promise<void> {
   if (thread.statusUpdatedAt !== undefined && ctx.launches.isLaunching(job.key)) {
     return;
@@ -182,12 +185,12 @@ async function onRunning(
 
       return;
     case "settled":
-      await finishRun(ctx, job, run ? syncRun(ctx.db, run, thread) : undefined, thread);
+      await finishRun(ctx, job, run ? syncRun(ctx.db, run, thread) : undefined, thread, refreshPr);
   }
 }
 
 async function onAwaitingPush(
-  ctx: MillContext,
+  ctx: MillDeps,
   job: Job,
   run: Run,
   thread: ThreadState,
@@ -200,7 +203,7 @@ async function onAwaitingPush(
 }
 
 async function completeIfPushed(
-  ctx: MillContext,
+  ctx: MillDeps,
   job: Job,
   run: Run,
   thread?: ThreadState,
@@ -231,10 +234,11 @@ async function completeIfPushed(
 }
 
 async function onFailed(
-  ctx: MillContext,
+  ctx: MillDeps,
   job: Job,
   run: Run | undefined,
   thread: ThreadState,
+  refreshPr: RefreshPr,
 ): Promise<void> {
   if (!busy(thread) && !(run && hasNewerTurn(run, thread))) {
     if (!job.prUrl) {
@@ -283,15 +287,16 @@ async function onFailed(
   }
 
   if (!threadBusy(thread)) {
-    await finishRun(ctx, { ...job, state: "running" }, resumed, thread);
+    await finishRun(ctx, { ...job, state: "running" }, resumed, thread, refreshPr);
   }
 }
 
 async function onNeedsInput(
-  ctx: MillContext,
+  ctx: MillDeps,
   job: Job,
   run: Run | undefined,
   thread: ThreadState,
+  refreshPr: RefreshPr,
 ): Promise<void> {
   if (isSessionOpenReason(job.blockedReason)) {
     if (!busy(thread) && thread.pendingRequestCount === 0) {
@@ -344,7 +349,7 @@ async function onNeedsInput(
     updateRun(ctx.db, run.id, fields);
 
     if (transition(ctx, job.key, { from: ["needs_input"], to: "running" })) {
-      await finishRun(ctx, { ...job, state: "running" }, updated, thread);
+      await finishRun(ctx, { ...job, state: "running" }, updated, thread, refreshPr);
     }
 
     return;

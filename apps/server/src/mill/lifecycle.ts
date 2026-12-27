@@ -18,7 +18,7 @@ import type { DiscoveredPr } from "../github/discover.ts";
 import { notificationPayload } from "../notifier/index.ts";
 import { liveThread, runnerFor, runnerLabel, type ThreadState } from "../runner/types.ts";
 import { removalRisk, removeWorktree, withRepoLock } from "../sys/git.ts";
-import type { MillContext } from "./context.ts";
+import type { MillDeps } from "./context.ts";
 
 export const SESSION_OPEN_REASON =
   "someone is still using the job's session; follow-ups start when it settles";
@@ -38,7 +38,7 @@ interface Transition {
 }
 
 export function transition(
-  ctx: MillContext,
+  ctx: MillDeps,
   key: number,
   { from, to, fields = {} }: Transition,
 ): Job | undefined {
@@ -50,7 +50,7 @@ export function transition(
   }
 
   updateJob(ctx.db, key, { ...fields, state: to });
-  ctx.emitChange();
+  ctx.onChange();
 
   return job;
 }
@@ -69,7 +69,7 @@ export function inEditTurn(job: Job, run: Run | undefined): boolean {
   );
 }
 
-export function finish(ctx: MillContext, key: number, prUrl: string): boolean {
+export function finish(ctx: MillDeps, key: number, prUrl: string): boolean {
   const previous = transition(ctx, key, { to: "done", fields: { prUrl, blockedReason: null } });
 
   if (previous && previous.prUrl === null) {
@@ -79,7 +79,7 @@ export function finish(ctx: MillContext, key: number, prUrl: string): boolean {
   return previous !== undefined;
 }
 
-export function fail(ctx: MillContext, key: number, run: Run | undefined, reason: string): void {
+export function fail(ctx: MillDeps, key: number, run: Run | undefined, reason: string): void {
   const job = getJob(ctx.db, key);
 
   if (!job || !SESSION_STATES.includes(job.state as JobState)) {
@@ -101,7 +101,7 @@ export function fail(ctx: MillContext, key: number, run: Run | undefined, reason
   }
 }
 
-export function needsInput(ctx: MillContext, key: number, reason: string, exhausted = false): void {
+export function needsInput(ctx: MillDeps, key: number, reason: string, exhausted = false): void {
   if (
     transition(ctx, key, { from: ["done"], to: "needs_input", fields: { blockedReason: reason } })
   ) {
@@ -109,17 +109,17 @@ export function needsInput(ctx: MillContext, key: number, reason: string, exhaus
   }
 }
 
-export function awaitPush(ctx: MillContext, key: number): void {
+export function awaitPush(ctx: MillDeps, key: number): void {
   if (transition(ctx, key, { from: ["running"], to: "awaiting_push" })) {
     notify(ctx, key, "running", "awaiting_push", null);
   }
 }
 
-export function endRun(ctx: MillContext, run: Run, result: RunResultRecord): void {
+export function endRun(ctx: MillDeps, run: Run, result: RunResultRecord): void {
   updateRun(ctx.db, run.id, { endedAt: run.endedAt ?? new Date(), result });
 }
 
-export async function findPr(ctx: MillContext, job: Job): Promise<DiscoveredPr | undefined> {
+export async function findPr(ctx: MillDeps, job: Job): Promise<DiscoveredPr | undefined> {
   return ctx.github.findPr(job.repoPath, job.branchName, job.createdAt).catch((error: unknown) => {
     ctx.log(`gh pr list for ${job.id} failed: ${String(error)}`);
 
@@ -128,7 +128,7 @@ export async function findPr(ctx: MillContext, job: Job): Promise<DiscoveredPr |
 }
 
 export function notify(
-  ctx: MillContext,
+  ctx: MillDeps,
   key: number,
   from: JobState,
   to: JobState,
@@ -143,7 +143,7 @@ export function notify(
 }
 
 export function send(
-  ctx: MillContext,
+  ctx: MillDeps,
   event: NotificationEvent,
   key: number,
   reason: string | null,
@@ -170,7 +170,7 @@ export function threadBusy(thread: ThreadState): boolean {
   );
 }
 
-export async function sessionBusy(ctx: MillContext, job: Job): Promise<boolean> {
+export async function sessionBusy(ctx: MillDeps, job: Job): Promise<boolean> {
   if (!job.threadId) {
     return false;
   }
@@ -183,20 +183,20 @@ export async function sessionBusy(ctx: MillContext, job: Job): Promise<boolean> 
   return thread !== undefined && threadBusy(thread);
 }
 
-export async function sessionGone(ctx: MillContext, job: Job): Promise<boolean> {
+export async function sessionGone(ctx: MillDeps, job: Job): Promise<boolean> {
   return (
     job.threadId !== null &&
     (await ctx.runners[job.runner]?.show(job.threadId).catch(() => undefined)) === "gone"
   );
 }
 
-export async function closeSession(ctx: MillContext, job: Job): Promise<void> {
+export async function closeSession(ctx: MillDeps, job: Job): Promise<void> {
   if (job.threadId) {
     await ctx.runners[job.runner]?.close?.(job.threadId);
   }
 }
 
-export async function sessionRisk(ctx: MillContext, job: Job): Promise<string | undefined> {
+export async function sessionRisk(ctx: MillDeps, job: Job): Promise<string | undefined> {
   if (!job.threadId) {
     return undefined;
   }
@@ -216,7 +216,7 @@ export async function sessionRisk(ctx: MillContext, job: Job): Promise<string | 
 
 // Returns why the worktree and branch were kept, or undefined once they're removed.
 export async function removeWorktreeIfSafe(
-  ctx: MillContext,
+  ctx: MillDeps,
   job: Job,
   pushedSha?: string,
 ): Promise<string | undefined> {

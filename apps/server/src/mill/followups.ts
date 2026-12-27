@@ -27,7 +27,7 @@ import {
 import type { ConfigReader } from "../sys/config-store.ts";
 import { errorDetail } from "../sys/exec.ts";
 import { fastForward, fetchBranch, fetchOriginHead, git, withRepoLock } from "../sys/git.ts";
-import type { MillContext } from "./context.ts";
+import type { MillDeps } from "./context.ts";
 import {
   SESSION_OPEN_REASON,
   finish,
@@ -44,7 +44,7 @@ export interface FollowupRunner {
   close(): Promise<void>;
 }
 
-export function createFollowupRunner(ctx: MillContext, config: ConfigReader): FollowupRunner {
+export function createFollowupRunner(ctx: MillDeps, config: ConfigReader): FollowupRunner {
   const preparing = new Set<number>();
   const followups = new Set<Promise<void>>();
   const staleHeads = new Map<number, string>();
@@ -60,7 +60,7 @@ export function createFollowupRunner(ctx: MillContext, config: ConfigReader): Fo
       .finally(() => {
         preparing.delete(job.key);
         followups.delete(pending);
-        ctx.schedule();
+        ctx.onSchedule();
       });
 
     followups.add(pending);
@@ -101,7 +101,7 @@ export function createFollowupRunner(ctx: MillContext, config: ConfigReader): Fo
   };
 }
 
-export async function completeFollowup(ctx: MillContext, key: number, run: Run): Promise<void> {
+export async function completeFollowup(ctx: MillDeps, key: number, run: Run): Promise<void> {
   const restack = run.restack ?? getJob(ctx.db, key)?.restack;
 
   if (run.kind === "restack" && run.startSha && restack) {
@@ -119,19 +119,19 @@ export async function completeFollowup(ctx: MillContext, key: number, run: Run):
   finish(ctx, key, getJob(ctx.db, key)?.prUrl as string);
 }
 
-function storedMergeable(ctx: MillContext, job: Job): boolean | null {
+function storedMergeable(ctx: MillDeps, job: Job): boolean | null {
   const row = getObservation(ctx.db, job.key);
 
   return row?.prUrl === job.prUrl ? row.mergeable : null;
 }
 
-function observationOf(ctx: MillContext, job: Job): PrObservation | undefined {
+function observationOf(ctx: MillDeps, job: Job): PrObservation | undefined {
   const row = getObservation(ctx.db, job.key);
 
   return row && row.prUrl === job.prUrl ? { ...row, state: row.state as PrState } : undefined;
 }
 
-function notifyReady(ctx: MillContext, job: Job): void {
+function notifyReady(ctx: MillDeps, job: Job): void {
   const observation = observationOf(ctx, job);
 
   if (
@@ -145,7 +145,7 @@ function notifyReady(ctx: MillContext, job: Job): void {
 }
 
 function decide(
-  ctx: MillContext,
+  ctx: MillDeps,
   job: Job,
   config: Config,
   staleHeads: ReadonlyMap<number, string>,
@@ -159,12 +159,12 @@ function decide(
   });
 }
 
-function stillDone(ctx: MillContext, key: number): boolean {
+function stillDone(ctx: MillDeps, key: number): boolean {
   return getJob(ctx.db, key)?.state === "done";
 }
 
 async function prepareFollowup(
-  ctx: MillContext,
+  ctx: MillDeps,
   key: number,
   config: Config,
   staleHeads: Map<number, string>,
@@ -230,7 +230,7 @@ async function prepareFollowup(
   });
 }
 
-async function reconcile(ctx: MillContext, key: number, config: Config): Promise<void> {
+async function reconcile(ctx: MillDeps, key: number, config: Config): Promise<void> {
   const job = getJob(ctx.db, key);
   const base = job?.prBaseBranch;
 
@@ -269,7 +269,7 @@ async function reconcile(ctx: MillContext, key: number, config: Config): Promise
 }
 
 async function restackJob(
-  ctx: MillContext,
+  ctx: MillDeps,
   key: number,
   record: RestackRecord,
   config: Config,
@@ -357,7 +357,7 @@ async function restackJob(
 }
 
 async function landRestack(
-  ctx: MillContext,
+  ctx: MillDeps,
   key: number,
   before: string,
   record: RestackRecord,
@@ -384,6 +384,6 @@ async function landRestack(
   markDependents(ctx, job, { base: job.branchName, cut: before });
 }
 
-function queueRun(ctx: MillContext, key: number, nextRun: NextRunRecord): void {
+function queueRun(ctx: MillDeps, key: number, nextRun: NextRunRecord): void {
   transition(ctx, key, { from: ["done"], to: "queued", fields: { nextRun } });
 }
