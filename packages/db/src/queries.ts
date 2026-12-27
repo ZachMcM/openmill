@@ -164,7 +164,7 @@ export function deleteJobs(db: Queryable, keys: number[]): void {
 
 export function listDependencies(db: Queryable): Array<[number, number]> {
   return db.$client
-    .prepare("SELECT jobKey, dependsOnKey FROM job_dependencies")
+    .prepare("SELECT jobKey, dependsOnKey FROM job_dependencies ORDER BY jobKey, dependsOnKey")
     .all()
     .map((edge) => [Number(edge.jobKey), Number(edge.dependsOnKey)]);
 }

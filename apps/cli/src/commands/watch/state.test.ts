@@ -1,12 +1,14 @@
-import type { JobSummary } from "@openmill/core";
+import { isJobRow, jobTree, type JobSummary, type TreeRow } from "@openmill/core";
 import { describe, expect, it } from "vitest";
 import {
+  fitFrame,
   initialWatchState,
   jobKey,
   moveSelection,
   parseKeys,
   selectedJob,
   syncWatchState,
+  toggleDetail,
   unavailableReason,
   visibleWindow,
 } from "./state.ts";
@@ -21,9 +23,15 @@ function makeJob(overrides: Partial<JobSummary> = {}): JobSummary {
     threadId: "thr_1",
     threadLink: "t3://thread/thr_1",
     prUrl: "https://github.com/org/app/pull/1",
+    dependsOn: [],
+    parentId: null,
     updatedAt: 1_700_000_000_000,
     ...overrides,
   };
+}
+
+function rows(count: number): TreeRow[] {
+  return jobTree(Array.from({ length: count }, (_, index) => makeJob({ id: `eng-${index}` })));
 }
 
 describe("parseKeys", () => {
@@ -34,9 +42,10 @@ describe("parseKeys", () => {
       { kind: "move", delta: -1 },
       { kind: "move", delta: 1 },
     ]);
-    expect(parseKeys("jkoprc")).toEqual([
+    expect(parseKeys("jkioprc")).toEqual([
       { kind: "move", delta: 1 },
       { kind: "move", delta: -1 },
+      { kind: "details" },
       { kind: "action", action: "open-thread" },
       { kind: "action", action: "open-pr" },
       { kind: "action", action: "requeue" },
@@ -55,10 +64,10 @@ describe("parseKeys", () => {
     expect(parseKeys("yYnN\r\nq\x03")).toEqual([
       { kind: "confirm" },
       { kind: "confirm" },
-      { kind: "dismiss" },
-      { kind: "dismiss" },
-      { kind: "dismiss" },
-      { kind: "dismiss" },
+      { kind: "deny" },
+      { kind: "deny" },
+      { kind: "enter" },
+      { kind: "enter" },
       { kind: "quit" },
       { kind: "quit" },
     ]);
@@ -124,18 +133,111 @@ describe("syncWatchState", () => {
   });
 });
 
+describe("tree-order selection", () => {
+  it("moves through jobs in the order the tree shows them, across repos", () => {
+    const listed = [
+      makeJob({ id: "a", repo: "/repos/a" }),
+      makeJob({ id: "x", repo: "/repos/b" }),
+      makeJob({ id: "b", repo: "/repos/a" }),
+      makeJob({ id: "a-child", repo: "/repos/a", dependsOn: ["a"], parentId: "a" }),
+    ];
+    const jobs = jobTree(listed)
+      .filter(isJobRow)
+      .map((row) => row.job);
+    let state = syncWatchState(initialWatchState(), jobs);
+    const visited = [selectedJob(state, jobs)?.id];
+
+    for (let i = 0; i < 4; i += 1) {
+      state = moveSelection(state, jobs, 1);
+      visited.push(selectedJob(state, jobs)?.id);
+    }
+
+    expect(visited).toEqual(["a", "a-child", "b", "x", "x"]);
+  });
+});
+
+describe("toggleDetail", () => {
+  const jobs = [makeJob({ id: "eng-1" }), makeJob({ id: "eng-2" })];
+
+  it("opens and closes, and stays open while the selection moves", () => {
+    const open = toggleDetail(syncWatchState(initialWatchState(), jobs));
+
+    expect(open.detailOpen).toBe(true);
+    expect(moveSelection(open, jobs, 1).detailOpen).toBe(true);
+    expect(syncWatchState(open, jobs).detailOpen).toBe(true);
+    expect(toggleDetail(open).detailOpen).toBe(false);
+  });
+
+  it("stays closed with nothing selected and closes when the list empties", () => {
+    const open = toggleDetail(syncWatchState(initialWatchState(), jobs));
+
+    expect(toggleDetail(initialWatchState()).detailOpen).toBe(false);
+    expect(syncWatchState(open, []).detailOpen).toBe(false);
+  });
+});
+
 describe("visibleWindow", () => {
   it("keeps the selected row in view while scrolling down and up", () => {
-    expect(visibleWindow(0, 0, 10, 4)).toEqual({ start: 0, end: 4, scrollOffset: 0 });
-    expect(visibleWindow(3, 0, 10, 4)).toEqual({ start: 0, end: 4, scrollOffset: 0 });
-    expect(visibleWindow(4, 0, 10, 4)).toEqual({ start: 1, end: 5, scrollOffset: 1 });
-    expect(visibleWindow(9, 1, 10, 4)).toEqual({ start: 6, end: 10, scrollOffset: 6 });
-    expect(visibleWindow(2, 6, 10, 4)).toEqual({ start: 2, end: 6, scrollOffset: 2 });
+    expect(visibleWindow(rows(10), 0, 0, 4)).toEqual({ start: 0, end: 4, scrollOffset: 0 });
+    expect(visibleWindow(rows(10), 3, 0, 4)).toEqual({ start: 0, end: 4, scrollOffset: 0 });
+    expect(visibleWindow(rows(10), 4, 0, 4)).toEqual({ start: 1, end: 5, scrollOffset: 1 });
+    expect(visibleWindow(rows(10), 9, 1, 4)).toEqual({ start: 6, end: 10, scrollOffset: 6 });
+    expect(visibleWindow(rows(10), 2, 6, 4)).toEqual({ start: 2, end: 6, scrollOffset: 2 });
   });
 
   it("returns the whole list when it fits or clamps offset when the list shrinks", () => {
-    expect(visibleWindow(1, 3, 3, 5)).toEqual({ start: 0, end: 3, scrollOffset: 0 });
-    expect(visibleWindow(4, 8, 6, 4)).toEqual({ start: 2, end: 6, scrollOffset: 2 });
+    expect(visibleWindow(rows(3), 1, 3, 5)).toEqual({ start: 0, end: 3, scrollOffset: 0 });
+    expect(visibleWindow(rows(6), 4, 8, 4)).toEqual({ start: 2, end: 6, scrollOffset: 2 });
+  });
+
+  it("brings a repo label back when scrolling up to the repo's first job", () => {
+    // Row 0 is a label, then 3 jobs, then a label at row 4 and 3 more jobs.
+    const twoRepos = jobTree(
+      ["/repos/a", "/repos/b"].flatMap((repo) =>
+        ["1", "2", "3"].map((id) => makeJob({ id, repo })),
+      ),
+    );
+
+    expect(visibleWindow(twoRepos, 1, 3, 3)).toEqual({ start: 0, end: 3, scrollOffset: 0 });
+    expect(visibleWindow(twoRepos, 5, 6, 2)).toEqual({ start: 4, end: 6, scrollOffset: 4 });
+    // With room for one row, that row has to be the job.
+    expect(visibleWindow(twoRepos, 5, 6, 1)).toEqual({ start: 5, end: 6, scrollOffset: 5 });
+  });
+});
+
+describe("fitFrame", () => {
+  const footer = "keys";
+  const terminal = { rows: 12, columns: 40 };
+
+  it("gives the table what the header, notes, and footer leave", () => {
+    const frame = { terminal, detail: undefined, footer, hiddenNote: false };
+
+    expect(fitFrame({ ...frame, tableRows: 9 }).maxRows).toBe(9);
+    expect(fitFrame({ ...frame, tableRows: 10 }).maxRows).toBe(8);
+    expect(fitFrame({ ...frame, tableRows: 9, hiddenNote: true }).maxRows).toBe(7);
+  });
+
+  it("reserves the detail panel, counting wrapped lines", () => {
+    const detail = `branch\n${"x".repeat(41)}`;
+
+    expect(fitFrame({ terminal, tableRows: 20, hiddenNote: false, detail, footer })).toEqual({
+      maxRows: 5,
+      detail,
+    });
+  });
+
+  it("cuts the panel short before it pushes out the selected job", () => {
+    const detail = "1\n2\n3\n4\n5";
+
+    expect(
+      fitFrame({
+        terminal: { rows: 7, columns: 40 },
+        tableRows: 20,
+        hiddenNote: false,
+        detail,
+        footer,
+      }),
+    ).toEqual({ maxRows: 1, detail: "1\n2" });
   });
 });
 
