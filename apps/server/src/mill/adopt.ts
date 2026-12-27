@@ -49,6 +49,8 @@ export async function adoptJob(ctx: MillContext, request: AdoptRequest): Promise
     throw new ApiError(400, settings.error);
   }
 
+  const runner = ctx.runners[settings.value.runner];
+  const rexSessionId = await runner?.callerSessionId?.(request.rexBlock);
   const repoPath = await resolveMainRepo(request.repo);
   const target = await resolveTarget(request.repo, request.target);
   const resolved = await resolveBranchOrPr(ctx, repoPath, target);
@@ -88,14 +90,7 @@ export async function adoptJob(ctx: MillContext, request: AdoptRequest): Promise
     requestedBase: request.base,
     defaultBranch,
   });
-  const thread = await findMatchingThread(
-    ctx,
-    ctx.runners[settings.value.runner],
-    repoPath,
-    existing,
-    branch,
-    pr?.url ?? null,
-  );
+  const thread = await findMatchingThread(ctx, runner, repoPath, existing, branch, pr?.url ?? null);
   const resolvedWorktree = await resolveWorktree(paths, repoPath, id, branch, thread);
   const state: JobState = pr ? "done" : "needs_input";
   const blockedReason = pr ? null : `waiting for an open PR on ${branch}`;
@@ -113,6 +108,7 @@ export async function adoptJob(ctx: MillContext, request: AdoptRequest): Promise
       branchName: branch,
       worktreePath: resolvedWorktree,
       ...settings.value,
+      rexSessionId,
       state,
       blockedReason,
       prUrl: pr?.url ?? null,

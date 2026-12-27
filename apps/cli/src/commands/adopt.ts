@@ -74,6 +74,7 @@ export function adoptCommand(): Command {
       const label = target ?? "current branch";
       const job = await spin(`adopting ${label}`, () =>
         client.jobs.adopt({
+          rexBlock: process.env.REX_BLOCK,
           repo: resolve(options.repo ?? process.cwd()),
           target,
           id,

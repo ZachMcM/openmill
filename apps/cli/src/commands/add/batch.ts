@@ -88,7 +88,7 @@ async function loadBatchRequest(
     };
   });
 
-  return { jobs };
+  return { jobs, rexBlock: process.env.REX_BLOCK };
 }
 
 export async function addBatchFromInput(source: string, options: AddOptions): Promise<void> {

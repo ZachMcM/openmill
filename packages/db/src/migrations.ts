@@ -140,4 +140,7 @@ export const migrations: readonly string[] = [
   ALTER TABLE runs ADD COLUMN statusAt integer;
   ALTER TABLE runs ADD COLUMN deliveredAt integer;
   `,
+  `
+  ALTER TABLE jobs ADD COLUMN rexSessionId text;
+  `,
 ];

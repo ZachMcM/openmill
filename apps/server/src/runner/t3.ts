@@ -23,7 +23,7 @@ export function effortOptionKey(provider: string): string {
 
 type StartArgsInput = Omit<
   StartThreadInput,
-  "worktreePath" | "interactive" | "existingBranch" | "isCurrent"
+  "rexSessionId" | "worktreePath" | "interactive" | "existingBranch" | "isCurrent"
 >;
 
 export function startArgs(input: StartArgsInput): string[] {

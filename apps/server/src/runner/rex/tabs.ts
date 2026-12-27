@@ -20,7 +20,7 @@ const windowsSchema = z.object({
 
 const blockSchema = z.object({
   session_id: z.string(),
-  block: z.object({ window_id: z.string() }),
+  block: z.object({ block_id: z.string(), window_id: z.string() }),
 });
 
 const newSessionSchema = z.object({
@@ -31,6 +31,7 @@ const newSessionSchema = z.object({
 const newWindowSchema = z.object({ block_ids: z.tuple([z.string()]) });
 
 interface Tab {
+  rexSessionId: string | null;
   repoPath: string;
   worktreePath: string;
   jobId: string;
@@ -38,6 +39,7 @@ interface Tab {
 }
 
 export interface Tabs {
+  callerSessionId(blockId: string | undefined): Promise<string | null>;
   // Resolves to undefined when isCurrent turns false before the tab opens.
   open(tab: Tab, command: string[]): Promise<string | undefined>;
   // Returns where to find the tab.
@@ -64,8 +66,22 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
     });
   }
 
-  // Agents can rename the session they run in, so it is remembered by ID.
-  async function findSession(): Promise<string | undefined> {
+  function inspectBlock(blockId: string) {
+    return rexJson(blockSchema, ["block", "inspect", "--json", "--", blockId]);
+  }
+
+  async function callerSessionId(blockId: string | undefined): Promise<string | null> {
+    if (!blockId) {
+      return null;
+    }
+
+    // Rex also accepts labels and ID suffixes. Only trust the exact pane on this server.
+    const found = await inspectBlock(blockId).catch(() => undefined);
+
+    return found?.block.block_id === blockId ? found.session_id : null;
+  }
+
+  async function findSharedSession(): Promise<string | undefined> {
     const { sessions } = await rexJson(sessionsSchema, ["ls", "--json"], { startServer: true });
     const stored = (await readFile(sessionFile, "utf8").catch(() => "")).trim();
     const found =
@@ -77,23 +93,37 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
 
   async function openWindow(session: string, label: string, terminal: string[]): Promise<string> {
     const args = ["window", "new", "-s", session, label, "--focus=false", ...terminal];
-    const created = await rexJson(newWindowSchema, args).catch((error: unknown) => {
-      const limit = WINDOW_LIMIT.exec(errorDetail(error))?.[1];
+    const created = await rexJson(newWindowSchema, args, { startServer: true }).catch(
+      (error: unknown) => {
+        const limit = WINDOW_LIMIT.exec(errorDetail(error))?.[1];
 
-      throw limit
-        ? new Error(
-            `the ${SESSION_LABEL} Rex session is full at ${limit} windows; run \`openmill prune\` to close finished jobs`,
-            { cause: error },
-          )
-        : error;
-    });
+        throw limit
+          ? new Error(
+              `The Rex session is full at ${limit} windows. Close a tab in ${session} and try again.`,
+              { cause: error },
+            )
+          : error;
+      },
+    );
 
     return created.block_ids[0];
   }
 
-  async function openBlock(label: string, cwd: string, command: string[]): Promise<string> {
-    const terminal = ["--cwd", cwd, "--json", "--", ...command];
-    const session = await findSession();
+  async function openBlock(tab: Tab, command: string[]): Promise<string> {
+    const label = `${basename(tab.repoPath)}/${tab.jobId}`;
+    const terminal = ["--cwd", tab.worktreePath, "--json", "--", ...command];
+
+    if (tab.rexSessionId) {
+      try {
+        return await openWindow(tab.rexSessionId, label, terminal);
+      } catch (error) {
+        if (!isNotFound(error)) {
+          throw error;
+        }
+      }
+    }
+
+    const session = await findSharedSession();
 
     if (session) {
       await writeFile(sessionFile, session);
@@ -129,18 +159,15 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
     return next;
   }
 
-  function open(
-    { repoPath, worktreePath, jobId, isCurrent }: Tab,
-    command: string[],
-  ): Promise<string | undefined> {
+  function open(tab: Tab, command: string[]): Promise<string | undefined> {
     return whenIdle(async () => {
-      if (!isCurrent()) {
+      if (!tab.isCurrent()) {
         return undefined;
       }
 
-      const blockId = await openBlock(`${basename(repoPath)}/${jobId}`, worktreePath, command);
+      const blockId = await openBlock(tab, command);
 
-      if (!isCurrent()) {
+      if (!tab.isCurrent()) {
         await close(blockId);
 
         return undefined;
@@ -163,12 +190,7 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
   }
 
   async function describeTab(blockId: string): Promise<string> {
-    const { session_id: sessionId, block } = await rexJson(blockSchema, [
-      "block",
-      "inspect",
-      blockId,
-      "--json",
-    ]);
+    const { session_id: sessionId, block } = await inspectBlock(blockId);
     const [{ sessions }, { windows }] = await Promise.all([
       rexJson(sessionsSchema, ["ls", "--json"]),
       rexJson(windowsSchema, ["window", "ls", "-s", sessionId, "--json"]),
@@ -179,5 +201,5 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
     return `Rex session "${session?.label ?? sessionId}", tab "${window?.label ?? block.window_id}"`;
   }
 
-  return { open, focus, close };
+  return { callerSessionId, open, focus, close };
 }

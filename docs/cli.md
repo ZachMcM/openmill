@@ -9,6 +9,11 @@ Every `openmill` command, flag, and environment variable.
 Queue a GitHub issue URL, Linear URL, Jira URL, Notion URL, local markdown file, inline prompt, or
 interactive session.
 
+Rex jobs open in the session where you run `add`, including interactive prompts and every job in
+`--batch`. Changing `--repo` only changes the target repository. Updating an unstarted job or
+using `--force` replaces the saved session. If the pane or session is unavailable, jobs use the
+shared `openmill` session. See [Rex jobs](./usage.md#rex-jobs).
+
 | Flag                  | Description                                                                                                            |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `--id <id>`           | Job ID (auto-derived if omitted)                                                                                       |
@@ -43,7 +48,8 @@ When `target` resolves to an open same-repo PR, the job starts in `done` and ope
 watching it right away. When `target` is a branch with no open PR yet, the job starts in
 `needs_input` and moves to `done` once you open a PR on that branch. On T3 Code, openmill attaches
 an existing thread if it's on the PR's branch. Otherwise, and always on Rex, openmill starts an
-agent on `origin/<branch>` when a follow-up or conflicting restack needs one.
+agent on `origin/<branch>` when a follow-up or conflicting restack needs one. Rex jobs remember
+the session where you run `adopt`, just as they do for `add`.
 
 | Flag                | Description                                                                                                                           |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
@@ -117,7 +123,8 @@ dependencies, PR URL, runner, provider, model, and effort.
 
 Open the job's T3 Code thread, or focus its Rex tab. For Rex, it also prints the session and tab
 name. If the Rex tab is closed, openmill reopens the same conversation in a new tab without starting
-a turn. That can take up to 30 seconds right after Rex restarts.
+a turn. It uses the job's saved session if available, otherwise the shared `openmill` session.
+That can take up to 30 seconds right after Rex restarts.
 
 ### `openmill cancel <id>`
 

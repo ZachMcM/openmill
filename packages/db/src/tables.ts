@@ -31,6 +31,7 @@ export const jobs: Table<Job> = {
     threadId: "text",
     threadLink: "text",
     agentSessionId: "text",
+    rexSessionId: "text",
     nextRun: "json",
     restack: "json",
     createdAt: "timestamp",
