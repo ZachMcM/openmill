@@ -31,9 +31,17 @@ work that isn't on `origin`.
 
 ### Rex jobs
 
-All Rex jobs share one Rex session called `openmill`. Each job has its own tab named
-`<repo folder>/<job id>`, such as `app/eng-142`. You can open a tab and type to the agent at any
-time. openmill notices the new turn and waits for it to finish.
+Run `openmill add` or `openmill adopt` in a Rex pane to keep the job in that session, even with
+`--repo` or `--batch`. You can close the pane or rename the session. Follow-ups and reopened tabs
+still use the same session. Updating an unstarted job or re-adding it with `--force` picks up the
+session of the new command.
+
+Jobs use the shared `openmill` session if you run the command outside Rex, the pane can't be found
+on openmill's Rex server, or the saved session is gone. Older jobs without a saved session also
+use the shared session.
+
+Each job opens a background tab named `<repo folder>/<job id>`, such as `app/eng-142`. You can type
+to the agent at any time. openmill notices the new turn and waits for it to finish.
 
 - `openmill open <id>` focuses the job's tab, brings the Rex app forward on macOS, and prints the
   session and tab name. If the tab is closed, it reopens the same conversation without starting a
@@ -44,7 +52,7 @@ time. openmill notices the new turn and waits for it to finish.
 - `openmill prune` closes the tabs of closed and cancelled jobs when it removes their worktrees. A
   merged job's tab closes when openmill removes its worktree after the merge.
 
-If the session runs out of tabs, new jobs fail with a message telling you to run `openmill prune`.
+If the session is full, close a tab in that session before retrying the job.
 
 ### Approvals on Rex
 

@@ -54,7 +54,8 @@ import {
   resolveJob,
   showJob,
 } from "./actions.ts";
-import { addBatch, addJob, suggestJobId } from "./add.ts";
+import { addBatch, addJob } from "./add.ts";
+import { suggestJobId } from "./job-id.ts";
 import { adoptJob } from "./adopt.ts";
 import { runnerFor, runnerLabel, unavailableRunnerReason, type MillContext } from "./context.ts";
 import { followUp } from "./followups.ts";

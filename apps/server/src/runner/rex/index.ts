@@ -266,6 +266,7 @@ export function createRexRunner(
 
   return {
     displayName: RUNNER_LABELS.rex,
+    callerSessionId: tabs.callerSessionId,
 
     async ready() {
       try {

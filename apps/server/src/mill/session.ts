@@ -155,6 +155,7 @@ async function startRun(
       repoPath: job.repoPath,
       message: text,
       title: job.id,
+      rexSessionId: job.rexSessionId,
       baseBranch: existingBranch ? `origin/${job.branchName}` : branches.baseBranch,
       branchName: job.branchName,
       worktreePath: job.worktreePath,

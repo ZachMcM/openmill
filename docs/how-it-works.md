@@ -35,8 +35,14 @@ seconds to watch thread status, or every 15 seconds when all of a repo's jobs ar
 
 ### Rex
 
-openmill creates the worktree, then opens a tab in the `openmill` Rex session and runs the
-job's agent in it. See [Rex jobs](./usage.md#rex-jobs) for what that looks like.
+For `add` and `adopt`, the CLI sends the calling pane's `REX_BLOCK` to the background server.
+The Rex runner looks up the pane on its configured server and saves the session ID on the job.
+All jobs in a batch share one lookup. Renaming the session or moving the pane later doesn't
+change the saved ID.
+
+openmill creates the worktree, then starts the agent in a background tab in the saved session.
+If the job has no saved session or that session no longer exists, the runner uses the shared
+`openmill` session. The same rule applies when reopening a tab. See [Rex jobs](./usage.md#rex-jobs).
 
 The agent reports its status to the terminal, and Rex passes it on:
 

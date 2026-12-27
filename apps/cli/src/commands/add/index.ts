@@ -42,6 +42,7 @@ async function fetchActiveJobs(client: Client, repo: string) {
 
 function submit(client: Client, resolved: ResolvedTargetInput, options: AddOptions) {
   return client.jobs.add({
+    rexBlock: process.env.REX_BLOCK,
     repo: options.repo ?? process.cwd(),
     id: resolved.id,
     idSource: resolved.idSource,

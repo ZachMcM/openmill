@@ -22,7 +22,6 @@ import {
 import {
   insertJob,
   latestRun,
-  listJobs,
   setDependencies,
   updateJob,
   updateRun,
@@ -33,7 +32,13 @@ import { ApiError } from "../http/validate.ts";
 import { isAgent, unsupportedAgent } from "../runner/rex/agents.ts";
 import { gitRoot, listJobBranchIds } from "../sys/git.ts";
 import type { MillContext } from "./context.ts";
-import { derivedBase, resolveDerivedId, sameReusableTarget, targetRef } from "./job-id.ts";
+import {
+  derivedBase,
+  jobsById,
+  resolveDerivedId,
+  sameReusableTarget,
+  targetRef,
+} from "./job-id.ts";
 import { assertReleased, releaseSessions, type Requeue } from "./release.ts";
 import { repoGraph } from "./session.ts";
 
@@ -71,20 +76,12 @@ interface RepoBatchPlan {
   plans: PlannedJob[];
 }
 
-export async function suggestJobId(
-  ctx: MillContext,
-  repoPath: string,
-  target: AddRequest["target"],
-): Promise<string> {
-  const branchIds = await listJobBranchIds(repoPath);
-  const existing = jobsById(ctx.db, repoPath);
-  const taken = new Set([...existing.keys(), ...branchIds]);
-
-  return resolveDerivedId(target, undefined, existing, taken);
-}
-
 export async function addJob(ctx: MillContext, request: AddRequest): Promise<AddResult> {
-  const [result] = await addJobs(ctx, [request], (_index, _id, message) => message);
+  const [result] = await addJobs(
+    ctx,
+    { jobs: [request], rexBlock: request.rexBlock },
+    (_index, _id, message) => message,
+  );
 
   if (!result) {
     throw new Error("addJobs returned no result");
@@ -97,12 +94,12 @@ export async function addBatch(
   ctx: MillContext,
   request: AddBatchRequest,
 ): Promise<AddBatchResult> {
-  return { jobs: await addJobs(ctx, request.jobs, formatBatchJobError) };
+  return { jobs: await addJobs(ctx, request, formatBatchJobError) };
 }
 
 async function addJobs(
   ctx: MillContext,
-  requests: readonly AddRequest[],
+  { jobs: requests, rexBlock }: AddBatchRequest,
   formatError: JobErrorFormatter,
 ): Promise<AddBatchJobResult[]> {
   const { db, paths } = ctx;
@@ -120,7 +117,12 @@ async function addJobs(
     [...byRepo].map(([repoPath, items]) =>
       planRepoBatch(ctx, source, repoPath, items, branchIdsByRepo.get(repoPath) ?? [], formatError),
     );
-  const released = await releaseSessions(ctx, requeues(planAll(db), formatError));
+  const initial = planAll(db);
+  const hasRex = initial.some(({ plans }) =>
+    plans.some(({ settings }) => settings.runner === "rex"),
+  );
+  const rexSessionId = hasRex ? await ctx.runners.rex?.callerSessionId?.(rexBlock) : null;
+  const released = await releaseSessions(ctx, requeues(initial, formatError));
 
   const results = db.transaction((tx) => {
     const repoBatches = planAll(tx);
@@ -137,7 +139,11 @@ async function addJobs(
       const written: Array<{ jobKey: number; plan: PlannedJob }> = [];
 
       for (const plan of plans) {
-        const fields = { ...jobFields(plan.request), ...plan.settings };
+        const fields = {
+          ...jobFields(plan.request),
+          ...plan.settings,
+          rexSessionId: plan.settings.runner === "rex" ? (rexSessionId ?? null) : null,
+        };
         let jobKey: number;
 
         if (!plan.job) {
@@ -485,12 +491,4 @@ function jobFields(request: AddRequest) {
     interactive: request.interactive,
     ...(request.base ? { requestedBase: request.base } : {}),
   };
-}
-
-function jobsById(db: Queryable, repoPath: string): Map<string, Job> {
-  return new Map(
-    listJobs(db)
-      .filter((job) => job.repoPath === repoPath)
-      .map((job) => [job.id, job]),
-  );
 }

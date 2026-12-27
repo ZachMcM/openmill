@@ -281,3 +281,33 @@ test("migrates a v5 database so existing jobs run on T3 Code and keep their runs
     { runnerRunId: null, startedAt: new Date(2000), statusAt: null, deliveredAt: null },
   ]);
 });
+
+test("migrates v6 Rex jobs without mistaking the agent conversation for the Rex session", () => {
+  const path = join(dir, "openmill.db");
+  const v6 = new DatabaseSync(path);
+
+  for (const migration of migrations.slice(0, 6)) {
+    v6.exec(migration);
+  }
+
+  v6.exec(`
+    PRAGMA user_version = 6;
+    INSERT INTO jobs (id, repoPath, branchName, worktreePath, runner, threadId, agentSessionId)
+      VALUES ('auth', '/repo', 'openmill/auth', '/worktrees/auth', 'rex', 'block-1', 'agent-1');
+  `);
+  v6.close();
+
+  db = openDb(path);
+
+  expect(getJob(db, 1)).toMatchObject({
+    threadId: "block-1",
+    agentSessionId: "agent-1",
+    rexSessionId: null,
+  });
+
+  updateJob(db, 1, { rexSessionId: "session-1" });
+  db.close();
+  db = openDb(path);
+
+  expect(getJob(db, 1)).toMatchObject({ agentSessionId: "agent-1", rexSessionId: "session-1" });
+});

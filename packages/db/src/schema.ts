@@ -71,6 +71,7 @@ export interface Job {
   threadId: string | null;
   threadLink: string | null;
   agentSessionId: string | null;
+  rexSessionId: string | null;
   nextRun: NextRunRecord | null;
   restack: RestackRecord | null;
   createdAt: Date;

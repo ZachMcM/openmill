@@ -7,7 +7,29 @@ import {
   slugify,
   type AddRequest,
 } from "@openmill/core";
-import type { Job } from "@openmill/db";
+import { listJobs, type Job, type Queryable } from "@openmill/db";
+import { listJobBranchIds } from "../sys/git.ts";
+import type { MillContext } from "./context.ts";
+
+export function jobsById(db: Queryable, repoPath: string): Map<string, Job> {
+  return new Map(
+    listJobs(db)
+      .filter((job) => job.repoPath === repoPath)
+      .map((job) => [job.id, job]),
+  );
+}
+
+export async function suggestJobId(
+  ctx: MillContext,
+  repoPath: string,
+  target: AddRequest["target"],
+): Promise<string> {
+  const branchIds = await listJobBranchIds(repoPath);
+  const existing = jobsById(ctx.db, repoPath);
+  const taken = new Set([...existing.keys(), ...branchIds]);
+
+  return resolveDerivedId(target, undefined, existing, taken);
+}
 
 export function derivedBase(target: AddRequest["target"]): string | undefined {
   switch (target.kind) {

@@ -24,6 +24,7 @@ export interface StartThreadInput {
   repoPath: string;
   message: string;
   title: string;
+  rexSessionId: string | null;
   baseBranch: string;
   branchName: string;
   worktreePath: string;
@@ -55,6 +56,7 @@ export interface SessionRef {
   model: string | null;
   effort: string | null;
   agentSessionId: string | null;
+  rexSessionId: string | null;
 }
 
 export interface OpenInput extends SessionRef {
@@ -103,6 +105,7 @@ export interface WatchListener {
 export interface Runner {
   displayName: string;
   ready(): Promise<Readiness>;
+  callerSessionId?(blockId: string | undefined): Promise<string | null>;
   // Resolves to undefined when isCurrent turns false before the thread starts.
   start(input: StartThreadInput): Promise<StartThreadResult | undefined>;
   // Resolves to undefined when isCurrent turns false before the message is delivered.

@@ -19,7 +19,7 @@ export const suggestIdSchema = z.object({
   target: jobTargetSchema,
 });
 
-export const addRequestSchema = suggestIdSchema.extend({
+const addJobSchema = suggestIdSchema.extend({
   id: z.string().min(1).optional(),
   idSource: z.enum(ID_SOURCES).default("explicit"),
   dependsOn: z.array(z.string().min(1)).default([]),
@@ -31,10 +31,13 @@ export const addRequestSchema = suggestIdSchema.extend({
   force: z.boolean().default(false),
 });
 
+export const addRequestSchema = addJobSchema.extend({ rexBlock: z.string().optional() });
+
 export type AddRequest = z.infer<typeof addRequestSchema>;
 
 export const addBatchRequestSchema = z.object({
-  jobs: z.array(addRequestSchema).min(1, "batch must contain at least one job"),
+  rexBlock: z.string().optional(),
+  jobs: z.array(addJobSchema).min(1, "batch must contain at least one job"),
 });
 
 export type AddBatchRequest = z.infer<typeof addBatchRequestSchema>;
@@ -56,6 +59,7 @@ export interface AddBatchResult {
 }
 
 export const adoptRequestSchema = z.object({
+  rexBlock: z.string().optional(),
   repo: z.string().min(1),
   target: z.string().min(1).optional(),
   id: z.string().min(1).optional(),
