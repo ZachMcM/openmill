@@ -242,7 +242,7 @@ async function interruptSession(
   }
 
   try {
-    await runner.interrupt(sessionRef(job, job.threadId, run));
+    await runner.interrupt({ threadId: job.threadId, provider: run?.provider ?? job.provider });
 
     return true;
   } catch (error) {

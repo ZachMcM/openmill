@@ -401,9 +401,7 @@ export function createRexRunner(
       await rex(["send-key", "-b", threadId, interruptKey(agent)]);
     },
 
-    async close({ threadId }) {
-      await closeTab(threadId);
-    },
+    close: closeTab,
 
     async exitReason({ threadId, provider, jobId }) {
       const { occupant } = await readBlock(threadId);
