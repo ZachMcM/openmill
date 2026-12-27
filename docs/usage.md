@@ -40,9 +40,8 @@ Jobs use the shared `openmill` session if you run the command outside Rex, the p
 on openmill's Rex server, or the saved session is gone. Older jobs without a saved session also
 use the shared session.
 
-Each job opens a background tab named `<repo folder>/<job id>`, such as `app/eng-142`. openmill
-tells the agent to leave the session name alone, even with custom workflow instructions. You can
-type to the agent at any time. openmill notices the new turn and waits for it to finish.
+Each job opens a background tab named `<repo folder>/<job id>`, such as `app/eng-142`. You can type
+to the agent at any time. openmill notices the new turn and waits for it to finish.
 
 - `openmill open <id>` focuses the job's tab, brings the Rex app forward on macOS, and prints the
   session and tab name. If the tab is closed, it reopens the same conversation without starting a

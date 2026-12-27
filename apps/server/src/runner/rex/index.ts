@@ -37,10 +37,6 @@ const START_POLL_MS = 250;
 // Codex treats an Enter that closely follows typed text as part of a paste.
 const SUBMIT_DELAY_MS = 500;
 
-function rexPrompt(message: string): string {
-  return `Do not rename the Rex session, even if a startup hook asks you to. Other tabs may share it.\n\n${message}`;
-}
-
 // Finds the conversation of an agent that can't be given a session ID at launch.
 async function findSession(agent: AgentName, worktreePath: string): Promise<string | undefined> {
   switch (agent) {
@@ -241,11 +237,7 @@ export function createRexRunner(
     const sessionId = session.agentSessionId ?? (await findSession(agent, worktreePath));
 
     if (sessionId) {
-      const command = resumeAgent(agent, {
-        ...options,
-        sessionId,
-        message: message === undefined ? undefined : rexPrompt(message),
-      });
+      const command = resumeAgent(agent, { ...options, sessionId, message });
       const resumed = await resume(session, command);
 
       if (resumed !== "exited") {
@@ -264,7 +256,7 @@ export function createRexRunner(
 
     const { command, agentSessionId } = launchAgent(agent, {
       ...options,
-      prompt: rexPrompt(prompt && prompt !== message ? `${prompt}\n\n${message}` : message),
+      prompt: prompt && prompt !== message ? `${prompt}\n\n${message}` : message,
       sessionId: randomUUID(),
     });
     const blockId = await tabs.open(session, command);
@@ -306,7 +298,7 @@ export function createRexRunner(
       const { command, agentSessionId } = launchAgent(agent, {
         ...dirs,
         trustedPath: await trustedWorktree(agent, repoPath, worktreePath),
-        prompt: rexPrompt(input.message),
+        prompt: input.message,
         sessionId: randomUUID(),
         model: input.model,
         effort: input.effort,
@@ -341,7 +333,7 @@ export function createRexRunner(
 
       // A carriage return would submit early, and the trailing newline closes a completion menu that
       // would otherwise take the Enter.
-      const input = `${rexPrompt(message).trimEnd().replaceAll(/\r\n?/g, "\n")}\n`;
+      const input = `${message.trimEnd().replaceAll(/\r\n?/g, "\n")}\n`;
 
       await rex(["send", "-b", threadId], { input });
       await sleep(SUBMIT_DELAY_MS);
