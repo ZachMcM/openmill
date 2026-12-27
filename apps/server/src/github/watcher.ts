@@ -67,9 +67,9 @@ export class PrWatcher {
   constructor(options: WatcherOptions) {
     this.options = options;
     this.lane = new FastLane({
+      github: options.github,
       targets: () => this.laneTargets(),
-      check: (job, mergeable) => this.check(job, mergeable),
-      token: (host) => options.github.token(host),
+      onCheck: (job, mergeable) => this.check(job, mergeable),
       log: options.log,
       debug: options.debug,
     });

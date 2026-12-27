@@ -1,25 +1,31 @@
-import type { Job } from "@openmill/db";
+import { insertJob, openDb } from "@openmill/db";
 import { expect, it, vi } from "vitest";
-import { ThreadWatcher, type TrackedJob } from "./thread-watcher.ts";
+import { ThreadWatcher } from "./thread-watcher.ts";
 import type { Runner } from "./types.ts";
 
 it("checks once more after wakes that arrive during a check", async () => {
-  const job = {
-    key: 1,
+  const db = openDb(":memory:");
+
+  insertJob(db, {
     id: "job-1",
-    runner: "rex",
     repoPath: "/repo",
+    targetKind: "prompt",
+    targetRef: "fix the bug",
+    branchName: "openmill/job-1",
+    worktreePath: "/worktree",
+    runner: "rex",
     state: "running",
     threadId: "block-1",
-  } as Job as TrackedJob;
+  });
+
   const firstCheck = Promise.withResolvers<undefined>();
   const show = vi
     .fn<Runner["show"]>()
     .mockReturnValueOnce(firstCheck.promise)
     .mockResolvedValue("gone");
   const watcher = new ThreadWatcher({
-    runnerFor: () => ({ displayName: "Rex", list: async () => [], show }) as unknown as Runner,
-    jobs: () => [job],
+    db,
+    runners: { rex: { displayName: "Rex", list: async () => [], show } as unknown as Runner },
     onThread: async () => {},
     recheckAt: () => undefined,
     log: () => {},
@@ -43,6 +49,7 @@ it("checks once more after wakes that arrive during a check", async () => {
     expect(show).toHaveBeenCalledTimes(2);
   } finally {
     await watcher.close();
+    db.close();
     vi.useRealTimers();
   }
 });

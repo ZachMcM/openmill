@@ -1,6 +1,7 @@
 import { fastLaneInterval, type PrRef } from "@openmill/core";
 import type { Job } from "@openmill/db";
 import { z } from "zod";
+import type { GitHub } from "./client.ts";
 import { classifyResponse, ssoMessage } from "./limits.ts";
 
 const REQUEST_TIMEOUT = 5_000;
@@ -16,9 +17,9 @@ export interface LaneTarget {
 }
 
 export interface FastLaneOptions {
+  github: Pick<GitHub, "token">;
   targets: () => LaneTarget[];
-  check: (job: Job, mergeable?: boolean | null) => void;
-  token: (host: string) => Promise<string>;
+  onCheck: (job: Job, mergeable?: boolean | null) => void;
   log: (message: string) => void;
   debug: (message: string) => void;
 }
@@ -200,7 +201,7 @@ export class FastLane {
       this.heads.set(target.job.key, pr.head.sha);
     }
 
-    this.options.check(target.job, pr?.mergeable);
+    this.options.onCheck(target.job, pr?.mergeable);
   }
 
   private async rejected(url: string, host: string, response: Response): Promise<void> {
@@ -242,7 +243,7 @@ export class FastLane {
     let token = this.tokens.get(host);
 
     if (!token) {
-      token = this.options.token(host);
+      token = this.options.github.token(host);
       this.tokens.set(host, token);
       token.catch(() => this.tokens.delete(host));
     }

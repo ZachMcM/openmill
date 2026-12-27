@@ -25,8 +25,8 @@ import type { GitHub } from "../github/client.ts";
 import { PrWatcher } from "../github/watcher.ts";
 import { repoRoot } from "../http/validate.ts";
 import { createNotify } from "../notifier/index.ts";
-import { ThreadWatcher, isTracked } from "../runner/thread-watcher.ts";
-import { runnerFor, runnerLabel, unavailableRunnerReason, type Runners } from "../runner/types.ts";
+import { ThreadWatcher } from "../runner/thread-watcher.ts";
+import { runnerLabel, unavailableRunnerReason, type Runners } from "../runner/types.ts";
 import type { ConfigReader } from "../sys/config-store.ts";
 import { createEventBus, type EventBus } from "../sys/events.ts";
 import {
@@ -93,11 +93,8 @@ export class Mill {
       wakeThreads: () => this.threads.wake(),
     };
     this.threads = new ThreadWatcher({
-      runnerFor: (job) => runnerFor(this.ctx.runners, job),
-      jobs: () =>
-        listJobs(this.ctx.db)
-          .filter(isTracked)
-          .filter((job) => options.runners[job.runner] !== undefined),
+      db: options.db,
+      runners: options.runners,
       onThread: async (job, thread) => {
         if (thread === "gone") {
           await applyGoneSession(this.ctx, job.key, job.threadId);
