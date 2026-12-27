@@ -35,10 +35,10 @@ seconds to watch thread status, or every 15 seconds when all of a repo's jobs ar
 
 ### Rex
 
-openmill creates the worktree, then opens a tab in the `openmill` Rex session and runs Claude Code
-or Codex in it. See [Rex jobs](./usage.md#rex-jobs) for what that looks like.
+openmill creates the worktree, then opens a tab in the `openmill` Rex session and runs the
+job's agent in it. See [Rex jobs](./usage.md#rex-jobs) for what that looks like.
 
-Claude Code and Codex report their status to the terminal, and Rex passes it on:
+The agent reports its status to the terminal, and Rex passes it on:
 
 - **Status events.** While any Rex job is tracked, openmill keeps one `rex events --all --json`
   process running. When a job's status changes or its tab closes, openmill reads the current status
@@ -46,8 +46,8 @@ Claude Code and Codex report their status to the terminal, and Rex passes it on:
 - **Backup check.** openmill also reads every Rex job's status every 30 seconds. If the event
   process stops, it goes back to checking every 2.5 seconds and restarts the process.
 - **When a turn ends.** `done` or `error` ends the turn at once. `idle` has to last 15 seconds,
-  because Codex reports it briefly before starting. A status from before openmill sent its prompt
-  never counts.
+  because Codex reports it briefly before starting. OpenCode reports `idle` after a turn by default,
+  so its turns take that long to settle. A status from before openmill sent its prompt never counts.
 - **When a turn doesn't start.** If the agent reports nothing new within 2 minutes of the prompt,
   the job moves to `needs_input`.
 
@@ -167,7 +167,11 @@ These apply to Rex jobs unless noted:
   follow-up then starts a new conversation with the original prompt, and `openmill open` returns an
   error.
 - openmill finds a Codex conversation through `codex app-server`, which Codex marks as experimental.
-  If that lookup fails, the job fails instead of starting over.
+  If that lookup fails, the job fails instead of starting over. It finds an Antigravity conversation
+  in `~/.gemini/antigravity-cli/cache/last_conversations.json`, which Antigravity doesn't document.
+- If you delete a job's OpenCode or Antigravity conversation, its next follow-up starts a new one
+  without the original prompt, because those agents don't report that the old one is missing.
+- openmill's Grok Build support hasn't been tested with a signed-in account.
 - An agent older than the minimum version runs, but never reports its status. The job moves to
   `needs_input` after 2 minutes. Update the agent, then re-add the job with `--force`.
 - `openmill doctor` checks only the default agent, not one you picked with `--provider`.

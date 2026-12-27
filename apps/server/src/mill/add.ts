@@ -1,5 +1,4 @@
 import {
-  AGENTS,
   SESSION_STATES,
   UPDATABLE_STATES,
   branchName,
@@ -14,10 +13,7 @@ import {
   type AddBatchResult,
   type AddRequest,
   type AddResult,
-  type Config,
   type JobState,
-  type ParsedValue,
-  type RunnerName,
 } from "@openmill/core";
 import {
   insertJob,
@@ -30,11 +26,11 @@ import {
   type Queryable,
 } from "@openmill/db";
 import { ApiError } from "../http/validate.ts";
-import { isAgent, unsupportedAgent } from "../runner/rex/agents.ts";
 import { gitRoot, listJobBranchIds } from "../sys/git.ts";
 import type { MillContext } from "./context.ts";
 import { derivedBase, resolveDerivedId, sameReusableTarget, targetRef } from "./job-id.ts";
 import { assertReleased, releaseSessions, type Requeue } from "./release.ts";
+import { resolveRunnerSettings, type RunnerSettings } from "./runner-settings.ts";
 import { repoGraph } from "./session.ts";
 
 type JobErrorFormatter = (index: number, id: string | undefined, message: string) => string;
@@ -46,13 +42,6 @@ interface NormalizedRequest {
   requestedId: string | undefined;
   explicitId: string | undefined;
   dependsOn: string[];
-}
-
-interface RunnerSettings {
-  runner: RunnerName;
-  provider: string | null;
-  model: string | null;
-  effort: string | null;
 }
 
 interface PlannedJob {
@@ -436,46 +425,6 @@ function planRepoBatch(
   }
 
   return { repoPath, existing, plans };
-}
-
-export function resolveRunnerSettings(
-  config: Config,
-  settings: RunnerSettings,
-): ParsedValue<RunnerSettings> {
-  if (settings.runner === "t3") {
-    const error = modelOverrideError(settings.provider, settings.model, settings.effort);
-
-    return error ? { ok: false, error } : { ok: true, value: settings };
-  }
-
-  const provider = settings.provider ?? config.agent;
-
-  if (!provider) {
-    return {
-      ok: false,
-      error: `no agent for this job; pass --provider or run openmill config set agent <${AGENTS.join("|")}>`,
-    };
-  }
-
-  return isAgent(provider)
-    ? { ok: true, value: { ...settings, provider } }
-    : { ok: false, error: unsupportedAgent(provider) };
-}
-
-function modelOverrideError(
-  provider: string | null,
-  model: string | null,
-  effort: string | null,
-): string | undefined {
-  if (provider !== null && model === null) {
-    return "--provider requires --model on T3 Code";
-  }
-
-  if (effort !== null && (provider === null || model === null)) {
-    return "--effort requires --provider and --model on T3 Code";
-  }
-
-  return undefined;
 }
 
 function jobFields(request: AddRequest) {

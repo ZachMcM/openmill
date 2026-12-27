@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GitHub } from "../github/client.ts";
 import { ApiError } from "../http/validate.ts";
 import type { Runner } from "../runner/types.ts";
-import { addBatch, addJob, resolveRunnerSettings } from "./add.ts";
+import { addBatch, addJob } from "./add.ts";
 import type { MillContext } from "./context.ts";
 
 let db: Db;
@@ -122,46 +122,6 @@ function depEdgesById(): Array<[string, string]> {
     ])
     .toSorted(([a1, b1], [a2, b2]) => a1.localeCompare(a2) || b1.localeCompare(b2));
 }
-
-describe("resolveRunnerSettings", () => {
-  const none = { provider: null, model: null, effort: null };
-  const config = { ...DEFAULT_CONFIG, agent: "claude" as const };
-
-  it.each([
-    [{}, true],
-    [{ model: "gpt" }, true],
-    [{ provider: "claudeAgent", model: "opus", effort: "high" }, true],
-    [{ provider: "claudeAgent" }, false],
-    [{ effort: "high" }, false],
-    [{ model: "opus", effort: "high" }, false],
-  ])("on T3 Code, accepts %o: %s", (overrides, ok) => {
-    const settings = { runner: "t3" as const, ...none, ...overrides };
-
-    expect(resolveRunnerSettings(config, settings)).toMatchObject(
-      ok ? { ok, value: settings } : { ok },
-    );
-  });
-
-  it.each([
-    [{}, "claude"],
-    [{ provider: "codex" }, "codex"],
-    [{ model: "opus" }, "claude"],
-    [{ effort: "high" }, "claude"],
-  ])("on Rex, runs %o with %s", (overrides, provider) => {
-    const settings = { runner: "rex" as const, ...none, ...overrides };
-
-    expect(resolveRunnerSettings(config, settings)).toEqual({
-      ok: true,
-      value: { ...settings, provider },
-    });
-  });
-
-  it("on Rex, names the supported agents when it rejects one", () => {
-    expect(
-      resolveRunnerSettings(config, { runner: "rex", ...none, provider: "claudeAgent" }),
-    ).toEqual({ ok: false, error: expect.stringMatching(/"claudeAgent".*claude, codex/) });
-  });
-});
 
 describe("addBatch", () => {
   it("queues a stacked DAG regardless of job order and schedules once", async () => {

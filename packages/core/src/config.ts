@@ -4,13 +4,23 @@ export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const PUSH_MODES = ["wait", "auto"] as const;
 
 export const RUNNERS = ["t3", "rex"] as const;
-export const AGENTS = ["claude", "codex"] as const;
+// Each name is the command that starts the agent.
+export const AGENTS = ["claude", "codex", "pi", "grok", "opencode", "agy"] as const;
 
 export type PushMode = (typeof PUSH_MODES)[number];
 export type RunnerName = (typeof RUNNERS)[number];
 export type AgentName = (typeof AGENTS)[number];
 
 export const RUNNER_LABELS: Record<RunnerName, string> = { t3: "T3 Code", rex: "Rex" };
+
+export const AGENT_LABELS: Record<AgentName, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  pi: "Pi",
+  grok: "Grok Build",
+  opencode: "OpenCode",
+  agy: "Antigravity",
+};
 
 export type PromptOverrides = Partial<Record<PromptKind, string>>;
 

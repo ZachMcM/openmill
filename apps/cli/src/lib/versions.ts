@@ -3,8 +3,17 @@ import type { AgentName } from "@openmill/core";
 
 export const MIN_NODE_MAJOR = 24;
 
-// The first releases that report their status to the terminal, which is how Rex jobs are tracked.
-const MIN_AGENT_VERSIONS: Record<AgentName, string> = { claude: "2.1.295", codex: "0.163.0" };
+// The oldest releases that report their status to the terminal in a way Rex jobs can rely on. Earlier
+// Pi versions don't report their trust prompt, and earlier Antigravity versions send the job's prompt
+// before the user trusts the folder.
+const MIN_AGENT_VERSIONS: Record<AgentName, string> = {
+  claude: "2.1.295",
+  codex: "0.163.0",
+  pi: "1.6.1",
+  grok: "1.0.52",
+  opencode: "2.2.0",
+  agy: "1.5.32",
+};
 
 export function meetsNodeVersion(version: string): boolean {
   return Number(version.replace(/^v/, "").split(".")[0]) >= MIN_NODE_MAJOR;

@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import * as p from "@clack/prompts";
 import {
-  AGENTS,
   CONFIG_KEYS,
   DEFAULT_CONFIG,
   PUSH_MODES,
@@ -17,6 +16,7 @@ import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import { warnUnusableAgents } from "../../lib/agent-warnings.ts";
 import {
+  AGENT_OPTIONS,
   configValidator,
   pickScope,
   scopeRepo,
@@ -148,12 +148,10 @@ async function promptValue(snapshot: Snapshot, key: Key): Promise<string | undef
 
   switch (key) {
     case "agent":
-      return selectValue(
-        DESCRIPTIONS[key],
-        AGENTS.map((agent) => ({ value: agent })),
-        text(value),
-        { label: "None", hint: "pass --provider for each job" },
-      );
+      return selectValue(DESCRIPTIONS[key], AGENT_OPTIONS, text(value), {
+        label: "None",
+        hint: "pass --provider for each job",
+      });
     case "review_push":
     case "ci_push":
       return selectValue(

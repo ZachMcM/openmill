@@ -9,19 +9,19 @@ Every `openmill` command, flag, and environment variable.
 Queue a GitHub issue URL, Linear URL, Jira URL, Notion URL, local markdown file, inline prompt, or
 interactive session.
 
-| Flag                  | Description                                                                                      |
-| --------------------- | ------------------------------------------------------------------------------------------------ |
-| `--id <id>`           | Job ID (auto-derived if omitted)                                                                 |
-| `--deps <id...>`      | One or more dependency job IDs to stack on top of                                                |
-| `-p, --prompt <text>` | Inline prompt target                                                                             |
-| `--interactive`       | Create a stacked worktree and start the agent without the automatic PR workflow                  |
-| `--repo <path>`       | Target repo (defaults to the git root of the current directory)                                  |
-| `--base <branch>`     | Override the base branch for this job                                                            |
-| `--provider <name>`   | Agent for this job: `claude` or `codex` on Rex, a provider on T3 Code (requires `--model` there) |
-| `--model <name>`      | Override the model for this job                                                                  |
-| `--effort <level>`    | Override the effort level for this job (requires `--provider` and `--model` on T3 Code)          |
-| `--force`             | Replace an existing job with the same ID from scratch                                            |
-| `--batch <path>`      | Queue multiple jobs and their `deps` from a JSON file, or `-` to read stdin                      |
+| Flag                  | Description                                                                                                                        |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `--id <id>`           | Job ID (auto-derived if omitted)                                                                                                   |
+| `--deps <id...>`      | One or more dependency job IDs to stack on top of                                                                                  |
+| `-p, --prompt <text>` | Inline prompt target                                                                                                               |
+| `--interactive`       | Create a stacked worktree and start the agent without the automatic PR workflow                                                    |
+| `--repo <path>`       | Target repo (defaults to the git root of the current directory)                                                                    |
+| `--base <branch>`     | Override the base branch for this job                                                                                              |
+| `--provider <name>`   | Agent for this job: `claude`, `codex`, `pi`, `grok`, `opencode`, or `agy` on Rex, a provider on T3 Code (requires `--model` there) |
+| `--model <name>`      | Override the model for this job                                                                                                    |
+| `--effort <level>`    | Override the effort level for this job (requires `--provider` and `--model` on T3 Code)                                            |
+| `--force`             | Replace an existing job with the same ID from scratch                                                                              |
+| `--batch <path>`      | Queue multiple jobs and their `deps` from a JSON file, or `-` to read stdin                                                        |
 
 `--batch` accepts either a JSON array of job objects or an object with a `jobs` array and optional
 defaults (`repo`, `base`, `provider`, `model`, `effort`, `force`). Each job object supports
@@ -45,15 +45,15 @@ watching it right away. When `target` is a branch with no open PR yet, the job s
 an existing thread if it's on the PR's branch. Otherwise, and always on Rex, openmill starts an
 agent on `origin/<branch>` when a follow-up or conflicting restack needs one.
 
-| Flag                | Description                                                                                                     |
-| ------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `--id <id>`         | Job ID (auto-derived from the branch or PR if omitted)                                                          |
-| `--deps <id...>`    | Dependency job IDs to stack on top of (comma-separated or repeated)                                             |
-| `--repo <path>`     | Target repo (defaults to the git root of the current directory)                                                 |
-| `--base <branch>`   | Base branch when adopting a branch with no open PR and no `--deps`                                              |
-| `--provider <name>` | Agent for follow-ups and restacks: `claude` or `codex` on Rex, a provider on T3 Code (requires `--model` there) |
-| `--model <name>`    | Override the model for follow-ups and restacks                                                                  |
-| `--effort <level>`  | Override the effort level for follow-ups and restacks (requires `--provider` and `--model` on T3 Code)          |
+| Flag                | Description                                                                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--id <id>`         | Job ID (auto-derived from the branch or PR if omitted)                                                                                            |
+| `--deps <id...>`    | Dependency job IDs to stack on top of (comma-separated or repeated)                                                                               |
+| `--repo <path>`     | Target repo (defaults to the git root of the current directory)                                                                                   |
+| `--base <branch>`   | Base branch when adopting a branch with no open PR and no `--deps`                                                                                |
+| `--provider <name>` | Agent for follow-ups and restacks: `claude`, `codex`, `pi`, `grok`, `opencode`, or `agy` on Rex, a provider on T3 Code (requires `--model` there) |
+| `--model <name>`    | Override the model for follow-ups and restacks                                                                                                    |
+| `--effort <level>`  | Override the effort level for follow-ups and restacks (requires `--provider` and `--model` on T3 Code)                                            |
 
 ### `openmill ls`
 
@@ -99,10 +99,10 @@ a turn. That can take up to 30 seconds right after Rex restarts.
 
 ### `openmill cancel <id>`
 
-Cancel the job in openmill. On Rex, this also interrupts the agent's turn and leaves its tab open. openmill
-can't interrupt a T3 Code turn, so if one is still running, it prints the thread link and you stop
-it in T3 Code. The job picker asks for confirmation when a job is running. `openmill cancel <id>`
-doesn't.
+Cancel the job in openmill. On Rex, this also interrupts the agent's turn and leaves its tab open,
+except that it closes a Pi tab that is waiting for an answer. openmill can't interrupt a T3 Code
+turn, so if one is still running, it prints the thread link and you stop it in T3 Code. The job
+picker asks for confirmation when a job is running. `openmill cancel <id>` doesn't.
 
 ### `openmill requeue <id>`
 
@@ -173,9 +173,9 @@ built-in default, a global override, or a repo override. `openmill prompt set` a
 
 Show or change where new jobs run. With no argument, it prints the current runner and default agent.
 
-| Flag                      | Description                                                       |
-| ------------------------- | ----------------------------------------------------------------- |
-| `--agent <claude\|codex>` | Default agent for Rex jobs. Only works with `openmill runner rex` |
+| Flag             | Description                                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `--agent <name>` | Default agent for Rex jobs: `claude`, `codex`, `pi`, `grok`, `opencode`, or `agy`. Only works with `openmill runner rex` |
 
 Switching to `rex` needs a default agent. Pass `--agent`, keep the one you set earlier, or pick one
 when asked. The command checks the runner, and for Rex the agent and its version, before it saves

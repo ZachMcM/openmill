@@ -18,8 +18,10 @@ openmill runs completely on your machine.
 - **Your credentials.** openmill runs `git`, `gh`, and `t3` or `rex` as you. Agents have the same
   access you do, including push access to your repos and any MCP servers you configured for them.
 - **Agent approvals.** On Rex, Claude Code runs in its `auto` permission mode. Codex runs in its
-  workspace sandbox with network access and an automatic approval reviewer. On T3 Code, T3 Code's
-  own settings apply.
+  workspace sandbox with network access and an automatic approval reviewer. Grok Build and
+  Antigravity run in their `auto` modes. OpenCode runs with `--auto`, which approves everything its
+  config doesn't deny, and Pi has no approvals, so both can run any command as you. On T3 Code, T3
+  Code's own settings apply.
 - **Local state.** Config, the SQLite database, logs, and worktrees all live under `~/.openmill`
   (or `OPENMILL_HOME`). openmill doesn't write anything to your repos except the branches its jobs
   push.

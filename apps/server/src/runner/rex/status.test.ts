@@ -11,6 +11,11 @@ const codexProcess = {
   child: { pid: 51020, name: "codex", argv0: "codex" },
   foreground: { pid: 51020, name: "codex", argv0: "codex" },
 };
+const piProcess = { last_exit: null, foreground: { pid: 20821, name: "node", argv0: "pi" } };
+const grokProcess = {
+  last_exit: null,
+  foreground: { pid: 38477, name: "agent-host-2.0.25-macos-aarch64", argv0: "grok" },
+};
 const restoredShell = {
   last_exit: null,
   child: { pid: 55279, name: "login" },
@@ -69,6 +74,8 @@ describe("parseOccupant", () => {
   it("tells an agent from a restored shell and a program that exited", () => {
     expect(parseOccupant(claudeProcess)).toEqual({ kind: "agent", agent: "claude", pid: 50952 });
     expect(parseOccupant(codexProcess)).toEqual({ kind: "agent", agent: "codex", pid: 51020 });
+    expect(parseOccupant(piProcess)).toEqual({ kind: "agent", agent: "pi", pid: 20821 });
+    expect(parseOccupant(grokProcess)).toEqual({ kind: "agent", agent: "grok", pid: 38477 });
     expect(parseOccupant(restoredShell)).toEqual({ kind: "shell" });
     expect(parseOccupant(quickFailure)).toEqual({ kind: "exited", notFound: false });
     expect(parseOccupant(missingCommand)).toEqual({ kind: "exited", notFound: true });
@@ -106,6 +113,31 @@ describe("parseThread", () => {
 
     expect(trust.pendingRequestCount).toBe(1);
     expect(trust).not.toHaveProperty("pendingRequestReason");
+  });
+
+  it("ignores the sign-in antigravity asks for while it loads the saved one", () => {
+    const signIn = {
+      records: [
+        {
+          state: "blocked",
+          kind: "auth",
+          app: "antigravity",
+          msg: "Sign in required",
+          updated_at: "2026-12-26T20:32:33.000Z",
+          owner: { pid: 36136, name: "agy" },
+        },
+      ],
+    };
+    const shownAt = Date.parse("2026-12-26T20:32:33.000Z");
+
+    expect(parseThread("block:1", signIn, 36136, shownAt + 1_000)).toMatchObject({
+      status: "running",
+      pendingRequestCount: 0,
+    });
+    expect(parseThread("block:1", signIn, 36136, shownAt + 5_000)).toMatchObject({
+      pendingRequestCount: 1,
+      pendingRequestReason: "Sign in required",
+    });
   });
 
   it("keeps a turn open while a child works, and never ends it on a child's done", () => {

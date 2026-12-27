@@ -1,6 +1,5 @@
 import * as p from "@clack/prompts";
 import {
-  AGENTS,
   RUNNER_LABELS,
   RUNNERS,
   type AgentName,
@@ -9,6 +8,7 @@ import {
 } from "@openmill/core";
 import { requireRex } from "@openmill/server";
 import pc from "picocolors";
+import { AGENT_OPTIONS } from "./config-prompts.ts";
 import { run } from "./system.ts";
 import { answer } from "./ui.ts";
 import { supportedAgentVersion } from "./versions.ts";
@@ -43,7 +43,7 @@ export async function selectAgent(current?: AgentName): Promise<AgentName> {
   return answer(
     await p.select<AgentName>({
       message: "Which agent should Rex jobs use by default?",
-      options: AGENTS.map((value) => ({ value })),
+      options: AGENT_OPTIONS,
       initialValue: current,
     }),
   );

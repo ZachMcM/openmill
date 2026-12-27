@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import type { AgentName } from "@openmill/core";
 import { z } from "zod";
 import type { ThreadState } from "../types.ts";
@@ -6,9 +7,14 @@ import { isAgent } from "./agents.ts";
 // The exit code a shell uses for a command it can't find.
 const NOT_FOUND_EXIT_CODE = 127;
 
+// Antigravity asks for a sign-in for about a second at every start, until it loads the saved one.
+const AUTH_SETTLE_MS = 5_000;
+
 const processSchema = z.object({
   last_exit: z.object({ exit_code: z.number().optional() }).nullish(),
-  foreground: z.object({ pid: z.number(), name: z.string() }).nullish(),
+  foreground: z
+    .object({ pid: z.number(), name: z.string(), argv0: z.string().optional() })
+    .nullish(),
 });
 
 const statusSchema = z.object({
@@ -16,6 +22,7 @@ const statusSchema = z.object({
     z.object({
       id: z.string().optional(),
       state: z.string(),
+      kind: z.string().optional(),
       msg: z.string().optional(),
       updated_at: z.coerce.date(),
       owner: z.object({ pid: z.number(), name: z.string() }).nullish(),
@@ -58,8 +65,11 @@ export function parseOccupant(process: unknown): Occupant {
     return { kind: "other", name: null };
   }
 
-  if (isAgent(foreground.name)) {
-    return { kind: "agent", agent: foreground.name, pid: foreground.pid };
+  // Pi runs as node, and Grok's binary can be named after its version.
+  const agent = [foreground.name, basename(foreground.argv0 ?? "")].find(isAgent);
+
+  if (agent) {
+    return { kind: "agent", agent, pid: foreground.pid };
   }
 
   return SHELLS.has(foreground.name) ? { kind: "shell" } : { kind: "other", name: foreground.name };
@@ -78,15 +88,17 @@ type Turn = Pick<
   "status" | "statusUpdatedAt" | "pendingRequestCount" | "pendingRequestReason" | "error"
 >;
 
-function readTurn(records: StatusRecord[]): Turn {
+function readTurn(records: StatusRecord[], now: number): Turn {
   const blocked = records.find(({ state }) => state === "blocked");
 
   if (blocked) {
+    const settling = blocked.kind === "auth" && now - blocked.updated_at.getTime() < AUTH_SETTLE_MS;
+
     return {
       status: "running",
       statusUpdatedAt: blocked.updated_at,
-      pendingRequestCount: 1,
-      ...(blocked.msg ? { pendingRequestReason: blocked.msg } : {}),
+      pendingRequestCount: settling ? 0 : 1,
+      ...(blocked.msg && !settling ? { pendingRequestReason: blocked.msg } : {}),
       error: null,
     };
   }
@@ -110,14 +122,19 @@ function readTurn(records: StatusRecord[]): Turn {
 }
 
 // Records with an id describe part of an agent's work, such as a background task.
-export function parseThread(threadId: string, status: unknown, pid: number): ThreadState {
+export function parseThread(
+  threadId: string,
+  status: unknown,
+  pid: number,
+  now = Date.now(),
+): ThreadState {
   const records = ownedRecords(status, pid);
 
   return {
     threadId,
     title: null,
     link: null,
-    ...readTurn(records),
+    ...readTurn(records, now),
     activeRunId: null,
     latestRunId: null,
     pendingBackgroundTasks: records.filter(

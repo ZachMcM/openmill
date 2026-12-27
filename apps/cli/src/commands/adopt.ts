@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import {
+  AGENTS,
   parseAdoptTarget,
   parseEffort,
   parseModel,
@@ -38,7 +39,7 @@ export function adoptCommand(): Command {
     .option("--base <branch>", "base branch when adopting a branch with no open PR and no --deps")
     .option(
       "--provider <name>",
-      "agent for follow-ups and restacks: claude or codex on Rex, a provider on T3 Code (needs --model there)",
+      `agent for follow-ups and restacks: ${AGENTS.join(", ")} on Rex, a provider on T3 Code (needs --model there)`,
       parseOption(parseProvider),
     )
     .option("--model <name>", "model for follow-ups and restacks", parseOption(parseModel))
