@@ -2,7 +2,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { readConfig, writeRepoConfigValue, writeSetupFields } from "./config-store.ts";
+import {
+  readConfig,
+  writeConfigValue,
+  writeRepoConfigValue,
+  writeSetupFields,
+} from "./config-store.ts";
 
 let dir: string;
 let path: string;
@@ -49,4 +54,32 @@ it("removes settings that belong to a replaced runner or agent", async () => {
   await writeSetupFields(path, { runner: "t3" });
   expect(stored()).toMatchObject({ runner: "t3" });
   expect(stored()).not.toHaveProperty("agent");
+});
+
+it("removes only the settings saved for the runner or agent that a config edit replaces", async () => {
+  const app = "/work/app";
+  const repo = async () => (await readConfig(path)).repos?.[app];
+  const rex = { runner: "rex", agent: "claude", model: "opus", effort: "high" };
+
+  save({
+    ...rex,
+    repos: { [app]: { agent: "claude", model: "sonnet", effort: "low", base: "dev" } },
+  });
+
+  await writeConfigValue(path, "model", "haiku");
+  expect(stored()).toMatchObject({ model: "haiku", effort: "high" });
+
+  await writeRepoConfigValue(path, app, "agent", undefined);
+  expect(await repo()).toEqual({ model: "sonnet", effort: "low", base: "dev" });
+
+  await writeRepoConfigValue(path, app, "agent", "codex");
+  expect(await repo()).toEqual({ agent: "codex", base: "dev" });
+
+  await writeRepoConfigValue(path, app, "runner", "t3");
+  expect(await repo()).toEqual({ runner: "t3", base: "dev" });
+
+  await writeConfigValue(path, "agent", null);
+  expect(stored()).toMatchObject({ runner: "rex", agent: null });
+  expect(stored()).not.toHaveProperty("model");
+  expect(stored()).not.toHaveProperty("effort");
 });

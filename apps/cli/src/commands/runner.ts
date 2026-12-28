@@ -3,6 +3,7 @@ import {
   RUNNER_LABELS,
   RUNNERS,
   isAgent,
+  resolveExecution,
   type AgentName,
   type Config,
   type RunnerName,
@@ -10,6 +11,7 @@ import {
 import { Argument, Command, Option } from "commander";
 import pc from "picocolors";
 import { connect } from "../lib/connect.ts";
+import { formatFields } from "../lib/output.ts";
 import {
   countByRunner,
   pickAgent,
@@ -19,31 +21,25 @@ import {
   unfinishedOn,
   type Picked,
 } from "../lib/runners.ts";
+import { reportRemoved, settingFields, warnProblem } from "../lib/settings.ts";
 import { isInteractive, warn } from "../lib/ui.ts";
 
 interface RunnerOptions {
   agent?: AgentName;
 }
 
-function describe({ runner, agent, model }: Config): string {
-  return [
-    `${pc.dim("runner:")} ${runner} (${RUNNER_LABELS[runner]})`,
-    `${pc.dim("agent:")}  ${agent ?? "-"}${runner === "t3" && agent && !model ? pc.dim(" (needs a default model)") : ""}`,
-  ].join("\n");
-}
-
 async function resolveAgent(chosen: AgentName | undefined, config: Config): Promise<AgentName> {
-  const agent = chosen ?? config.agent;
+  const agent = chosen ?? resolveExecution(config, { runner: "rex" }).agent;
 
   if (isAgent(agent)) {
     return agent;
   }
 
   if (!isInteractive()) {
-    throw new Error(`Rex needs a default agent; pass --agent <${AGENTS.join("|")}>`);
+    throw new Error(`Rex needs an agent; pass --agent <${AGENTS.join("|")}>`);
   }
 
-  return selectAgent();
+  return selectAgent(config.agent);
 }
 
 async function switchRunner(requested: RunnerName, options: RunnerOptions): Promise<void> {
@@ -61,9 +57,14 @@ async function switchRunner(requested: RunnerName, options: RunnerOptions): Prom
 
   const agent = pickedAgent?.value;
 
-  await client.runner.set({ runner, agent, allowMissing: pickedRunner.todo !== undefined });
+  const { config } = await client.runner.set({
+    runner,
+    agent,
+    allowMissing: pickedRunner.todo !== undefined,
+  });
 
   console.log(`new jobs run in ${RUNNER_LABELS[runner]}${agent ? ` with ${agent}` : ""}`);
+  reportRemoved({ config: current }, { config }, runner === current.runner ? "agent" : "runner");
 
   const { jobs } = await client.jobs.list();
 
@@ -78,16 +79,20 @@ async function switchRunner(requested: RunnerName, options: RunnerOptions): Prom
   if (reminder) {
     warn(reminder);
   }
+
+  warnProblem(config);
 }
 
 export function runnerCommand(): Command {
   return new Command("runner")
     .description("show or change where new jobs run")
     .addArgument(new Argument("[runner]", "where new jobs run").choices(RUNNERS))
-    .addOption(new Option("--agent <name>", "default agent for Rex jobs").choices(AGENTS))
+    .addOption(new Option("--agent <name>", "default agent, only with rex").choices(AGENTS))
     .action(async (runner: RunnerName | undefined, options: RunnerOptions) => {
       if (options.agent && runner !== "rex") {
-        throw new Error("--agent only works with openmill runner rex");
+        throw new Error(
+          "--agent only works with openmill runner rex; use openmill config set agent <name> instead",
+        );
       }
 
       if (runner) {
@@ -98,6 +103,7 @@ export function runnerCommand(): Command {
 
       const { config } = await (await connect()).config.get();
 
-      console.log(describe(config));
+      console.log(formatFields(settingFields(config)));
+      warnProblem(config);
     });
 }

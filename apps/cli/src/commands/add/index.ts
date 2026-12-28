@@ -1,25 +1,13 @@
 import { resolve } from "node:path";
 import * as p from "@clack/prompts";
-import {
-  AGENTS,
-  fallbackIdPrefix,
-  parseEffort,
-  parseModel,
-  parseAgent,
-  RUNNERS,
-} from "@openmill/core";
+import { fallbackIdPrefix } from "@openmill/core";
 import { ApiClientError, type Client } from "@openmill/server/client";
-import { Command, Option } from "commander";
+import { Command } from "commander";
 import pc from "picocolors";
-import { executionOptions, providerOption } from "../../lib/agent-option.ts";
-import { warnUnusableAgents } from "../../lib/agent-warnings.ts";
+import { addExecutionOptions, executionOptions } from "../../lib/agent-option.ts";
 import { connect } from "../../lib/connect.ts";
-import {
-  collectOption,
-  parseOption,
-  resolveTargetInput,
-  type ResolvedTargetInput,
-} from "../../lib/target.ts";
+import { warnUnusableAgents } from "../../lib/settings.ts";
+import { collectOption, resolveTargetInput, type ResolvedTargetInput } from "../../lib/target.ts";
 import { answer, Cancelled, isInteractive, spin } from "../../lib/ui.ts";
 import { addBatchFromInput } from "./batch.ts";
 import { promptAdd, type AddOptions } from "./prompts.ts";
@@ -35,12 +23,17 @@ Batch JSON example:
   cat stack.json | openmill add --batch -
 
   {
+    "runner": "rex",
+    "agent": "codex",
     "jobs": [
       { "target": "https://linear.app/acme/issue/ENG-140/session-store" },
       { "target": "docs/login-ui.md", "deps": ["eng-140"] },
-      { "id": "rate-limit", "prompt": "Add rate limiting", "deps": ["login-ui"] }
+      { "id": "rate-limit", "prompt": "Add rate limiting", "deps": ["login-ui"], "effort": "high" }
     ]
   }
+
+  Top-level settings and flags apply to every job, and a job's own settings win.
+  null clears an inherited agent, model, or effort.
 `;
 
 async function fetchActiveJobs(client: Client, repo: string) {
@@ -97,11 +90,11 @@ async function addInteractively(options: AddOptions): Promise<void> {
   const job = await queue(client, input.resolved, input.options);
 
   p.outro(`${job.action} ${job.id}`);
-  await warnUnusableAgents([{ runner: job.runner, agent: job.agent }]);
+  await warnUnusableAgents([job]);
 }
 
 export function addCommand(): Command {
-  return new Command("add")
+  const command = new Command("add")
     .description(
       "queue a GitHub/Linear/Jira/Notion URL, local file, inline prompt, or interactive session",
     )
@@ -121,30 +114,10 @@ export function addCommand(): Command {
     )
     .option("--repo <path>", "target repo (default: the git root of the current directory)")
     .option("--base <branch>", "base branch for jobs with no dependency")
-    .addOption(
-      new Option(
-        "--runner <name>",
-        "where this job runs (default: the repo's or global runner)",
-      ).choices(RUNNERS),
-    )
-    .option(
-      "--agent <name>",
-      `agent for this job: ${AGENTS.join(", ")}, or a provider instance ID on T3 Code (needs a model there); "default" clears the configured one`,
-      parseOption(parseAgent),
-    )
-    .addOption(providerOption())
-    .option(
-      "--model <name>",
-      'model for this job; "default" clears the configured one',
-      parseOption(parseModel),
-    )
-    .option(
-      "--effort <level>",
-      'effort for this job (needs an agent and a model on T3 Code); "default" clears the configured one',
-      parseOption(parseEffort),
-    )
     .option("--force", "re-queue a job that already started", false)
-    .option("--batch <path>", "queue multiple jobs from a JSON file, or - to read stdin")
+    .option("--batch <path>", "queue multiple jobs from a JSON file, or - to read stdin");
+
+  return addExecutionOptions(command, "new jobs")
     .addHelpText("after", BATCH_HELP)
     .action(async (target: string | undefined, flags: AddCommandOptions) => {
       const options = executionOptions(flags);
@@ -184,6 +157,6 @@ export function addCommand(): Command {
       const job = await spin(`queuing ${label}`, () => submit(client, resolved, options));
 
       console.log(`${pc.green(job.action)} ${pc.bold(job.id)}`);
-      await warnUnusableAgents([{ runner: job.runner, agent: job.agent }]);
+      await warnUnusableAgents([job]);
     });
 }

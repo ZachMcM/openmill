@@ -9,25 +9,28 @@ import {
   isConfigKey,
   isRepoConfigKey,
   isRepoOnlyKey,
+  resolveExecution,
   unknownConfigKey,
+  type ClearableKey,
   type ConfigKey,
   type PushMode,
   type RepoConfigKey,
 } from "@openmill/core";
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
-import { warnConfiguredAgent } from "../../lib/agent-warnings.ts";
 import {
-  AGENT_OPTIONS,
+  CLEAR,
   RUNNER_OPTIONS,
+  T3_DEFAULT,
   configValidator,
   pickScope,
-  promptT3Agent,
+  promptAgent,
   scopeRepo,
   selectValue,
   type Scope,
 } from "../../lib/config-prompts.ts";
 import { connect } from "../../lib/connect.ts";
+import { reportRemoved, warnConfiguredSettings } from "../../lib/settings.ts";
 import { clearableValue } from "../../lib/target.ts";
 import { answer } from "../../lib/ui.ts";
 
@@ -39,6 +42,7 @@ interface KeyState {
   explicit: unknown;
   inherited: unknown;
   overridden: boolean;
+  from: string;
 }
 
 const DONE = "done";
@@ -89,15 +93,34 @@ function fetchConfig(client: Client, scope: Scope) {
   return client.config.get(scopeRepo(scope));
 }
 
-function keyState({ config, repo }: Snapshot, key: Key): KeyState {
+// What a repo gets for a setting it doesn't set. Its own runner or agent can clear the global value.
+function inheritedSetting({ config, repo }: Snapshot, key: ClearableKey): string | null {
+  const { [key]: _, ...others } = repo?.overrides ?? {};
+
+  return resolveExecution(config, others)[key];
+}
+
+export function keyState(snapshot: Snapshot, key: Key): KeyState {
+  const { config, repo } = snapshot;
   const global = isRepoOnlyKey(key) ? undefined : config[key];
 
   if (repo && isRepoConfigKey(key)) {
+    const inherited = isClearableKey(key) ? inheritedSetting(snapshot, key) : global;
+    const overridden = key in repo.overrides;
+    let from = isRepoOnlyKey(key) ? "" : "global";
+
+    if (overridden) {
+      from = "repo";
+    } else if (global && inherited === null) {
+      from = `cleared by repo ${repo.resolved.runner === config.runner ? "agent" : "runner"}`;
+    }
+
     return {
       value: repo.resolved[key],
       explicit: repo.overrides[key],
-      inherited: global,
-      overridden: key in repo.overrides,
+      inherited,
+      overridden,
+      from,
     };
   }
 
@@ -108,6 +131,7 @@ function keyState({ config, repo }: Snapshot, key: Key): KeyState {
     explicit: global,
     inherited: fallback,
     overridden: global !== undefined && !isDeepStrictEqual(global, fallback),
+    from: "global",
   };
 }
 
@@ -116,13 +140,13 @@ function currentValue(snapshot: Snapshot, key: Key): string {
 }
 
 function keyOption(snapshot: Snapshot, key: Key, width: number) {
-  const { overridden } = keyState(snapshot, key);
+  const { overridden, from } = keyState(snapshot, key);
   let hint = DESCRIPTIONS[key];
 
   if (overridden && snapshot.repo) {
     hint = "repo override";
   } else if (snapshot.repo && !isRepoOnlyKey(key)) {
-    hint = "inherited from global";
+    hint = from === "global" ? "inherited from global" : from;
   }
 
   return { value: key, label: `${key.padEnd(width)}  ${currentValue(snapshot, key)}`, hint };
@@ -143,7 +167,7 @@ async function promptText(
     await p.text({
       message: DESCRIPTIONS[key],
       placeholder: blank === undefined ? undefined : `blank ${blank}`,
-      initialValue: String(current ?? ""),
+      initialValue: current === null ? CLEAR : String(current ?? ""),
       validate: configValidator(key, { allowBlank: blank !== undefined }),
     }),
   ).trim();
@@ -160,23 +184,25 @@ async function promptValue(snapshot: Snapshot, key: Key): Promise<string | undef
   switch (key) {
     case "runner":
       return selectValue(DESCRIPTIONS[key], RUNNER_OPTIONS, text(value), reset);
-    case "agent":
-      return (snapshot.repo?.resolved ?? snapshot.config).runner === "rex"
-        ? selectValue(
-            DESCRIPTIONS[key],
-            AGENT_OPTIONS,
-            text(value),
-            inRepo ? reset : { label: "None", hint: "pass --agent for each job" },
-          )
-        : promptT3Agent(
-            DESCRIPTIONS[key],
-            text(value),
-            inRepo ? reset : { label: "None", hint: "use the T3 Code project default" },
-          );
+    case "agent": {
+      const { runner } = snapshot.repo?.resolved ?? snapshot.config;
+      const clear =
+        runner === "t3" ? T3_DEFAULT : { label: "None", hint: "pass --agent for each job" };
+
+      return promptAgent(
+        runner,
+        DESCRIPTIONS[key],
+        inRepo
+          ? { current: explicit === null ? CLEAR : text(value), clear, reset }
+          : { current: text(value), reset: clear },
+      );
+    }
     case "model":
     case "effort":
       return promptText(key, explicit, {
-        blank: inRepo ? `inherits global (${globalLabel})` : "uses the runner's or agent's default",
+        blank: inRepo
+          ? `inherits global (${globalLabel}), "${CLEAR}" clears it`
+          : "uses the runner's or agent's default",
       });
     case "review_push":
     case "ci_push":
@@ -213,13 +239,29 @@ async function promptValue(snapshot: Snapshot, key: Key): Promise<string | undef
   }
 }
 
-export async function setConfigValue(
+// Leaving out the value unsets the key.
+export async function saveValue(
   client: Client,
   key: string,
-  value: string,
+  value: string | undefined,
   repo: string | undefined,
-): Promise<void> {
-  await client.config.set(key, isClearableKey(key) ? clearableValue(value) : value, repo);
+): Promise<Snapshot> {
+  const before = await client.config.get(repo);
+
+  if (value === undefined) {
+    await client.config.unset(key, repo);
+  } else {
+    await client.config.set(key, isClearableKey(key) ? clearableValue(value) : value, repo);
+  }
+
+  const after = await client.config.get(repo);
+
+  if (key === "runner" || isClearableKey(key)) {
+    reportRemoved(before, after, key);
+    await warnConfiguredSettings(after);
+  }
+
+  return after;
 }
 
 async function saveKey(
@@ -228,21 +270,9 @@ async function saveKey(
   key: Key,
   value: string | undefined,
 ): Promise<Snapshot> {
-  const repo = scopeRepo(scope);
-
-  if (value === undefined) {
-    await client.config.unset(key, repo);
-  } else {
-    await setConfigValue(client, key, value, repo);
-  }
-
-  const snapshot = await fetchConfig(client, scope);
+  const snapshot = await saveValue(client, key, value, scopeRepo(scope));
 
   p.log.success(`${key}: ${currentValue(snapshot, key)}`);
-
-  if (key === "agent" || key === "runner") {
-    await warnConfiguredAgent(snapshot);
-  }
 
   return snapshot;
 }

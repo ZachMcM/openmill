@@ -497,7 +497,7 @@ describe("addBatch", () => {
 
     await expect(addJob(ctx, promptReq(repo, { id: "job" }), rex)).rejects.toMatchObject({
       status: 400,
-      message: expect.stringContaining("no agent"),
+      message: expect.stringContaining("Rex needs an agent"),
     });
     expect(listJobs(db)).toEqual([]);
 

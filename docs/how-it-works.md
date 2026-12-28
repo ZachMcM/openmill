@@ -219,7 +219,7 @@ These apply to Rex jobs unless noted:
 - If you delete a job's Antigravity conversation, its next follow-up starts a new one without the
   original prompt, because Antigravity doesn't report that the old one is missing.
 - openmill's Grok Build support hasn't been tested with a signed-in account.
-- `openmill doctor` checks only the global default agent. One from `--provider` or a repo's config
+- `openmill doctor` checks only the global default agent. One from `--agent` or a repo's config
   is checked when its job starts, and the job fails if the agent is missing or too old.
 - If you cancel a job at the moment openmill sends it a message, the agent may keep running.
 - Re-adding a job with `--force` can briefly show it as `failed` and send a notification before it is
@@ -227,5 +227,7 @@ These apply to Rex jobs unless noted:
 - If closing a tab fails partway through `openmill add --batch --force`, the tabs already closed stay
   closed and openmill doesn't re-queue any of the jobs.
 - openmill can't interrupt a T3 Code turn. Stop it in T3 Code.
+- T3 Code v0.1.18 rejects a model without an agent. openmill accepts that combination, but the job
+  fails when it starts, so set an agent whenever you set a model.
 
 See [Usage](./usage.md), [CLI reference](./cli.md), and [Configuration](./configuration.md).

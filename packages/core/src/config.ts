@@ -369,21 +369,26 @@ const promptsSchema = {
 } as const;
 
 const overridableProperties = {
-  runner: { enum: RUNNERS, description: "Where new jobs run." },
+  runner: {
+    enum: RUNNERS,
+    description:
+      "Where new jobs run. A repo that changes it doesn't inherit the global agent, model, or effort.",
+  },
   agent: {
     ...clearableString,
     examples: AGENTS,
     description:
-      "Default agent for new jobs, or null for the runner's default. Rex takes only the listed names. T3 Code also takes a provider instance ID, and needs a model with it.",
+      "Default agent for new jobs. Rex needs one of the listed names. T3 Code also takes a provider instance ID, needs a model with it, and uses its project defaults when this is null or missing. A repo that changes it doesn't inherit the global model or effort.",
   },
   model: {
     ...clearableString,
-    description: "Default model for new jobs, or null for the runner's or agent's default.",
+    description:
+      "Default model for new jobs, passed as is to the runner or agent. Null clears an inherited one. A repo that changes only this keeps the global effort.",
   },
   effort: {
     ...clearableString,
     description:
-      "Default effort for new jobs, or null for the model's default. T3 Code needs an agent and a model with it.",
+      "Default effort for new jobs. Null clears an inherited one. T3 Code needs an agent and a model with it.",
   },
   concurrency: { ...positiveInteger, description: "Jobs that can run at once." },
   trusted_bots: {

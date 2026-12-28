@@ -1,9 +1,9 @@
-import { RUNNER_LABELS } from "@openmill/core";
 import { Command } from "commander";
 import pc from "picocolors";
 import { resolveJob } from "../lib/job-picker.ts";
 import { branchLabel } from "../lib/jobs.ts";
 import { formatFields, formatRuns } from "../lib/output.ts";
+import { settingFields } from "../lib/settings.ts";
 import { state } from "../lib/ui.ts";
 
 export function showCommand(): Command {
@@ -31,7 +31,6 @@ export function showCommand(): Command {
       const targetLabel =
         job.targetKind === "none" ? "interactive" : `${job.targetKind}: ${job.targetRef ?? ""}`;
       const mode: Array<[string, string]> = job.interactive ? [["mode", "interactive"]] : [];
-      const unset = pc.dim(job.runner === "t3" ? "(T3 Code default)" : "(agent default)");
       const link: Array<[string, string]> = job.threadLink ? [["threadLink", job.threadLink]] : [];
       const title: Array<[string, string]> = job.prTitle ? [["title", job.prTitle]] : [];
       const fields: Array<[string, string]> = [
@@ -43,10 +42,7 @@ export function showCommand(): Command {
         ["state", `${state(job.state)}${job.reason ? ` (${job.reason})` : ""}`],
         ["branch", branchLabel(job)],
         ["worktree", job.worktree],
-        ["runner", RUNNER_LABELS[job.runner]],
-        ["agent", job.agent ?? unset],
-        ["model", job.model ?? unset],
-        ["effort", job.effort ?? unset],
+        ...settingFields(job),
         ["thread", job.threadId ?? "-"],
         ...link,
         ["pr", job.prUrl ?? "-"],

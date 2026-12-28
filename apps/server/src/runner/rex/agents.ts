@@ -39,7 +39,7 @@ export interface Launch {
 
 export function validateRexSettings({ agent }: ExecutionSettings): string | undefined {
   if (agent === null) {
-    return `no agent for this job; pass --agent <${AGENTS.join("|")}>, or set a default with openmill config set agent`;
+    return `Rex needs an agent for this job; pass --agent <${AGENTS.join("|")}>, or set a default with openmill config set agent <name>`;
   }
 
   return isAgent(agent) ? undefined : unsupportedAgent(agent);

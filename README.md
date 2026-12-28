@@ -18,9 +18,24 @@ openmill doesn't include an agent. It hands each job to a runner and handles the
 notification work around it. You pick a default runner for new jobs:
 
 - **T3 Code.** [T3 Code](https://t3.codes) is a desktop app and CLI (`t3`) for running coding agents
-  in threads. Each job is a thread, and T3 Code's project settings pick the provider and model.
+  in threads. Each job is a thread. You don't have to configure an agent, because T3 Code's
+  project settings already pick one.
 - **Rex.** Rex is a terminal multiplexer. Each job is a tab running Claude Code, Codex, Pi,
   Grok Build, or Antigravity.
+
+The runner is the only setting T3 Code needs, and Rex also needs an agent. Either of these is a
+complete `~/.openmill/config.json`:
+
+```json
+{ "runner": "t3" }
+```
+
+```json
+{ "runner": "rex", "agent": "codex" }
+```
+
+You can also set a default `agent`, `model`, and `effort`, globally, per repo, or per job. See
+[Runner, agent, model, and effort](docs/configuration.md#runner-agent-model-and-effort).
 
 Switch at any time with `openmill runner t3` or `openmill runner rex`, or use another runner for one
 repo or one job. Jobs you already added stay on the runner they were added with. See
@@ -54,8 +69,8 @@ curl -fsSL https://raw.githubusercontent.com/ZachMcM/openmill/main/install.sh | 
 
 The first install runs `openmill install`, a setup wizard that asks which runner to use, configures
 job concurrency, lets you use the built-in workflow prompts or customize them, and compiles the
-native macOS notification helper (`Openmill.app`). You can override the provider, model, and effort
-per job on `openmill add`. Later installs and updates skip the wizard. Run
+native macOS notification helper (`Openmill.app`). You can override the runner, agent, model, and
+effort per job on `openmill add`. Later installs and updates skip the wizard. Run
 `openmill install --reconfigure` to change those answers, `openmill update` to upgrade, and
 `openmill uninstall` to remove openmill.
 
