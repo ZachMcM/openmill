@@ -143,7 +143,7 @@ export function showJob(db: Queryable, job: Job): JobDetail {
     branch: current.branchName,
     worktree: current.worktreePath,
     prBaseBranch: current.prBaseBranch,
-    provider: run?.provider ?? current.provider,
+    agent: run?.agent ?? current.agent,
     model: run?.model ?? current.model,
     effort: run?.effort ?? current.effort,
     lastResult: run?.result ?? null,
@@ -245,7 +245,7 @@ async function interruptSession(ctx: MillDeps, job: Job, run: Run | undefined): 
   }
 
   try {
-    await runner.interrupt({ threadId: job.threadId, provider: run?.provider ?? job.provider });
+    await runner.interrupt({ threadId: job.threadId, agent: run?.agent ?? job.agent });
 
     return true;
   } catch (error) {
@@ -368,7 +368,7 @@ function summarizeRun(run: Run): RunSummary {
   return {
     id: run.id,
     kind: run.kind,
-    provider: run.provider,
+    agent: run.agent,
     model: run.model,
     effort: run.effort,
     gate: run.gate,

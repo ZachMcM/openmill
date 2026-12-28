@@ -27,7 +27,7 @@ export function sessionRef(job: Job, threadId: string, run: Run | undefined): Se
     branchName: job.branchName,
     jobId: job.id,
     prLabel: prLabel(job),
-    provider: run?.provider ?? job.provider,
+    agent: run?.agent ?? job.agent,
     model: run?.model ?? job.model,
     effort: run?.effort ?? job.effort,
     agentSessionId: job.agentSessionId,

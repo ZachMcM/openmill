@@ -4,13 +4,14 @@ import {
   parseAdoptTarget,
   parseEffort,
   parseModel,
-  parseProvider,
+  parseAgent,
   RUNNERS,
   validateJobId,
   type RunnerName,
 } from "@openmill/core";
 import { Command, Option } from "commander";
 import pc from "picocolors";
+import { providerOption, withAgent } from "../lib/agent-option.ts";
 import { warnUnusableAgents } from "../lib/agent-warnings.ts";
 import { connect } from "../lib/connect.ts";
 import { collectOption, parseDeps, parseOption } from "../lib/target.ts";
@@ -22,6 +23,7 @@ interface AdoptOptions {
   repo?: string;
   base?: string;
   runner?: RunnerName;
+  agent?: string;
   provider?: string;
   model?: string;
   effort?: string;
@@ -47,17 +49,20 @@ export function adoptCommand(): Command {
       ).choices(RUNNERS),
     )
     .option(
-      "--provider <name>",
-      `agent for follow-ups and restacks: ${AGENTS.join(", ")} on Rex, a provider on T3 Code (needs --model there)`,
-      parseOption(parseProvider),
+      "--agent <name>",
+      `agent for follow-ups and restacks: ${AGENTS.join(", ")}, or a provider instance ID on T3 Code (needs a model there)`,
+      parseOption(parseAgent),
     )
+    .addOption(providerOption())
     .option("--model <name>", "model for follow-ups and restacks", parseOption(parseModel))
     .option(
       "--effort <level>",
-      "effort for follow-ups and restacks (needs --provider and --model on T3 Code)",
+      "effort for follow-ups and restacks (needs an agent and a model on T3 Code)",
       parseOption(parseEffort),
     )
-    .action(async (target: string | undefined, options: AdoptOptions) => {
+    .action(async (target: string | undefined, flags: AdoptOptions) => {
+      const options = withAgent(flags);
+
       if (target !== undefined) {
         const parsed = parseAdoptTarget(target);
 
@@ -90,7 +95,7 @@ export function adoptCommand(): Command {
           dependsOn,
           base: options.base,
           runner: options.runner,
-          provider: options.provider,
+          agent: options.agent,
           model: options.model,
           effort: options.effort,
         }),
@@ -104,6 +109,6 @@ export function adoptCommand(): Command {
       console.log(
         `${pc.green("adopted")} ${pc.bold(job.id)} ${state(job.state)} ${pc.dim(`(${details.join(", ")})`)}`,
       );
-      await warnUnusableAgents([{ runner: job.runner, agent: job.provider }]);
+      await warnUnusableAgents([{ runner: job.runner, agent: job.agent }]);
     });
 }

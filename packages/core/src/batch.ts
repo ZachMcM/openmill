@@ -12,7 +12,7 @@ const batchDefaultsShape = {
   repo: nonEmptyTrimmedString.optional(),
   base: nonEmptyTrimmedString.optional(),
   runner: z.enum(RUNNERS).optional(),
-  provider: nonEmptyTrimmedString.optional(),
+  agent: nonEmptyTrimmedString.optional(),
   model: nonEmptyTrimmedString.optional(),
   effort: nonEmptyTrimmedString.optional(),
   force: z.boolean().optional(),
@@ -43,7 +43,7 @@ export interface BatchDefaults {
   repo?: string;
   base?: string;
   runner?: RunnerName;
-  provider?: string;
+  agent?: string;
   model?: string;
   effort?: string;
   force?: boolean;
@@ -64,7 +64,7 @@ export interface ParsedBatchJob {
   repo: string | undefined;
   base: string | undefined;
   runner: RunnerName | undefined;
-  provider: string | undefined;
+  agent: string | undefined;
   model: string | undefined;
   effort: string | undefined;
   force: boolean;
@@ -240,7 +240,7 @@ export function parseBatchInput(
       repo,
       base: job.base ?? defaults?.base ?? topLevel.base,
       runner: job.runner ?? defaults?.runner ?? topLevel.runner,
-      provider: job.provider ?? defaults?.provider ?? topLevel.provider,
+      agent: job.agent ?? defaults?.agent ?? topLevel.agent,
       model: job.model ?? defaults?.model ?? topLevel.model,
       effort: job.effort ?? defaults?.effort ?? topLevel.effort,
       force: defaults?.force ? true : (job.force ?? topLevel.force ?? false),

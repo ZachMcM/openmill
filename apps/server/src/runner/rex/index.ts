@@ -82,8 +82,8 @@ export function createRexRunner(
   }
 
   // Text typed into a block that lost its agent would run as shell commands.
-  async function readAgent(blockId: string, provider: string | null): Promise<ThreadState> {
-    const agent = requireAgent(provider);
+  async function readAgent(blockId: string, name: string | null): Promise<ThreadState> {
+    const agent = requireAgent(name);
     const { occupant, status } = await readBlock(blockId).catch((error: unknown) => {
       throw isNotFound(error) ? new Error("the job's Rex tab is closed", { cause: error }) : error;
     });
@@ -218,7 +218,7 @@ export function createRexRunner(
     session: OpenInput & Partial<Pick<SendInput, "message" | "prompt">>,
   ): Promise<SessionReplacement | undefined> {
     const { threadId, repoPath, worktreePath, branchName, jobId, message, prompt } = session;
-    const agent = requireAgent(session.provider);
+    const agent = requireAgent(session.agent);
     const dirs = await withRepoLock(repoPath, async () => {
       if (!session.isCurrent()) {
         return undefined;
@@ -274,12 +274,12 @@ export function createRexRunner(
     displayName: RUNNER_LABELS.rex,
     callerSessionId: tabs.callerSessionId,
 
-    async ready(provider) {
+    async ready(name) {
       try {
         await requireRex();
 
-        if (provider) {
-          const agent = requireAgent(provider);
+        if (name) {
+          const agent = requireAgent(name);
 
           if (!supported.has(agent)) {
             await checkAgentVersion(agent);
@@ -294,7 +294,7 @@ export function createRexRunner(
     },
 
     async start(input) {
-      const agent = requireAgent(input.provider);
+      const agent = requireAgent(input.agent);
       const { repoPath, worktreePath, isCurrent } = input;
       const dirs = await withRepoLock(repoPath, async () => {
         if (!isCurrent()) {
@@ -361,7 +361,7 @@ export function createRexRunner(
     },
 
     async send(session) {
-      const { threadId, message, provider, isCurrent } = session;
+      const { threadId, message, agent, isCurrent } = session;
 
       if (await isGone(session)) {
         const replacement = await reopen(session);
@@ -373,11 +373,11 @@ export function createRexRunner(
         return undefined;
       }
 
-      const { pendingRequestCount } = await readAgent(threadId, provider);
+      const { pendingRequestCount } = await readAgent(threadId, agent);
 
       // Enter would accept whatever the agent is asking permission for.
       if (pendingRequestCount > 0) {
-        throw new Error(`${provider} is waiting for an answer in the job's Rex tab`);
+        throw new Error(`${agent} is waiting for an answer in the job's Rex tab`);
       }
 
       // A carriage return would submit early, and the trailing newline closes a completion menu that
@@ -436,8 +436,8 @@ export function createRexRunner(
 
     rename: tabs.rename,
 
-    async interrupt({ threadId, provider }) {
-      const agent = requireAgent(provider);
+    async interrupt({ threadId, agent: name }) {
+      const agent = requireAgent(name);
       const { pendingRequestCount } = await readAgent(threadId, agent);
 
       // Dismissing Pi's trust prompt starts the job's prompt, so only closing the tab stops it.
@@ -452,11 +452,11 @@ export function createRexRunner(
 
     close: closeTab,
 
-    async exitReason({ threadId, provider, jobId }) {
+    async exitReason({ threadId, agent, jobId }) {
       const { occupant } = await readBlock(threadId);
 
       return occupant.kind === "exited" && occupant.notFound
-        ? `Rex couldn't find ${provider}. Install it so that a new login shell can run it, then run openmill requeue ${jobId}`
+        ? `Rex couldn't find ${agent}. Install it so that a new login shell can run it, then run openmill requeue ${jobId}`
         : undefined;
     },
 

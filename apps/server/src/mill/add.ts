@@ -84,9 +84,9 @@ export async function addJob(
     throw new Error("addJobs returned no result");
   }
 
-  const { id, action, runner, provider } = result;
+  const { id, action, runner, agent } = result;
 
-  return { id, action, runner, provider };
+  return { id, action, runner, agent };
 }
 
 export async function addBatch(
@@ -224,7 +224,7 @@ async function addJobs(
         id,
         action,
         runner: settings.runner,
-        provider: settings.provider,
+        agent: settings.agent,
         dependsOn,
       }));
   });
@@ -453,8 +453,8 @@ function planRepoBatch(
   return { repoPath, existing, plans };
 }
 
-// A saved provider only carries over to the same runner, and a saved model and effort only to the
-// same provider.
+// A saved agent only carries over to the same runner, and a saved model and effort only to the
+// same agent.
 function requestedSettings(
   request: AddRequest,
   kept: Job | undefined,
@@ -462,14 +462,14 @@ function requestedSettings(
 ): RunnerSettings {
   const runner = request.runner ?? kept?.runner ?? config.runner;
   const saved = kept?.runner === runner ? kept : undefined;
-  const provider = request.provider ?? saved?.provider ?? null;
-  const sameProvider = !saved?.provider || saved.provider === provider;
+  const agent = request.agent ?? saved?.agent ?? null;
+  const sameAgent = !saved?.agent || saved.agent === agent;
 
   return {
     runner,
-    provider,
-    model: request.model ?? (sameProvider ? saved?.model : null) ?? null,
-    effort: request.effort ?? (sameProvider ? saved?.effort : null) ?? null,
+    agent,
+    model: request.model ?? (sameAgent ? saved?.model : null) ?? null,
+    effort: request.effort ?? (sameAgent ? saved?.effort : null) ?? null,
   };
 }
 

@@ -12,6 +12,17 @@ export type Exec = (
   options?: ExecOptions,
 ) => Promise<string>;
 
+// T3 Code's own instance IDs for the agents it names differently.
+const PROVIDER_IDS = new Map([
+  ["claude", "claudeAgent"],
+  ["agy", "antigravity"],
+]);
+
+// Any other name is already a provider instance ID.
+function providerId(agent: string): string {
+  return PROVIDER_IDS.get(agent) ?? agent;
+}
+
 const EFFORT_OPTION_KEYS: Record<string, string> = {
   codex: "reasoningEffort",
   antigravity: "thought_level",
@@ -36,7 +47,8 @@ type StartArgsInput = Omit<
 >;
 
 export function startArgs(input: StartArgsInput): string[] {
-  const { provider, model, effort } = input;
+  const { agent, model, effort } = input;
+  const provider = agent && providerId(agent);
   const args = [
     "thread",
     "start",

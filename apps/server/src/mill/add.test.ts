@@ -71,16 +71,15 @@ function depEdgesById(): Array<[string, string]> {
 }
 
 describe("resolveRunnerSettings", () => {
-  const none = { provider: null, model: null, effort: null };
+  const none = { agent: null, model: null, effort: null };
   const config = { ...DEFAULT_CONFIG, agent: "claude" as const };
 
   it.each([
     [{}, true],
-    [{ model: "gpt" }, true],
-    [{ provider: "claudeAgent", model: "opus", effort: "high" }, true],
-    [{ provider: "claudeAgent" }, false],
+    [{ agent: "my-claude", model: "anthropic/opus" }, true],
+    [{ agent: "claudeAgent", model: "opus", effort: "high" }, true],
+    [{ agent: "claudeAgent" }, false],
     [{ effort: "high" }, false],
-    [{ model: "opus", effort: "high" }, false],
   ])("on T3 Code, accepts %o: %s", (overrides, ok) => {
     const settings = { runner: "t3" as const, ...none, ...overrides };
 
@@ -91,22 +90,22 @@ describe("resolveRunnerSettings", () => {
 
   it.each([
     [{}, "claude"],
-    [{ provider: "codex" }, "codex"],
+    [{ agent: "codex" }, "codex"],
     [{ model: "opus" }, "claude"],
     [{ effort: "high" }, "claude"],
-  ])("on Rex, runs %o with %s", (overrides, provider) => {
+  ])("on Rex, runs %o with %s", (overrides, agent) => {
     const settings = { runner: "rex" as const, ...none, ...overrides };
 
     expect(resolveRunnerSettings(config, settings)).toEqual({
       ok: true,
-      value: { ...settings, provider },
+      value: { ...settings, agent },
     });
   });
 
   it("on Rex, names the supported agents when it rejects one", () => {
-    expect(
-      resolveRunnerSettings(config, { runner: "rex", ...none, provider: "claudeAgent" }),
-    ).toEqual({ ok: false, error: expect.stringMatching(/"claudeAgent".*claude, codex/) });
+    expect(resolveRunnerSettings(config, { runner: "rex", ...none, agent: "claudeAgent" })).toEqual(
+      { ok: false, error: expect.stringMatching(/"claudeAgent".*claude, codex/) },
+    );
   });
 
   const rexOpus = { ...config, runner: "rex" as const, model: "opus", effort: "high" };
@@ -115,22 +114,46 @@ describe("resolveRunnerSettings", () => {
   it.each([
     ["the default agent", rexOpus, { runner: "rex" }, ["claude", "opus", "high"]],
     ["an explicit model", rexOpus, { runner: "rex", model: "haiku" }, ["claude", "haiku", "high"]],
-    ["another agent", rexOpus, { runner: "rex", provider: "codex" }, ["codex", null, null]],
+    ["another agent", rexOpus, { runner: "rex", agent: "codex" }, ["codex", null, null]],
     ["Rex on a T3 Code default", t3Opus, { runner: "rex" }, ["claude", null, null]],
     ["T3 Code on a Rex default", rexOpus, { runner: "t3" }, [null, null, null]],
-    ["T3 Code without a provider", t3Opus, { runner: "t3" }, [null, "opus", null]],
+    ["T3 Code with the default agent", t3Opus, { runner: "t3" }, ["claude", "opus", "high"]],
     [
-      "T3 Code with a provider",
+      "T3 Code with an explicit model",
+      { ...t3Opus, model: undefined },
+      { runner: "t3", model: "anthropic/haiku", effort: "low" },
+      ["claude", "anthropic/haiku", "low"],
+    ],
+    [
+      "T3 Code with a custom default agent",
+      { ...t3Opus, agent: "my-claude" },
+      { runner: "t3" },
+      ["my-claude", "opus", "high"],
+    ],
+    [
+      "T3 Code without an agent",
+      { ...t3Opus, agent: undefined },
+      { runner: "t3" },
+      [null, "opus", null],
+    ],
+    [
+      "T3 Code without a model",
+      { ...t3Opus, model: undefined },
+      { runner: "t3" },
+      [null, null, null],
+    ],
+    [
+      "T3 Code with another agent",
       t3Opus,
-      { runner: "t3", provider: "claudeAgent" },
+      { runner: "t3", agent: "claudeAgent" },
       ["claudeAgent", "opus", "high"],
     ],
   ] as const)("applies the configured model and effort to %s", (_name, defaults, job, expected) => {
-    const [provider, model, effort] = expected;
+    const [agent, model, effort] = expected;
 
     expect(resolveRunnerSettings(defaults, { ...none, ...job })).toEqual({
       ok: true,
-      value: { runner: job.runner, provider, model, effort },
+      value: { runner: job.runner, agent, model, effort },
     });
   });
 });
@@ -159,9 +182,9 @@ describe("addBatch", () => {
     );
 
     expect(result.jobs).toEqual([
-      { id: "ui", action: "added", runner: "t3", provider: null, dependsOn: ["api"] },
-      { id: "api", action: "added", runner: "t3", provider: null, dependsOn: ["schema"] },
-      { id: "schema", action: "added", runner: "t3", provider: null, dependsOn: [] },
+      { id: "ui", action: "added", runner: "t3", agent: null, dependsOn: ["api"] },
+      { id: "api", action: "added", runner: "t3", agent: null, dependsOn: ["schema"] },
+      { id: "schema", action: "added", runner: "t3", agent: null, dependsOn: [] },
     ]);
     expect(schedules).toBe(1);
     expect(depEdgesById()).toEqual([
@@ -211,19 +234,19 @@ describe("addBatch", () => {
     );
 
     expect(result.jobs).toEqual([
-      { id: "eng-140", action: "added", runner: "t3", provider: null, dependsOn: [] },
+      { id: "eng-140", action: "added", runner: "t3", agent: null, dependsOn: [] },
       {
         id: "add-tests-login-api",
         action: "added",
         runner: "t3",
-        provider: null,
+        agent: null,
         dependsOn: ["eng-140"],
       },
       {
         id: "add-tests-login-api-2",
         action: "added",
         runner: "t3",
-        provider: null,
+        agent: null,
         dependsOn: ["add-tests-login-api"],
       },
     ]);
@@ -255,9 +278,9 @@ describe("addBatch", () => {
     );
 
     expect(result.jobs).toEqual([
-      { id: "b", action: "updated", runner: "t3", provider: null, dependsOn: [] },
-      { id: "c", action: "updated", runner: "t3", provider: null, dependsOn: ["b"] },
-      { id: "d", action: "added", runner: "t3", provider: null, dependsOn: ["c"] },
+      { id: "b", action: "updated", runner: "t3", agent: null, dependsOn: [] },
+      { id: "c", action: "updated", runner: "t3", agent: null, dependsOn: ["b"] },
+      { id: "d", action: "added", runner: "t3", agent: null, dependsOn: ["c"] },
     ]);
     expect(depEdgesById()).toEqual([
       ["c", "b"],
@@ -392,19 +415,19 @@ describe("addBatch", () => {
     expect(latestRun(db, running.key)?.id).toBe(run.id);
     expect(latestRun(db, running.key)?.endedAt).toBeNull();
 
-    // Invalid provider without model also leaves DB untouched.
+    // Invalid agent without model also leaves DB untouched.
     await expect(
       addBatch(
         ctx,
         {
           jobs: [
             promptReq(repo, { id: "brand-new" }),
-            promptReq(repo, { id: "bad-opts", provider: "claudeAgent" }),
+            promptReq(repo, { id: "bad-opts", agent: "claudeAgent" }),
           ],
         },
         DEFAULT_CONFIG,
       ),
-    ).rejects.toThrow(/--provider requires --model/);
+    ).rejects.toThrow(/--agent requires --model/);
 
     expect(listJobs(db).map((job) => job.id)).toEqual(["running-1", "running-2"]);
 
@@ -424,12 +447,12 @@ describe("addBatch", () => {
     );
 
     expect(forced.jobs).toEqual([
-      { id: "running-1", action: "requeued", runner: "t3", provider: null, dependsOn: [] },
+      { id: "running-1", action: "requeued", runner: "t3", agent: null, dependsOn: [] },
       {
         id: "running-2",
         action: "requeued",
         runner: "t3",
-        provider: null,
+        agent: null,
         dependsOn: ["running-1"],
       },
     ]);
@@ -547,9 +570,9 @@ describe("addBatch", () => {
     );
 
     expect(result.jobs).toEqual([
-      { id: "shared-id", action: "added", runner: "t3", provider: null, dependsOn: [] },
-      { id: "shared-id", action: "added", runner: "t3", provider: null, dependsOn: [] },
-      { id: "child", action: "added", runner: "t3", provider: null, dependsOn: ["shared-id"] },
+      { id: "shared-id", action: "added", runner: "t3", agent: null, dependsOn: [] },
+      { id: "shared-id", action: "added", runner: "t3", agent: null, dependsOn: [] },
+      { id: "child", action: "added", runner: "t3", agent: null, dependsOn: ["shared-id"] },
     ]);
     expect(listJobs(db)).toHaveLength(3);
   });
@@ -570,12 +593,12 @@ describe("addBatch", () => {
     const rexCodex: Config = { ...DEFAULT_CONFIG, runner: "rex", agent: "codex" };
 
     await addJob(ctx, promptReq(repo, { id: "job", effort: "high" }), rexCodex);
-    expect(stored()).toMatchObject({ runner: "rex", provider: "codex", model: null });
+    expect(stored()).toMatchObject({ runner: "rex", agent: "codex", model: null });
 
     const t3Claude: Config = { ...DEFAULT_CONFIG, agent: "claude" };
 
     await addJob(ctx, promptReq(repo, { id: "job" }), t3Claude);
-    expect(stored()).toMatchObject({ runner: "rex", provider: "codex", effort: "high" });
+    expect(stored()).toMatchObject({ runner: "rex", agent: "codex", effort: "high" });
 
     updateJob(db, stored()?.key as number, {
       state: "failed",
@@ -583,13 +606,13 @@ describe("addBatch", () => {
       agentSessionId: "session-1",
     });
     await expect(
-      addJob(ctx, promptReq(repo, { id: "job", force: true, provider: "codex" }), t3Claude),
-    ).rejects.toThrow(/--provider requires --model/);
+      addJob(ctx, promptReq(repo, { id: "job", force: true, agent: "codex" }), t3Claude),
+    ).rejects.toThrow(/--agent requires --model/);
 
     await addJob(ctx, promptReq(repo, { id: "job", force: true }), t3Claude);
     expect(stored()).toMatchObject({
       runner: "t3",
-      provider: null,
+      agent: null,
       effort: null,
       threadId: null,
       agentSessionId: null,
@@ -633,10 +656,10 @@ describe("addBatch", () => {
       config,
     );
 
-    expect(result).toEqual({ id: "repo", action: "added", runner: "rex", provider: "claude" });
+    expect(result).toEqual({ id: "repo", action: "added", runner: "rex", agent: "claude" });
     expect(lookups).toEqual(["block-1"]);
 
-    const none = { provider: null, model: null, effort: null, rexSessionId: null };
+    const none = { agent: null, model: null, effort: null, rexSessionId: null };
 
     expect(new Map(listJobs(db).map((job) => [job.id, job]))).toMatchObject(
       new Map([
@@ -646,7 +669,7 @@ describe("addBatch", () => {
           "repo",
           expect.objectContaining({
             runner: "rex",
-            provider: "claude",
+            agent: "claude",
             model: "opus",
             effort: "high",
             rexSessionId: "session-1",
@@ -663,9 +686,9 @@ describe("addBatch", () => {
     const add = (overrides: Partial<AddRequest>) =>
       addJob(ctx, promptReq(repo, { id: "job", ...overrides }), DEFAULT_CONFIG);
 
-    await add({ runner: "rex", provider: "claude", model: "opus", effort: "high" });
-    await add({ provider: "codex" });
-    expect(stored()).toMatchObject({ runner: "rex", provider: "codex", model: null, effort: null });
+    await add({ runner: "rex", agent: "claude", model: "opus", effort: "high" });
+    await add({ agent: "codex" });
+    expect(stored()).toMatchObject({ runner: "rex", agent: "codex", model: null, effort: null });
 
     const freshWorktree = stored()?.worktreePath;
 
@@ -673,7 +696,7 @@ describe("addBatch", () => {
     await add({ runner: "t3" });
     expect(stored()).toMatchObject({
       runner: "t3",
-      provider: null,
+      agent: null,
       worktreePath: freshWorktree,
     });
   });

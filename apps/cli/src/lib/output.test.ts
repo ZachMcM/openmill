@@ -36,7 +36,7 @@ function makeRun(id: number, fields: Partial<RunSummary> = {}): RunSummary {
   return {
     id,
     kind: "feature",
-    provider: null,
+    agent: null,
     model: null,
     effort: null,
     gate: null,

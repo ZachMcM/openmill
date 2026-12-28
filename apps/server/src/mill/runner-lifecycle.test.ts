@@ -733,11 +733,11 @@ it("sends reconcile failures to the injected notifier, not the desktop", async (
   expect(sent).toMatchObject([{ event: "failed", job: "job-1" }]);
 });
 
-it("fails a job at launch when its --provider agent is too old", async () => {
-  const job = addStarted({ state: "queued", provider: "codex", threadId: null });
+it("fails a job at launch when its agent is too old", async () => {
+  const job = addStarted({ state: "queued", agent: "codex", threadId: null });
   const ctx = makeDeps({
     rex: makeRunner({
-      ready: async (provider) => ({ ok: false, reason: `${provider} is 0.1.0` }),
+      ready: async (agent) => ({ ok: false, reason: `${agent} is 0.1.0` }),
     }),
   });
 

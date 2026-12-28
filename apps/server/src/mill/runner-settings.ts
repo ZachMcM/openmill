@@ -1,15 +1,16 @@
 import {
   AGENTS,
+  isAgent,
   modelDefaults,
   type ParsedValue,
   type ResolvedRepoConfig,
   type RunnerName,
+  unsupportedAgent,
 } from "@openmill/core";
-import { isAgent, unsupportedAgent } from "../runner/rex/agents.ts";
 
 export interface RunnerSettings {
   runner: RunnerName;
-  provider: string | null;
+  agent: string | null;
   model: string | null;
   effort: string | null;
 }
@@ -22,42 +23,43 @@ export function resolveRunnerSettings(
   const { runner } = settings;
 
   if (runner === "t3") {
-    const { provider } = settings;
     const defaults = modelDefaults(config, runner);
     const model = settings.model ?? defaults.model ?? null;
-    const error = modelOverrideError(provider, model, settings.effort);
+    // T3 Code can't set an agent without a model, so a configured one only applies along with one.
+    const agent = settings.agent ?? (model === null ? null : config.agent) ?? null;
+    const error = modelOverrideError(agent, model, settings.effort);
 
     if (error) {
       return { ok: false, error };
     }
 
-    // T3 Code can't set an effort without a provider and model.
+    // T3 Code can't set an effort without an agent and model.
     const effort =
-      settings.effort ?? (provider !== null && model !== null ? defaults.effort : null) ?? null;
+      settings.effort ?? (agent !== null && model !== null ? defaults.effort : null) ?? null;
 
-    return { ok: true, value: { runner, provider, model, effort } };
+    return { ok: true, value: { runner, agent, model, effort } };
   }
 
-  const provider = settings.provider ?? config.agent;
+  const agent = settings.agent ?? config.agent;
 
-  if (!provider) {
+  if (!agent) {
     return {
       ok: false,
-      error: `no agent for this job; pass --provider or run openmill config set agent <${AGENTS.join("|")}>`,
+      error: `no agent for this job; pass --agent or run openmill config set agent <${AGENTS.join("|")}>`,
     };
   }
 
-  if (!isAgent(provider)) {
-    return { ok: false, error: unsupportedAgent(provider) };
+  if (!isAgent(agent)) {
+    return { ok: false, error: unsupportedAgent(agent) };
   }
 
-  const defaults = modelDefaults(config, runner, provider);
+  const defaults = modelDefaults(config, runner, agent);
 
   return {
     ok: true,
     value: {
       runner,
-      provider,
+      agent,
       model: settings.model ?? defaults.model ?? null,
       effort: settings.effort ?? defaults.effort ?? null,
     },
@@ -65,16 +67,16 @@ export function resolveRunnerSettings(
 }
 
 function modelOverrideError(
-  provider: string | null,
+  agent: string | null,
   model: string | null,
   effort: string | null,
 ): string | undefined {
-  if (provider !== null && model === null) {
-    return "--provider requires --model on T3 Code";
+  if (agent !== null && model === null) {
+    return "--agent requires --model on T3 Code";
   }
 
-  if (effort !== null && (provider === null || model === null)) {
-    return "--effort requires --provider and --model on T3 Code";
+  if (effort !== null && (agent === null || model === null)) {
+    return "--effort requires --agent and --model on T3 Code";
   }
 
   return undefined;

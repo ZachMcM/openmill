@@ -5,12 +5,13 @@ import {
   fallbackIdPrefix,
   parseEffort,
   parseModel,
-  parseProvider,
+  parseAgent,
   RUNNERS,
 } from "@openmill/core";
 import { ApiClientError, type Client } from "@openmill/server/client";
 import { Command, Option } from "commander";
 import pc from "picocolors";
+import { providerOption, withAgent } from "../../lib/agent-option.ts";
 import { warnUnusableAgents } from "../../lib/agent-warnings.ts";
 import { connect } from "../../lib/connect.ts";
 import {
@@ -24,6 +25,7 @@ import { addBatchFromInput } from "./batch.ts";
 import { promptAdd, type AddOptions } from "./prompts.ts";
 
 interface AddCommandOptions extends AddOptions {
+  provider?: string;
   batch?: string;
 }
 
@@ -58,7 +60,7 @@ function submit(client: Client, resolved: ResolvedTargetInput, options: AddOptio
     interactive: resolved.interactive,
     base: options.base,
     runner: options.runner,
-    provider: options.provider,
+    agent: options.agent,
     model: options.model,
     effort: options.effort,
     force: options.force,
@@ -95,7 +97,7 @@ async function addInteractively(options: AddOptions): Promise<void> {
   const job = await queue(client, input.resolved, input.options);
 
   p.outro(`${job.action} ${job.id}`);
-  await warnUnusableAgents([{ runner: job.runner, agent: job.provider }]);
+  await warnUnusableAgents([{ runner: job.runner, agent: job.agent }]);
 }
 
 export function addCommand(): Command {
@@ -126,20 +128,23 @@ export function addCommand(): Command {
       ).choices(RUNNERS),
     )
     .option(
-      "--provider <name>",
-      `agent for this job: ${AGENTS.join(", ")} on Rex, a provider on T3 Code (needs --model there)`,
-      parseOption(parseProvider),
+      "--agent <name>",
+      `agent for this job: ${AGENTS.join(", ")}, or a provider instance ID on T3 Code (needs a model there)`,
+      parseOption(parseAgent),
     )
+    .addOption(providerOption())
     .option("--model <name>", "model for this job", parseOption(parseModel))
     .option(
       "--effort <level>",
-      "effort for this job (needs --provider and --model on T3 Code)",
+      "effort for this job (needs an agent and a model on T3 Code)",
       parseOption(parseEffort),
     )
     .option("--force", "re-queue a job that already started", false)
     .option("--batch <path>", "queue multiple jobs from a JSON file, or - to read stdin")
     .addHelpText("after", BATCH_HELP)
-    .action(async (target: string | undefined, options: AddCommandOptions) => {
+    .action(async (target: string | undefined, flags: AddCommandOptions) => {
+      const options = withAgent(flags);
+
       if (options.batch !== undefined) {
         if (
           target !== undefined ||
@@ -175,6 +180,6 @@ export function addCommand(): Command {
       const job = await spin(`queuing ${label}`, () => submit(client, resolved, options));
 
       console.log(`${pc.green(job.action)} ${pc.bold(job.id)}`);
-      await warnUnusableAgents([{ runner: job.runner, agent: job.provider }]);
+      await warnUnusableAgents([{ runner: job.runner, agent: job.agent }]);
     });
 }

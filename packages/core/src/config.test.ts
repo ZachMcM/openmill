@@ -19,7 +19,8 @@ describe("config", () => {
     expect(parseConfigValue("concurrency", "0").ok).toBe(false);
     expect(parseConfigValue("concurrency", "1.5").ok).toBe(false);
     expect(parseConfigValue("agent", "codex")).toEqual({ ok: true, value: "codex" });
-    expect(parseConfigValue("agent", "gemini").ok).toBe(false);
+    expect(parseConfigValue("agent", " my-claude ")).toEqual({ ok: true, value: "my-claude" });
+    expect(parseConfigValue("agent", " ").ok).toBe(false);
     expect(parseConfigValue("notify_desktop", "false")).toEqual({ ok: true, value: false });
     expect(parseConfigValue("notify_desktop", "no").ok).toBe(false);
     expect(parseConfigValue("review_push", "auto")).toEqual({ ok: true, value: "auto" });
@@ -88,8 +89,8 @@ describe("config", () => {
 
     const invalid = resolveConfig({
       runner: "tmux",
-      agent: "gemini",
-      repos: { "/work/app": { runner: "tmux", agent: "gemini", model: " " } },
+      agent: " ",
+      repos: { "/work/app": { runner: "tmux", agent: " ", model: " " } },
     });
 
     expect(invalid.runner).toBe("t3");

@@ -44,7 +44,7 @@ export function showCommand(): Command {
         ["branch", branchLabel(job)],
         ["worktree", job.worktree],
         ["runner", RUNNER_LABELS[job.runner]],
-        ["provider", job.provider ?? unset],
+        ["agent", job.agent ?? unset],
         ["model", job.model ?? unset],
         ["effort", job.effort ?? unset],
         ["thread", job.threadId ?? "-"],

@@ -27,7 +27,7 @@ const addJobSchema = suggestIdSchema.extend({
   interactive: z.boolean().default(false),
   base: z.string().min(1).optional(),
   runner: z.enum(RUNNERS).optional(),
-  provider: z.string().min(1).optional(),
+  agent: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
   effort: z.string().min(1).optional(),
   force: z.boolean().default(false),
@@ -50,7 +50,7 @@ export interface AddResult {
   id: string;
   action: AddAction;
   runner: RunnerName;
-  provider: string | null;
+  agent: string | null;
 }
 
 export interface AddBatchJobResult extends AddResult {
@@ -69,7 +69,7 @@ export const adoptRequestSchema = z.object({
   dependsOn: z.array(z.string().min(1)).default([]),
   base: z.string().min(1).optional(),
   runner: z.enum(RUNNERS).optional(),
-  provider: z.string().min(1).optional(),
+  agent: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
   effort: z.string().min(1).optional(),
 });
@@ -80,7 +80,7 @@ export interface AdoptResult {
   id: string;
   state: JobState;
   runner: RunnerName;
-  provider: string | null;
+  agent: string | null;
   branch: string;
   prBaseBranch: string;
   prUrl: string | null;
@@ -117,7 +117,7 @@ export interface JobsEvent {
 export interface RunSummary {
   id: number;
   kind: string;
-  provider: string | null;
+  agent: string | null;
   model: string | null;
   effort: string | null;
   gate: string | null;
@@ -135,7 +135,7 @@ export interface JobDetail extends JobSummary {
   branch: string;
   worktree: string;
   prBaseBranch: string | null;
-  provider: string | null;
+  agent: string | null;
   model: string | null;
   effort: string | null;
   lastResult: unknown;

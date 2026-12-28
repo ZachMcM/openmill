@@ -22,7 +22,7 @@ export const jobs: Table<Job> = {
     branchName: "text",
     worktreePath: "text",
     runner: "text",
-    provider: "text",
+    agent: "text",
     model: "text",
     effort: "text",
     state: "text",
@@ -45,7 +45,7 @@ export const runs: Table<Run> = {
   columns: {
     id: "integer",
     jobKey: "integer",
-    provider: "text",
+    agent: "text",
     model: "text",
     effort: "text",
     kind: "text",

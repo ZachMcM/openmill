@@ -191,7 +191,7 @@ describe("adoptJob", () => {
       id: "feat-oauth",
       state: "done",
       runner: "t3",
-      provider: null,
+      agent: null,
       branch: "feat/oauth",
       prBaseBranch: "main",
       prUrl: pr.url,
@@ -232,7 +232,7 @@ describe("adoptJob", () => {
 
     await adoptJob(ctx, request, rexClaude);
     expect(listJobs(db)).toMatchObject([
-      { runner: "rex", provider: "claude", model: null, effort: "high" },
+      { runner: "rex", agent: "claude", model: null, effort: "high" },
     ]);
   });
 
@@ -271,9 +271,9 @@ describe("adoptJob", () => {
     expect(lookups).toEqual(["block-1", "block-1"]);
 
     expect(listJobs(db).toSorted((a, b) => a.id.localeCompare(b.id))).toMatchObject([
-      { id: "feat-1", runner: "t3", provider: null, model: null, rexSessionId: null },
-      { id: "feat-2", runner: "rex", provider: "claude", model: null, rexSessionId: "session-1" },
-      { id: "feat-3", runner: "rex", provider: "codex", model: "gpt", rexSessionId: "session-1" },
+      { id: "feat-1", runner: "t3", agent: null, model: null, rexSessionId: null },
+      { id: "feat-2", runner: "rex", agent: "claude", model: null, rexSessionId: "session-1" },
+      { id: "feat-3", runner: "rex", agent: "codex", model: "gpt", rexSessionId: "session-1" },
     ]);
   });
 
@@ -316,7 +316,7 @@ describe("adoptJob", () => {
       DEFAULT_CONFIG,
     );
 
-    expect(grandchild).toEqual({ id: "grandchild", action: "added", runner: "t3", provider: null });
+    expect(grandchild).toEqual({ id: "grandchild", action: "added", runner: "t3", agent: null });
 
     const jobs = listJobs(db);
     const graph = graphFor(jobs, new Map(jobs.map((job) => [job.key, job])), listDependencies(db));
@@ -398,7 +398,7 @@ describe("adoptJob", () => {
       id: "feat-wip",
       state: "needs_input",
       runner: "t3",
-      provider: null,
+      agent: null,
       branch: "feat/wip",
       prBaseBranch: "main",
       prUrl: null,
@@ -427,7 +427,7 @@ describe("adoptJob", () => {
       DEFAULT_CONFIG,
     );
 
-    expect(stacked).toEqual({ id: "child", action: "added", runner: "t3", provider: null });
+    expect(stacked).toEqual({ id: "child", action: "added", runner: "t3", agent: null });
     expect((await listJobsView(ctx.db, { repo })).jobs.map((job) => job.id)).toEqual([
       "feat-wip",
       "child",

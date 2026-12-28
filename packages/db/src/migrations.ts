@@ -150,4 +150,8 @@ export const migrations: readonly string[] = [
   ALTER TABLE pr_observations ADD COLUMN threadComments text NOT NULL DEFAULT '{}';
   ALTER TABLE pr_observations ADD COLUMN changesRequestedReviewId text;
   `,
+  `
+  ALTER TABLE jobs RENAME COLUMN provider TO agent;
+  ALTER TABLE runs RENAME COLUMN provider TO agent;
+  `,
 ];

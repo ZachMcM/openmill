@@ -57,7 +57,7 @@ export function launch(
   const next = job.nextRun;
   const run = insertRun(ctx.db, {
     jobKey: key,
-    provider: job.provider,
+    agent: job.agent,
     model: job.model,
     effort: job.effort,
     kind: next?.kind ?? "feature",
@@ -95,7 +95,7 @@ async function startRun(
     getJob(ctx.db, job.key)?.state === "running" && latestRun(ctx.db, job.key)?.id === run.id;
 
   const runner = runnerFor(ctx.runners, job);
-  const readiness = await runner.ready(run.provider);
+  const readiness = await runner.ready(run.agent);
 
   if (!isCurrentRun()) {
     return;
@@ -185,7 +185,7 @@ async function startRun(
       existingBranch,
       isCurrent: isCurrentRun,
       onAgentSession: (agentSessionId) => updateJob(ctx.db, job.key, { agentSessionId }),
-      provider: run.provider ?? undefined,
+      agent: run.agent ?? undefined,
       model: run.model ?? undefined,
       effort: run.effort ?? undefined,
     });

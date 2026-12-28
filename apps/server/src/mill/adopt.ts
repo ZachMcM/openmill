@@ -48,7 +48,7 @@ export async function adoptJob(
   const repoConfig = resolveRepoConfig(config, repoPath);
   const settings = resolveRunnerSettings(repoConfig, {
     runner: request.runner ?? repoConfig.runner,
-    provider: request.provider ?? null,
+    agent: request.agent ?? null,
     model: request.model ?? null,
     effort: request.effort ?? null,
   });
@@ -134,7 +134,7 @@ export async function adoptJob(
     id,
     state,
     runner: settings.value.runner,
-    provider: settings.value.provider,
+    agent: settings.value.agent,
     branch,
     prBaseBranch,
     prUrl: pr?.url ?? null,
