@@ -29,12 +29,17 @@ export interface PrSnapshot {
     isResolved: boolean;
     author: PrAuthor | null;
     latestAuthor: PrAuthor | null;
+    // Null while the latest comment is an unsubmitted draft.
+    latestCommentId: string | null;
+    // Whether the gh login openmill uses, which agents share, wrote the latest comment.
+    latestByViewer: boolean;
   }>;
   reviews: Array<{
     id: string;
     state: string;
     submittedAt: string | null;
     author: PrAuthor | null;
+    body: string;
   }>;
 }
 
@@ -46,6 +51,12 @@ export interface PrObservation {
   // Unresolved threads whose latest reply is untrusted wait for a trusted reply before they trigger.
   heldThreads: string[];
   latestReviewId: string | null;
+  // The latest comment on each unresolved thread that isn't held.
+  threadComments: Record<string, string>;
+  // The newest trusted review that requests changes in its body.
+  changesRequestedReviewId: string | null;
+  // Threads whose latest comment the gh login wrote. Only set on a fresh fetch, never stored.
+  viewerThreads?: string[];
 }
 
 export type PrEvent =
@@ -75,19 +86,40 @@ export function isTrusted(author: PrAuthor | null, trustedBots: readonly string[
   );
 }
 
+type Review = PrSnapshot["reviews"][number];
+
+function newest(reviews: readonly Review[]): Review | undefined {
+  return reviews.reduce<Review | undefined>(
+    (latest, review) =>
+      !latest || (review.submittedAt as string) > (latest.submittedAt as string) ? review : latest,
+    undefined,
+  );
+}
+
+// GitHub keeps a review's CHANGES_REQUESTED state after its author approves.
+function approvedLater(review: Review, reviews: readonly Review[]): boolean {
+  return reviews.some(
+    (other) =>
+      other.state === "APPROVED" &&
+      other.author?.login === review.author?.login &&
+      (other.submittedAt as string) > (review.submittedAt as string),
+  );
+}
+
 export function observe(snapshot: PrSnapshot, trustedBots: readonly string[]): PrObservation {
-  const latestReview = snapshot.reviews
-    .filter((review) => review.submittedAt !== null && isTrusted(review.author, trustedBots))
-    .reduce<PrSnapshot["reviews"][number] | null>(
-      (latest, review) =>
-        !latest || (review.submittedAt as string) > (latest.submittedAt as string)
-          ? review
-          : latest,
-      null,
-    );
+  const reviews = snapshot.reviews.filter(
+    (review) => review.submittedAt !== null && isTrusted(review.author, trustedBots),
+  );
+  const changesRequested = reviews.filter(
+    (review) =>
+      review.state === "CHANGES_REQUESTED" &&
+      review.body.trim() !== "" &&
+      !approvedLater(review, reviews),
+  );
   const unresolved = snapshot.threads.filter(
     (thread) => !thread.isResolved && isTrusted(thread.author, trustedBots),
   );
+  const ready = unresolved.filter((thread) => isTrusted(thread.latestAuthor, trustedBots));
 
   return {
     state: snapshot.state,
@@ -97,7 +129,12 @@ export function observe(snapshot: PrSnapshot, trustedBots: readonly string[]): P
     heldThreads: unresolved
       .filter((thread) => !isTrusted(thread.latestAuthor, trustedBots))
       .map((thread) => thread.id),
-    latestReviewId: latestReview?.id ?? null,
+    latestReviewId: newest(reviews)?.id ?? null,
+    threadComments: Object.fromEntries(
+      ready.flatMap(({ id, latestCommentId }) => (latestCommentId ? [[id, latestCommentId]] : [])),
+    ),
+    changesRequestedReviewId: newest(changesRequested)?.id ?? null,
+    viewerThreads: ready.filter((thread) => thread.latestByViewer).map((thread) => thread.id),
   };
 }
 
@@ -181,11 +218,18 @@ export function diffObservation(
     events.push("checks_finished");
   }
 
-  if (
+  const newReview =
     current.latestReviewId !== null &&
     current.latestReviewId !== previous?.latestReviewId &&
-    current.unresolvedThreads.length > 0
-  ) {
+    current.unresolvedThreads.length > 0;
+  const newComment = Object.entries(current.threadComments).some(
+    ([thread, comment]) => previous?.threadComments[thread] !== comment,
+  );
+  const newChangesRequested =
+    current.changesRequestedReviewId !== null &&
+    current.changesRequestedReviewId !== previous?.changesRequestedReviewId;
+
+  if (newReview || newComment || newChangesRequested) {
     events.push("review_submitted");
   }
 

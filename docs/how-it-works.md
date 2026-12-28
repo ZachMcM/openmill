@@ -112,8 +112,19 @@ server to log ignored comments.
 
 ## Follow-ups and push gates
 
-When a trusted reviewer leaves new unresolved threads, or when CI finishes with a failing check,
-openmill queues a follow-up turn in the job's worktree.
+openmill queues a follow-up turn in the job's worktree when:
+
+- A trusted reviewer opens a review thread, or replies on an unresolved one that a follow-up already
+  handled.
+- A trusted reviewer requests changes with feedback in the review body, unless the same reviewer has
+  approved since.
+- CI finishes with a failing check.
+
+Draft review comments wait until you submit the review. Top-level PR comments never start a follow-up.
+
+Replies the agent posts during a follow-up don't start another one. The agent uses your `gh` login,
+so a reply you post yourself on one of those threads before the follow-up finishes counts as the
+agent's.
 
 Whether a follow-up pushes automatically depends on [`review_push` and `ci_push`](./configuration.md):
 
@@ -130,7 +141,7 @@ Whether a follow-up pushes automatically depends on [`review_push` and `ci_push`
 - **`auto` (default for `ci_push`).** The agent pushes as soon as checks pass.
 
 If [`followup_attempts`](./configuration.md) runs in a row (3 by default) fail to resolve the same
-threads or checks, the job moves to `needs_input` and notifies you.
+threads, review, or checks, the job moves to `needs_input` and notifies you.
 
 ## Stacked PRs and restacking
 

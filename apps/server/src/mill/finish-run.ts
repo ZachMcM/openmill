@@ -1,6 +1,7 @@
 import {
   editTurnOutcome,
   followupOutcome,
+  recordReplies,
   triggerCleared,
   type BranchState,
   type FollowupOutcome,
@@ -98,11 +99,14 @@ export async function finishRun(
     followupOutcome(branch, run.gate === "closed"),
   );
 
-  const finished =
-    outcome === "done" ||
-    (outcome === "needs_input" && (await nothingToFix(ctx, job, run, refreshPr)));
+  const observation =
+    outcome === "awaiting_push" ? undefined : await refreshAfterRun(ctx, job, run, refreshPr);
+  const nothingToFix =
+    run.trigger !== null && observation !== undefined && triggerCleared(run.trigger, observation);
+  const finished = outcome === "done" || nothingToFix;
 
-  if (!onSameSession(ctx, job)) {
+  // The refresh can find the PR merged or closed.
+  if (!onSameSession(ctx, job) || getJob(ctx.db, job.key)?.state !== "running") {
     return;
   }
 
@@ -200,23 +204,28 @@ async function readOutcome<T extends string>(
   }
 }
 
-async function nothingToFix(
+// Runs before the job is done, so the replies the agent left can't trigger another follow-up.
+export async function refreshAfterRun(
   ctx: MillDeps,
   job: Job,
   run: Run,
   refreshPr: RefreshPr,
-): Promise<boolean> {
+): Promise<PrObservation | undefined> {
   if (!run.trigger) {
-    return false;
+    return undefined;
   }
 
   try {
     const observation = await refreshPr(job);
 
-    return observation !== undefined && triggerCleared(run.trigger, observation);
+    if (observation) {
+      updateRun(ctx.db, run.id, { trigger: recordReplies(run.trigger, observation) });
+    }
+
+    return observation;
   } catch (error) {
     ctx.log(`refreshing the PR of ${job.id} failed: ${String(error)}`);
 
-    return false;
+    return undefined;
   }
 }

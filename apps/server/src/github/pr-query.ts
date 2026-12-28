@@ -16,7 +16,8 @@ interface WatchResponse {
 
 const PAGE_INFO = "pageInfo { hasNextPage endCursor }";
 
-const COMMENT_FIELDS = "nodes { author { type: __typename login } authorAssociation }";
+const COMMENT_FIELDS =
+  "nodes { id state viewerDidAuthor author { type: __typename login } authorAssociation }";
 
 const NODE_FIELDS: Record<PagedConnection, string> = {
   reviewThreads: [
@@ -24,7 +25,7 @@ const NODE_FIELDS: Record<PagedConnection, string> = {
     `starter: comments(first: 1) { ${COMMENT_FIELDS} }`,
     `latest: comments(last: 1) { ${COMMENT_FIELDS} }`,
   ].join(" "),
-  reviews: "id state submittedAt author { type: __typename login } authorAssociation",
+  reviews: "id state submittedAt body author { type: __typename login } authorAssociation",
 };
 
 function connectionField(connection: PagedConnection, after = ""): string {
@@ -68,7 +69,15 @@ const authorSchema = z.object({ type: z.string(), login: z.string() }).nullable(
 const pageInfoSchema = z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() });
 
 const commentsSchema = z.object({
-  nodes: z.array(z.object({ author: authorSchema, authorAssociation: z.string() })),
+  nodes: z.array(
+    z.object({
+      id: z.string(),
+      state: z.string(),
+      viewerDidAuthor: z.boolean(),
+      author: authorSchema,
+      authorAssociation: z.string(),
+    }),
+  ),
 });
 
 const threadSchema = z.object({
@@ -82,6 +91,7 @@ const reviewSchema = z.object({
   id: z.string(),
   state: z.string(),
   submittedAt: z.string().nullable(),
+  body: z.string(),
   author: authorSchema,
   authorAssociation: z.string(),
 });
@@ -149,12 +159,19 @@ function author(
 }
 
 function threads(connection: z.infer<typeof threadsSchema>): PrSnapshot["threads"] {
-  return connection.nodes.map((thread) => ({
-    id: thread.id,
-    isResolved: thread.isResolved,
-    author: author(thread.starter.nodes[0]),
-    latestAuthor: author(thread.latest.nodes[0]),
-  }));
+  return connection.nodes.map((thread) => {
+    const latest = thread.latest.nodes[0];
+
+    return {
+      id: thread.id,
+      isResolved: thread.isResolved,
+      author: author(thread.starter.nodes[0]),
+      latestAuthor: author(latest),
+      // GitHub also returns the gh login's draft comments from a review it hasn't submitted.
+      latestCommentId: latest && latest.state !== "PENDING" ? latest.id : null,
+      latestByViewer: latest?.viewerDidAuthor ?? false,
+    };
+  });
 }
 
 function reviews(connection: z.infer<typeof reviewsSchema>): PrSnapshot["reviews"] {
@@ -163,6 +180,7 @@ function reviews(connection: z.infer<typeof reviewsSchema>): PrSnapshot["reviews
     state: review.state,
     submittedAt: review.submittedAt,
     author: author(review),
+    body: review.body,
   }));
 }
 

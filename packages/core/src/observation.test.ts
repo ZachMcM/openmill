@@ -23,6 +23,8 @@ function observation(patch: Partial<PrObservation> = {}): PrObservation {
     unresolvedThreads: [],
     heldThreads: [],
     latestReviewId: null,
+    threadComments: {},
+    changesRequestedReviewId: null,
     ...patch,
   };
 }
@@ -39,7 +41,28 @@ function thread(
   latestAuthor = author,
   isResolved = false,
 ): PrSnapshot["threads"][number] {
-  return { id, isResolved, author, latestAuthor };
+  return {
+    id,
+    isResolved,
+    author,
+    latestAuthor,
+    latestCommentId: `${id}-c1`,
+    latestByViewer: latestAuthor === owner,
+  };
+}
+
+function review(
+  id: string,
+  patch: Partial<PrSnapshot["reviews"][number]> = {},
+): PrSnapshot["reviews"][number] {
+  return {
+    id,
+    state: "CHANGES_REQUESTED",
+    submittedAt: "2026-11-01T00:00:00Z",
+    author: owner,
+    body: "Rework the retry loop",
+    ...patch,
+  };
 }
 
 function snapshot(patch: Partial<PrSnapshot> = {}): PrSnapshot {
@@ -53,6 +76,10 @@ function snapshot(patch: Partial<PrSnapshot> = {}): PrSnapshot {
     reviews: [],
     ...patch,
   };
+}
+
+function requestedReviewId(...reviews: PrSnapshot["reviews"]): string | null {
+  return observe(snapshot({ reviews }), []).changesRequestedReviewId;
 }
 
 describe("diffObservation", () => {
@@ -85,6 +112,27 @@ describe("diffObservation", () => {
     expect(diffObservation(observation(), observation({ latestReviewId: "r1" }))).toEqual([]);
   });
 
+  it("reports a new comment on an unresolved thread without a new review", () => {
+    const before = observation({
+      latestReviewId: "r1",
+      unresolvedThreads: ["t1"],
+      threadComments: { t1: "c1" },
+    });
+
+    expect(diffObservation(before, { ...before, threadComments: { t1: "c2" } })).toEqual([
+      "review_submitted",
+    ]);
+    expect(diffObservation(before, { ...before, threadComments: {} })).toEqual([]);
+  });
+
+  it("reports a review that requests changes in its body", () => {
+    const requested = observation({ latestReviewId: "r1", changesRequestedReviewId: "r1" });
+
+    expect(diffObservation(observation(), requested)).toEqual(["review_submitted"]);
+    expect(diffObservation(requested, requested)).toEqual([]);
+    expect(diffObservation(requested, observation({ latestReviewId: "r1" }))).toEqual([]);
+  });
+
   it("reports what is already true on the first observation", () => {
     expect(diffObservation(undefined, observation())).toEqual([]);
     expect(
@@ -104,18 +152,14 @@ describe("diffObservation", () => {
     const pr = snapshot({
       threads: [thread("t1", stranger), thread("t2", rabbit), thread("t3", owner, owner, true)],
       reviews: [
-        {
-          id: "r1",
+        review("r1", {
           state: "COMMENTED",
-          submittedAt: "2026-11-01T00:00:00Z",
           author: { login: "maintainer", association: "MEMBER" },
-        },
-        {
-          id: "r2",
-          state: "COMMENTED",
+        }),
+        review("r2", {
           submittedAt: "2026-11-02T00:00:00Z",
           author: { login: "stranger", association: "CONTRIBUTOR" },
-        },
+        }),
       ],
     });
     const untrustedOnly = { ...pr, threads: pr.threads.slice(0, 1) };
@@ -123,6 +167,7 @@ describe("diffObservation", () => {
     expect(observe(pr, ["coderabbitai[bot]"])).toMatchObject({
       unresolvedThreads: ["t2"],
       latestReviewId: "r1",
+      changesRequestedReviewId: null,
     });
     expect(diffObservation(undefined, observe(untrustedOnly, []))).toEqual([]);
   });
@@ -135,6 +180,18 @@ describe("untrusted thread replies", () => {
     expect(observe(pr, [])).toMatchObject({
       unresolvedThreads: ["t1", "t2"],
       heldThreads: ["t1"],
+      threadComments: { t2: "t2-c1" },
+      viewerThreads: ["t2"],
+    });
+  });
+
+  it("leaves out a draft comment without holding its thread", () => {
+    const pr = snapshot({ threads: [{ ...thread("t1", owner), latestCommentId: null }] });
+
+    expect(observe(pr, [])).toMatchObject({
+      unresolvedThreads: ["t1"],
+      heldThreads: [],
+      threadComments: {},
     });
   });
 
@@ -143,6 +200,34 @@ describe("untrusted thread replies", () => {
       unresolvedThreads: [],
       heldThreads: [],
     });
+  });
+});
+
+describe("reviews that request changes", () => {
+  it("picks the newest one with a body", () => {
+    const later = { submittedAt: "2026-11-02T00:00:00Z" };
+
+    expect(requestedReviewId(review("r2", later), review("r1"))).toBe("r2");
+    expect(requestedReviewId(review("r1"), review("r2", { ...later, body: " \n" }))).toBe("r1");
+    expect(requestedReviewId(review("r1"), review("r2", { ...later, state: "COMMENTED" }))).toBe(
+      "r1",
+    );
+  });
+
+  it("drops one its own author approved after", () => {
+    const approval = { state: "APPROVED", submittedAt: "2026-11-02T00:00:00Z", body: "" };
+    const maintainer = { login: "maintainer", association: "MEMBER" };
+
+    expect(requestedReviewId(review("r1"), review("r2", approval))).toBeNull();
+    expect(requestedReviewId(review("r1"), review("r2", { ...approval, author: maintainer }))).toBe(
+      "r1",
+    );
+    expect(
+      requestedReviewId(
+        review("r1", approval),
+        review("r2", { submittedAt: "2026-11-03T00:00:00Z" }),
+      ),
+    ).toBe("r2");
   });
 });
 

@@ -102,8 +102,9 @@ Each job runs in its own git worktree, in a T3 Code thread or a Rex tab. The age
 task, runs the repository's checks, and opens a draft PR without marking it ready or merging it.
 
 Once the draft PR is up, openmill polls GitHub with conditional ETag requests and batched
-GraphQL queries. If CI fails or a trusted reviewer leaves unresolved threads, openmill queues a
-follow-up turn. When a parent PR merges, openmill rebases and retargets its stacked children.
+GraphQL queries. If CI fails, or a trusted reviewer leaves unresolved threads or requests changes,
+openmill queues a follow-up turn. When a parent PR merges, openmill rebases and retargets its
+stacked children.
 
 Run `openmill prune` to clean up finished jobs. It also removes the worktrees and branches of
 closed and cancelled jobs as long as nothing would be lost.

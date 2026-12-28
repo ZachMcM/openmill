@@ -6,6 +6,7 @@ import {
   followupOutcome,
   followupAttempts,
   pushModeFor,
+  recordReplies,
   triggerCleared,
   type FollowupInput,
   type FollowupTrigger,
@@ -25,11 +26,18 @@ function observation(patch: Partial<PrObservation> = {}): PrObservation {
     unresolvedThreads: [],
     heldThreads: [],
     latestReviewId: null,
+    threadComments: {},
+    changesRequestedReviewId: null,
     ...patch,
   };
 }
 
-const reviewed = observation({ latestReviewId: "r1", unresolvedThreads: ["t1"] });
+const reviewed = observation({
+  latestReviewId: "r1",
+  unresolvedThreads: ["t1"],
+  threadComments: { t1: "c1" },
+});
+const changesRequested = observation({ latestReviewId: "r1", changesRequestedReviewId: "r1" });
 const red = observation({ checks: { state: "FAILURE", checks: [passed, failed] } });
 
 function decide(patch: Partial<FollowupInput>) {
@@ -47,15 +55,23 @@ describe("decideFollowup", () => {
   it("runs for a trusted review with unresolved threads", () => {
     expect(decide({ observation: reviewed })).toEqual({
       action: "run",
-      trigger: { reviewId: "r1", threads: ["t1"], checks: [], headSha: "h1" },
+      trigger: {
+        reviewId: "r1",
+        threads: ["t1"],
+        checks: [],
+        headSha: "h1",
+        threadComments: { t1: "c1" },
+        changesRequestedReviewId: null,
+      },
     });
+    // Covers a CHANGES_REQUESTED review with no body and no threads too.
     expect(decide({ observation: observation({ latestReviewId: "r1" }) })).toEqual({
       action: "none",
     });
   });
 
   it("runs for finished CI with a failed check", () => {
-    expect(decide({})).toEqual({
+    expect(decide({})).toMatchObject({
       action: "run",
       trigger: { reviewId: null, threads: [], checks: ["test"], headSha: "h1" },
     });
@@ -65,9 +81,7 @@ describe("decideFollowup", () => {
   });
 
   it("covers a review and failed CI in one run", () => {
-    expect(
-      decide({ observation: { ...red, latestReviewId: "r1", unresolvedThreads: ["t1"] } }),
-    ).toEqual({
+    expect(decide({ observation: { ...reviewed, checks: red.checks } })).toMatchObject({
       action: "run",
       trigger: { reviewId: "r1", threads: ["t1"], checks: ["test"], headSha: "h1" },
     });
@@ -75,39 +89,108 @@ describe("decideFollowup", () => {
 
   it("skips what an earlier follow-up already took on", () => {
     expect(decide({ runs: [followup({ checks: ["test"] })] })).toEqual({ action: "none" });
-    expect(decide({ observation: reviewed, runs: [followup({ reviewId: "r1" })] })).toEqual({
-      action: "none",
-    });
     expect(decide({ runs: [{ kind: "feature", trigger: null }] }).action).toBe("run");
   });
 
   it("skips threads held for a trusted reply", () => {
-    const held = { ...reviewed, unresolvedThreads: ["t1", "t2"], heldThreads: ["t1"] };
+    const held = {
+      ...reviewed,
+      unresolvedThreads: ["t1", "t2"],
+      heldThreads: ["t1"],
+      threadComments: { t2: "c2" },
+    };
 
-    expect(decide({ observation: held })).toEqual({
+    expect(decide({ observation: held })).toMatchObject({
       action: "run",
       trigger: { reviewId: "r1", threads: ["t2"], checks: [], headSha: "h1" },
     });
-    expect(decide({ observation: { ...held, heldThreads: ["t1", "t2"] } })).toEqual({
-      action: "none",
-    });
+    expect(
+      decide({ observation: { ...held, heldThreads: ["t1", "t2"], threadComments: {} } }),
+    ).toEqual({ action: "none" });
   });
 
-  it("ignores a new review that only replies on threads a follow-up already handled", () => {
+  it("keeps threads handled when the run that took them on didn't record comments", () => {
     const runs = [followup({ reviewId: "r1", threads: ["t1"] })];
 
+    const replied = { ...reviewed, latestReviewId: "r2", threadComments: { t1: "c2" } };
+
+    expect(decide({ observation: replied, runs })).toEqual({ action: "none" });
+    expect(
+      decide({
+        observation: {
+          ...replied,
+          unresolvedThreads: ["t1", "t2"],
+          threadComments: { t1: "c2", t2: "c3" },
+        },
+        runs,
+      }),
+    ).toMatchObject({ action: "run", trigger: { reviewId: "r2", threads: ["t2"] } });
+  });
+
+  it("runs again when a trusted reviewer replies on a handled thread", () => {
+    const runs = [followup({ reviewId: "r1", threads: ["t1"], threadComments: { t1: "c1" } })];
+
+    expect(decide({ observation: reviewed, runs })).toEqual({ action: "none" });
     expect(decide({ observation: { ...reviewed, latestReviewId: "r2" }, runs })).toEqual({
       action: "none",
     });
-    expect(
-      decide({
-        observation: { ...reviewed, latestReviewId: "r2", unresolvedThreads: ["t1", "t2"] },
-        runs,
-      }),
-    ).toEqual({
+    expect(decide({ observation: { ...reviewed, threadComments: { t1: "c2" } }, runs })).toEqual({
       action: "run",
-      trigger: { reviewId: "r2", threads: ["t2"], checks: [], headSha: "h1" },
+      trigger: {
+        reviewId: "r1",
+        threads: ["t1"],
+        checks: [],
+        headSha: "h1",
+        threadComments: { t1: "c2" },
+        changesRequestedReviewId: null,
+      },
     });
+  });
+
+  it("ignores the agent's own reply but not a reviewer's reply during the run", () => {
+    const trigger: FollowupTrigger = {
+      reviewId: "r1",
+      threads: ["t1"],
+      checks: [],
+      headSha: "h1",
+      threadComments: { t1: "c1" },
+    };
+    const replied = { ...reviewed, latestReviewId: "r2", threadComments: { t1: "c2" } };
+    const after = (viewerThreads: string[]) =>
+      decide({
+        observation: replied,
+        runs: [
+          { kind: "followup", trigger: recordReplies(trigger, { ...replied, viewerThreads }) },
+        ],
+      }).action;
+
+    expect(after(["t1"])).toBe("none");
+    expect(after([])).toBe("run");
+  });
+
+  it("waits for a draft comment to be submitted", () => {
+    const draft = { ...reviewed, threadComments: {} };
+
+    expect(decide({ observation: draft })).toEqual({ action: "none" });
+    expect(decide({ observation: { ...draft, latestReviewId: null } })).toEqual({ action: "none" });
+  });
+
+  it("runs once for a review that requests changes in its body", () => {
+    const decision = decide({ observation: changesRequested });
+
+    expect(decision).toMatchObject({
+      action: "run",
+      trigger: { reviewId: "r1", threads: [], checks: [], changesRequestedReviewId: "r1" },
+    });
+
+    for (const trigger of [
+      { reviewId: "r1", changesRequestedReviewId: "r1" },
+      { reviewId: "r1", threads: ["t1"] },
+    ]) {
+      expect(decide({ observation: changesRequested, runs: [followup(trigger)] })).toEqual({
+        action: "none",
+      });
+    }
   });
 
   it("ignores CI results for a head the branch has moved past", () => {
@@ -218,6 +301,12 @@ describe("pushModeFor", () => {
     expect(pushModeFor(both, { review_push: "auto", ci_push: "wait" })).toBe("wait");
     expect(pushModeFor(both, { review_push: "auto", ci_push: "auto" })).toBe("auto");
     expect(pushModeFor(ciOnly, { review_push: "wait", ci_push: "auto" })).toBe("auto");
+    expect(
+      pushModeFor(
+        { ...ciOnly, checks: [], changesRequestedReviewId: "r1" },
+        { review_push: "wait", ci_push: "auto" },
+      ),
+    ).toBe("wait");
   });
 });
 
@@ -278,5 +367,21 @@ describe("triggerCleared", () => {
       triggerCleared(trigger, observation({ checks: { state: "PENDING", checks: [running] } })),
     ).toBe(false);
     expect(triggerCleared(trigger, observation({ unresolvedThreads: ["t1"] }))).toBe(false);
+  });
+
+  it("keeps a review body open until a newer review replaces it or the PR closes", () => {
+    const body: FollowupTrigger = {
+      reviewId: "r1",
+      threads: [],
+      checks: [],
+      headSha: "h1",
+      changesRequestedReviewId: "r1",
+    };
+
+    expect(triggerCleared(body, changesRequested)).toBe(false);
+    expect(triggerCleared(body, { ...changesRequested, changesRequestedReviewId: "r2" })).toBe(
+      true,
+    );
+    expect(triggerCleared(body, { ...changesRequested, state: "CLOSED" })).toBe(true);
   });
 });

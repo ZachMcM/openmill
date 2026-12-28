@@ -10,6 +10,7 @@ import {
   listRuns,
   openDb,
   updateJob,
+  updateRun,
   type Db,
 } from "@openmill/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -449,6 +450,44 @@ describe("awaiting_push approval", () => {
     expect(getJob(db, job.key)?.state).toBe("done");
     expect(latestRun(db, job.key)?.result).toEqual({ status: "done" });
     expect(latestRun(db, job.key)?.endedAt).not.toBeNull();
+  });
+
+  it("records the agent's replies before the job is done, so they can't start another run", async () => {
+    const { worktreePath, startSha } = createRepoWithUnpushedCommit();
+    const job = addAwaitingPushJob(worktreePath, startSha);
+    const trigger = {
+      reviewId: "r1",
+      threads: ["t1", "t2"],
+      checks: [],
+      headSha: startSha,
+      threadComments: { t1: "c1", t2: "c2" },
+    };
+    const states: Array<string | undefined> = [];
+
+    updateRun(db, latestRun(db, job.key)!.id, { trigger });
+    execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
+    await applyThread(makeDeps(), job.key, manualTurn(worktreePath), async () => {
+      states.push(getJob(db, job.key)?.state);
+
+      return {
+        state: "OPEN",
+        headSha: startSha,
+        checks: { state: null, checks: [] },
+        unresolvedThreads: ["t1", "t2"],
+        heldThreads: [],
+        latestReviewId: "r2",
+        threadComments: { t1: "agent-reply", t2: "reviewer-reply" },
+        changesRequestedReviewId: null,
+        viewerThreads: ["t1"],
+      };
+    });
+
+    expect(states).toEqual(["running"]);
+    expect(getJob(db, job.key)?.state).toBe("done");
+    expect(latestRun(db, job.key)?.trigger).toEqual({
+      ...trigger,
+      handledComments: { t1: "agent-reply" },
+    });
   });
 
   it.each(["running", "waiting"])(

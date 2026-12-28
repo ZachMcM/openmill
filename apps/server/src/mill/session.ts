@@ -284,6 +284,7 @@ function buildPrompt(
       branch,
       threads: run.trigger.threads,
       checks: run.trigger.checks,
+      changesRequestedReviewId: run.trigger.changesRequestedReviewId,
       push,
       renameNote,
       instructions: resolvePrompt(config, "followup", job.repoPath).text,

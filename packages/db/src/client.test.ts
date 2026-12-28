@@ -334,3 +334,32 @@ test("migrates v7 jobs without a PR title, and saving one doesn't count as a job
   setPrTitle(db, 1, "Add auth");
   expect(getJob(db, 1)).toMatchObject({ prTitle: "Add auth", updatedAt: new Date(1000) });
 });
+
+test("migrates a v8 PR observation with no thread comments or requested changes", () => {
+  const path = join(dir, "openmill.db");
+  const v8 = new DatabaseSync(path);
+
+  for (const migration of migrations.slice(0, 8)) {
+    v8.exec(migration);
+  }
+
+  v8.exec(`
+    PRAGMA user_version = 8;
+    INSERT INTO jobs (id, repoPath, branchName, worktreePath)
+      VALUES ('auth', '/repo', 'openmill/auth', '/worktrees/auth');
+    INSERT INTO pr_observations (jobKey, prUrl, polledAt, state, headSha, checks, unresolvedThreads, latestReviewId)
+      VALUES (1, 'https://example.com/pr/1', 0, 'OPEN', 'abc', '{"state":null,"checks":[]}', '["t1"]', 'r1');
+  `);
+  v8.close();
+
+  db = openDb(path);
+
+  expect(userVersion(db)).toBe(migrations.length);
+  expect(getObservation(db, 1)).toMatchObject({
+    headSha: "abc",
+    unresolvedThreads: ["t1"],
+    latestReviewId: "r1",
+    threadComments: {},
+    changesRequestedReviewId: null,
+  });
+});

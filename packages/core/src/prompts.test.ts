@@ -177,6 +177,22 @@ describe("buildFollowupPrompt", () => {
     expect(promptTarget).toContain("\n\nTask:\n\nAdd rate limiting\n\n## Instructions");
     expect(promptTarget).not.toMatch(/\bspecs?\b|design docs|\bMCP\b/i);
   });
+
+  it("points at the review body only when a review requested changes", () => {
+    const common = {
+      prUrl: "https://github.com/acme/repo/pull/42",
+      branch: base.branch,
+      threads: [],
+      checks: [],
+      push: false,
+      instructions: "Custom instructions.",
+    };
+
+    expect(buildFollowupPrompt({ ...common, changesRequestedReviewId: "PRR_1" })).toContain(
+      "- Review feedback to address: CHANGES_REQUESTED review PRR_1. Read its body with `gh pr view",
+    );
+    expect(buildFollowupPrompt(common)).not.toContain("CHANGES_REQUESTED");
+  });
 });
 
 describe("GitHub issue prompts", () => {

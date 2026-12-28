@@ -26,6 +26,9 @@ export interface TriggerRecord {
   threads: string[];
   checks: string[];
   headSha: string;
+  threadComments?: Record<string, string>;
+  handledComments?: Record<string, string>;
+  changesRequestedReviewId?: string | null;
 }
 
 export interface NextRunRecord {
@@ -119,6 +122,8 @@ export interface PrObservationRow {
   unresolvedThreads: string[];
   heldThreads: string[];
   latestReviewId: string | null;
+  threadComments: Record<string, string>;
+  changesRequestedReviewId: string | null;
   readyNotifiedSha: string | null;
   mergeable: boolean | null;
 }
