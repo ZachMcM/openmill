@@ -22,6 +22,7 @@ import {
 } from "@openmill/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DiscoveredPr } from "../github/discover.ts";
+import type { NotificationPayload } from "../notifier/types.ts";
 import type { Runner, ThreadLookup, ThreadState } from "../runner/types.ts";
 import { ThreadWatcher } from "../runner/thread-watcher.ts";
 import { createEventBus } from "../sys/events.ts";
@@ -74,7 +75,7 @@ const CONFIG: Config = { ...DEFAULT_CONFIG, runner: "rex", agent: "claude" };
 function makeDeps(runners: MillDeps["runners"], { pr }: { pr?: DiscoveredPr } = {}): MillDeps {
   return makeMillDeps({
     db,
-    paths: { ...resolvePaths(), worktreesDir: join(dir, "worktrees") },
+    paths: resolvePaths(dir),
     runners,
     github: { findPr: async () => pr },
   });
@@ -669,6 +670,23 @@ describe("launches cut short by a crash", () => {
     expect(searched).toBe(false);
     expect(getJob(db, job.key)?.state).toBe("failed");
   });
+});
+
+it("sends reconcile failures to the injected notifier, not the desktop", async () => {
+  addStarted();
+
+  const sent: NotificationPayload[] = [];
+  const mill = new Mill({
+    ...makeDeps({}),
+    config: { get: () => CONFIG },
+    events: createEventBus(),
+    notifier: (payload) => sent.push(payload),
+  });
+
+  mill.reconcile();
+  await mill.close();
+
+  expect(sent).toMatchObject([{ event: "failed", job: "job-1" }]);
 });
 
 it("fails a job at launch when its --provider agent is too old", async () => {

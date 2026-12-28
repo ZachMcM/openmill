@@ -25,7 +25,7 @@ import { latestRun, listDependencies, listJobs, updateJob, type Db, type Job } f
 import type { GitHub } from "../github/client.ts";
 import { PrWatcher } from "../github/watcher.ts";
 import { repoRoot } from "../http/validate.ts";
-import { createNotify } from "../notifier/index.ts";
+import { createNotify, type Notify } from "../notifier/index.ts";
 import { ThreadWatcher } from "../runner/thread-watcher.ts";
 import { unavailableRunnerReason, type Runners } from "../runner/types.ts";
 import type { ConfigReader } from "../sys/config-store.ts";
@@ -65,6 +65,7 @@ export interface MillOptions {
   runners: Runners;
   github: GitHub;
   events: EventBus;
+  notifier?: Notify;
   log?: (message: string) => void;
   debug?: (message: string) => void;
 }
@@ -86,7 +87,9 @@ export class Mill {
       ...options,
       log,
       debug,
-      notifier: createNotify({ config, log, notifierApp: options.paths.notifierApp, iconPath }),
+      notifier:
+        options.notifier ??
+        createNotify({ config, log, notifierApp: options.paths.notifierApp, iconPath }),
       launches: createLaunchTracker(),
       onChange: () => events.emit(),
       onSchedule: () => this.schedule(),

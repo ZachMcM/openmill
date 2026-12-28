@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { resolvePaths } from "@openmill/core";
 import type { Db } from "@openmill/db";
 import type { GitHub } from "../github/client.ts";
@@ -29,7 +31,7 @@ type MillDepsOverrides = Partial<Omit<MillDeps, "db" | "github">> & {
 
 export function makeMillDeps({ github, ...overrides }: MillDepsOverrides): MillDeps {
   return {
-    paths: resolvePaths(),
+    paths: resolvePaths(join(tmpdir(), "openmill-test-home")),
     runners: { t3: makeRunner() },
     github: {
       findPr: async () => undefined,
