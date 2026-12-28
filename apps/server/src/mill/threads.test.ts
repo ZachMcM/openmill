@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolvePaths } from "@openmill/core";
 import {
   getJob,
   insertJob,
@@ -14,14 +13,13 @@ import {
   type Db,
 } from "@openmill/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { GitHub } from "../github/client.ts";
 import type { DiscoveredPr } from "../github/discover.ts";
 import type { NotificationPayload } from "../notifier/types.ts";
-import type { Runner, ThreadState } from "../runner/types.ts";
+import type { ThreadState } from "../runner/types.ts";
 import { isTracked } from "../runner/thread-watcher.ts";
-import type { MillContext } from "./context.ts";
-import { createLaunchTracker } from "./launches.ts";
+import type { MillDeps } from "./context.ts";
 import { SESSION_OPEN_REASON } from "./lifecycle.ts";
+import { makeMillDeps } from "./test-helpers.ts";
 import { applyThread } from "./threads.ts";
 
 let db: Db;
@@ -41,52 +39,12 @@ afterEach(() => {
 
 const PR_URL = "https://github.com/org/repo/pull/42";
 
-function makeContext(pr?: DiscoveredPr, notified: NotificationPayload[] = []): MillContext {
-  const github: GitHub = {
-    findPr: async () => pr,
-    viewPr: async () => {
-      throw new Error("unexpected viewPr");
-    },
-    findOpenPr: async () => undefined,
-    graphql: async () => {
-      throw new Error("unexpected graphql");
-    },
-    graphqlResetAt: async () => {
-      throw new Error("unexpected graphqlResetAt");
-    },
-    editPrBase: async () => {},
-    token: async () => {
-      throw new Error("unexpected token");
-    },
-  };
-  const runner: Runner = {
-    displayName: "T3 Code",
-    ready: async () => ({ ok: true }),
-    start: async () => {
-      throw new Error("unexpected start");
-    },
-    send: async () => {
-      throw new Error("unexpected send");
-    },
-    list: async () => [],
-    show: async () => undefined,
-    open: async () => ({}),
-  };
-
-  return {
+function makeDeps(pr?: DiscoveredPr, notified: NotificationPayload[] = []): MillDeps {
+  return makeMillDeps({
     db,
-    paths: resolvePaths(),
-    runners: { t3: runner },
-    github,
-    log: () => {},
-    debug: () => {},
+    github: { findPr: async () => pr },
     notifier: (payload) => notified.push(payload),
-    launches: createLaunchTracker(),
-    schedule: () => {},
-    emitChange: () => {},
-    refresh: async () => undefined,
-    wakeThreads: () => {},
-  };
+  });
 }
 
 function makeThread(overrides: Partial<ThreadState> = {}): ThreadState {
@@ -156,7 +114,7 @@ describe("failed thread recovery", () => {
 
   it("moves a failed job back to running with a fresh open run when the thread resumes", async () => {
     const job = addFailedJob();
-    const ctx = makeContext();
+    const ctx = makeDeps();
 
     await applyThread(
       ctx,
@@ -183,7 +141,7 @@ describe("failed thread recovery", () => {
 
   it("finishes a failed feature job when a newer turn completed with a PR between polls", async () => {
     const job = addFailedJob();
-    const ctx = makeContext({ url: PR_URL, title: "Add OAuth", state: "OPEN" });
+    const ctx = makeDeps({ url: PR_URL, title: "Add OAuth", state: "OPEN" });
 
     await applyThread(
       ctx,
@@ -212,11 +170,11 @@ describe("failed thread recovery", () => {
       linkedPullRequestUrl: "https://github.com/org/repo/pull/41",
     });
 
-    await applyThread(makeContext(), job.key, thread);
+    await applyThread(makeDeps(), job.key, thread);
     expect(getJob(db, job.key)).toMatchObject({ state: "failed", prUrl: null });
 
     await applyThread(
-      makeContext({ url: PR_URL, title: "Add OAuth", state: "OPEN" }),
+      makeDeps({ url: PR_URL, title: "Add OAuth", state: "OPEN" }),
       job.key,
       thread,
     );
@@ -225,7 +183,7 @@ describe("failed thread recovery", () => {
 
   it("stays failed on an unchanged idle thread and records a new failure without looping", async () => {
     const job = addFailedJob();
-    const ctx = makeContext();
+    const ctx = makeDeps();
 
     await applyThread(ctx, job.key, makeThread());
     expect(getJob(db, job.key)?.state).toBe("failed");
@@ -253,7 +211,7 @@ describe("failed thread recovery", () => {
 
   it("does not treat a prior idle turn as newer when the failed run has no runnerRunId", async () => {
     const job = addFailedJob(null, "t3 thread send failed");
-    const ctx = makeContext();
+    const ctx = makeDeps();
 
     await applyThread(
       ctx,
@@ -307,7 +265,7 @@ describe("session left open by a user", () => {
     const job = addSessionJob("needs_input");
 
     updateJob(db, job.key, { prUrl: PR_URL, blockedReason });
-    await applyThread(makeContext(), job.key, idleThread);
+    await applyThread(makeDeps(), job.key, idleThread);
 
     expect(getJob(db, job.key)).toMatchObject({ state: "done", blockedReason: null });
   });
@@ -319,7 +277,7 @@ describe("PR discovery", () => {
     const notified: NotificationPayload[] = [];
 
     await applyThread(
-      makeContext({ url: PR_URL, title: "Add OAuth", state: "MERGED" }, notified),
+      makeDeps({ url: PR_URL, title: "Add OAuth", state: "MERGED" }, notified),
       job.key,
       makeThread(),
     );
@@ -334,7 +292,7 @@ describe("PR discovery", () => {
     const notified: NotificationPayload[] = [];
 
     await applyThread(
-      makeContext({ url: PR_URL, title: "Add OAuth", state: "OPEN" }, notified),
+      makeDeps({ url: PR_URL, title: "Add OAuth", state: "OPEN" }, notified),
       job.key,
       idleThread,
     );
@@ -349,7 +307,7 @@ describe("PR discovery", () => {
     const notified: NotificationPayload[] = [];
 
     await applyThread(
-      makeContext({ url: PR_URL, title: "Add OAuth", state: "MERGED" }, notified),
+      makeDeps({ url: PR_URL, title: "Add OAuth", state: "MERGED" }, notified),
       job.key,
       idleThread,
     );
@@ -363,7 +321,7 @@ describe("PR discovery", () => {
     const job = addSessionJob("running");
 
     await applyThread(
-      makeContext({ url: PR_URL, title: "Add OAuth", state: "OPEN" }),
+      makeDeps({ url: PR_URL, title: "Add OAuth", state: "OPEN" }),
       job.key,
       idleThread,
     );
@@ -377,7 +335,7 @@ describe("PR discovery", () => {
     const notified: NotificationPayload[] = [];
 
     await applyThread(
-      makeContext({ url: PR_URL, title: "Add OAuth", state: "MERGED" }, notified),
+      makeDeps({ url: PR_URL, title: "Add OAuth", state: "MERGED" }, notified),
       job.key,
       idleThread,
     );
@@ -450,7 +408,7 @@ describe("awaiting_push approval", () => {
     const job = addAwaitingPushJob(worktreePath, startSha);
 
     await applyThread(
-      makeContext(),
+      makeDeps(),
       job.key,
       makeThread({
         status: "running",
@@ -465,7 +423,7 @@ describe("awaiting_push approval", () => {
     expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null });
 
     await applyThread(
-      makeContext(),
+      makeDeps(),
       job.key,
       makeThread({
         status: "completed",
@@ -487,7 +445,7 @@ describe("awaiting_push approval", () => {
     execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
     writeFileSync(join(worktreePath, "file.txt"), "uncommitted\n");
 
-    await applyThread(makeContext(), job.key, makeThread({ ...idleThread, worktreePath }));
+    await applyThread(makeDeps(), job.key, makeThread({ ...idleThread, worktreePath }));
 
     expect(getJob(db, job.key)?.state).toBe("awaiting_push");
     expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null });
@@ -500,7 +458,7 @@ describe("awaiting_push approval", () => {
     execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
 
     await applyThread(
-      makeContext(),
+      makeDeps(),
       job.key,
       makeThread({ status: "completed", latestRunId: "run:2", worktreePath, error: null }),
     );
@@ -519,7 +477,7 @@ describe("awaiting_push approval", () => {
 
     execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
 
-    await applyThread(makeContext(), job.key, makeThread({ ...idleThread, worktreePath }));
+    await applyThread(makeDeps(), job.key, makeThread({ ...idleThread, worktreePath }));
 
     expect(getJob(db, job.key)?.state).toBe("done");
     expect(latestRun(db, job.key)?.result).toEqual({ status: "done" });

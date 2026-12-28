@@ -6,6 +6,7 @@ import { resolvePaths } from "@openmill/core";
 import { openDb } from "@openmill/db";
 import { createApp } from "./http/app.ts";
 import { createConfigStore, type ConfigStore } from "./sys/config-store.ts";
+import { createEventBus } from "./sys/events.ts";
 import { ghCli } from "./github/client.ts";
 import { Mill } from "./mill/index.ts";
 import { createRexRunner } from "./runner/rex/index.ts";
@@ -28,6 +29,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   await mkdir(paths.home, { recursive: true, mode: 0o700 });
   acquireLock(paths.pid);
 
+  const events = createEventBus(options.log);
   let db: ReturnType<typeof openDb>;
   let config: ConfigStore;
   let runners: Runners;
@@ -46,6 +48,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       config,
       runners,
       github: ghCli,
+      events,
       log: options.log,
       debug: process.env.OPENMILL_DEBUG ? options.log : undefined,
     });
@@ -75,6 +78,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     fetch: createApp(mill, {
       config,
       runners,
+      events,
       version: options.version,
       shutdown: shutdown.signal,
       onShutdown: () => void close(),

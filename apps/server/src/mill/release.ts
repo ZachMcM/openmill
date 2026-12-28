@@ -3,7 +3,7 @@ import type { Job } from "@openmill/db";
 import type { ApiError } from "../http/validate.ts";
 import { errorDetail } from "../sys/exec.ts";
 import { findBranchWorktree, git, removalRisk, removeWorktree, withRepoLock } from "../sys/git.ts";
-import type { MillContext } from "./context.ts";
+import type { MillDeps } from "./context.ts";
 import { closeSession, sessionRisk } from "./lifecycle.ts";
 
 export interface Requeue {
@@ -18,7 +18,7 @@ function switchesRunner({ job, runner }: Requeue): boolean {
   return job.runner !== runner;
 }
 
-function needsRelease(ctx: MillContext, requeue: Requeue): boolean {
+function needsRelease(ctx: MillDeps, requeue: Requeue): boolean {
   return switchesRunner(requeue) || ctx.runners[requeue.job.runner]?.close !== undefined;
 }
 
@@ -28,7 +28,7 @@ function releaseId({ job, runner }: Requeue): string {
 
 // Stops old sessions and frees their branches so a re-queued job never shares its worktree with
 // the agent it replaces. Checks every job before closing anything.
-export async function releaseSessions(ctx: MillContext, requeues: Requeue[]): Promise<Released> {
+export async function releaseSessions(ctx: MillDeps, requeues: Requeue[]): Promise<Released> {
   const pending = requeues.filter((requeue) => needsRelease(ctx, requeue));
 
   for (const requeue of pending) {
@@ -61,7 +61,7 @@ export async function releaseSessions(ctx: MillContext, requeues: Requeue[]): Pr
 }
 
 // A follow-up can start, or the runner setting can change, while sessions are closing.
-export function assertReleased(ctx: MillContext, requeues: Requeue[], released: Released): void {
+export function assertReleased(ctx: MillDeps, requeues: Requeue[], released: Released): void {
   for (const requeue of requeues) {
     const { job, conflict } = requeue;
 
@@ -74,7 +74,7 @@ export function assertReleased(ctx: MillContext, requeues: Requeue[], released: 
   }
 }
 
-async function releaseBlocker(ctx: MillContext, requeue: Requeue): Promise<string | undefined> {
+async function releaseBlocker(ctx: MillDeps, requeue: Requeue): Promise<string | undefined> {
   const { job } = requeue;
 
   if (ctx.launches.isLaunching(job.key)) {

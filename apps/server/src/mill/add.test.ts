@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_CONFIG, resolvePaths, type AddRequest, type Config } from "@openmill/core";
+import { DEFAULT_CONFIG, type AddRequest, type Config } from "@openmill/core";
 import {
   insertJob,
   insertRun,
@@ -14,13 +14,10 @@ import {
   type Db,
 } from "@openmill/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { GitHub } from "../github/client.ts";
 import { ApiError } from "../http/validate.ts";
-import type { Runner } from "../runner/types.ts";
 import { addBatch, addJob } from "./add.ts";
 import { resolveRunnerSettings } from "./runner-settings.ts";
-import type { MillContext } from "./context.ts";
-import { createLaunchTracker } from "./launches.ts";
+import { makeMillDeps } from "./test-helpers.ts";
 
 let db: Db;
 const tempDirs: string[] = [];
@@ -47,54 +44,6 @@ function createRepo(): string {
   execFileSync("git", ["commit", "--allow-empty", "-m", "init", "-q"], { cwd: dir });
 
   return dir;
-}
-
-function makeContext(onSchedule = () => {}): MillContext {
-  const github: GitHub = {
-    findPr: async () => undefined,
-    findOpenPr: async () => undefined,
-    viewPr: async () => {
-      throw new Error("unexpected viewPr");
-    },
-    graphql: async () => {
-      throw new Error("unexpected graphql");
-    },
-    graphqlResetAt: async () => {
-      throw new Error("unexpected graphqlResetAt");
-    },
-    editPrBase: async () => {},
-    token: async () => {
-      throw new Error("unexpected token");
-    },
-  };
-  const runner: Runner = {
-    displayName: "T3 Code",
-    ready: async () => ({ ok: true }),
-    start: async () => {
-      throw new Error("unexpected start");
-    },
-    send: async () => {
-      throw new Error("unexpected send");
-    },
-    list: async () => [],
-    show: async () => undefined,
-    open: async () => ({}),
-  };
-
-  return {
-    db,
-    paths: resolvePaths(),
-    runners: { t3: runner },
-    github,
-    log: () => {},
-    debug: () => {},
-    notifier: () => {},
-    launches: createLaunchTracker(),
-    schedule: onSchedule,
-    emitChange: () => {},
-    refresh: async () => undefined,
-    wakeThreads: () => {},
-  };
 }
 
 function promptReq(repo: string, overrides: Partial<AddRequest> = {}): AddRequest {
@@ -165,8 +114,11 @@ describe("addBatch", () => {
   it("queues a stacked DAG regardless of job order and schedules once", async () => {
     const repo = createRepo();
     let schedules = 0;
-    const ctx = makeContext(() => {
-      schedules += 1;
+    const ctx = makeMillDeps({
+      db,
+      onSchedule: () => {
+        schedules += 1;
+      },
     });
 
     const result = await addBatch(
@@ -195,7 +147,7 @@ describe("addBatch", () => {
 
   it("supports derived IDs referencing each other and disambiguates duplicate prompt slugs", async () => {
     const repo = createRepo();
-    const ctx = makeContext();
+    const ctx = makeMillDeps({ db });
 
     const result = await addBatch(
       ctx,
@@ -251,7 +203,7 @@ describe("addBatch", () => {
 
   it("stacks onto existing jobs and atomically rewires updated queued jobs", async () => {
     const repo = createRepo();
-    const ctx = makeContext();
+    const ctx = makeMillDeps({ db });
 
     await addJob(ctx, promptReq(repo, { id: "a" }), DEFAULT_CONFIG);
     await addJob(ctx, promptReq(repo, { id: "b", dependsOn: ["a"] }), DEFAULT_CONFIG);
@@ -284,8 +236,11 @@ describe("addBatch", () => {
   it("writes nothing when DAG validation fails (unknown dep, cycle, or independent parents)", async () => {
     const repo = createRepo();
     let schedules = 0;
-    const ctx = makeContext(() => {
-      schedules += 1;
+    const ctx = makeMillDeps({
+      db,
+      onSchedule: () => {
+        schedules += 1;
+      },
     });
 
     await expect(
@@ -334,7 +289,7 @@ describe("addBatch", () => {
 
   it("detects cycles involving existing jobs without mutating the DB", async () => {
     const repo = createRepo();
-    const ctx = makeContext();
+    const ctx = makeMillDeps({ db });
 
     await addJob(ctx, promptReq(repo, { id: "a" }), DEFAULT_CONFIG);
     await addJob(ctx, promptReq(repo, { id: "b", dependsOn: ["a"] }), DEFAULT_CONFIG);
@@ -358,7 +313,7 @@ describe("addBatch", () => {
 
   it("rolls back completely on already-started conflict or invalid model options, without ending runs", async () => {
     const repo = createRepo();
-    const ctx = makeContext();
+    const ctx = makeMillDeps({ db });
     const running = insertJob(db, {
       id: "running-1",
       repoPath: repo,
@@ -443,7 +398,7 @@ describe("addBatch", () => {
 
   it("rejects duplicate explicit IDs and duplicate derived issue targets in one batch", async () => {
     const repo = createRepo();
-    const ctx = makeContext();
+    const ctx = makeMillDeps({ db });
 
     await expect(
       addBatch(
@@ -519,7 +474,7 @@ describe("addBatch", () => {
   it("supports multi-repo batches while isolating dependency graphs per repo", async () => {
     const repoA = createRepo();
     const repoB = createRepo();
-    const ctx = makeContext();
+    const ctx = makeMillDeps({ db });
 
     // Cross-repo dependency should fail and write nothing to either repo.
     await expect(
@@ -560,7 +515,7 @@ describe("addBatch", () => {
 
   it("stamps the configured runner and agent and keeps them on a queued job", async () => {
     const repo = createRepo();
-    const ctx = makeContext();
+    const ctx = makeMillDeps({ db });
     const stored = () => listJobs(db)[0];
 
     const rex: Config = { ...DEFAULT_CONFIG, runner: "rex" };

@@ -26,10 +26,10 @@ import type { Runner, ThreadLookup, ThreadState } from "../runner/types.ts";
 import { ThreadWatcher } from "../runner/thread-watcher.ts";
 import { cancelJob, openJob } from "./actions.ts";
 import { addBatch, addJob } from "./add.ts";
-import type { MillContext } from "./context.ts";
-import { createLaunchTracker } from "./launches.ts";
+import type { MillDeps } from "./context.ts";
 import { SESSION_OPEN_REASON, removeWorktreeIfSafe } from "./lifecycle.ts";
 import { launch } from "./session.ts";
+import { makeMillDeps, makeRunner } from "./test-helpers.ts";
 import { applyGoneSession, applyThread } from "./threads.ts";
 
 const PR_URL = "https://github.com/org/repo/pull/42";
@@ -66,51 +66,15 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function unexpected(): Promise<never> {
-  throw new Error("unexpected call");
-}
-
-function makeRunner(overrides: Partial<Runner> = {}): Runner {
-  return {
-    displayName: "Test runner",
-    ready: async () => ({ ok: true }),
-    start: unexpected,
-    send: unexpected,
-    list: async () => [],
-    show: async () => undefined,
-    open: async () => ({}),
-    ...overrides,
-  };
-}
-
 const CONFIG: Config = { ...DEFAULT_CONFIG, runner: "rex", agent: "claude" };
 
-function makeContext(
-  runners: MillContext["runners"],
-  { pr }: { pr?: DiscoveredPr } = {},
-): MillContext {
-  return {
+function makeDeps(runners: MillDeps["runners"], { pr }: { pr?: DiscoveredPr } = {}): MillDeps {
+  return makeMillDeps({
     db,
     paths: { ...resolvePaths(), worktreesDir: join(dir, "worktrees") },
     runners,
-    github: {
-      findPr: async () => pr,
-      findOpenPr: unexpected,
-      viewPr: unexpected,
-      graphql: unexpected,
-      graphqlResetAt: unexpected,
-      editPrBase: unexpected,
-      token: unexpected,
-    },
-    log: () => {},
-    debug: () => {},
-    notifier: () => {},
-    launches: createLaunchTracker(),
-    schedule: () => {},
-    emitChange: () => {},
-    refresh: async () => undefined,
-    wakeThreads: () => {},
-  };
+    github: { findPr: async () => pr },
+  });
 }
 
 function addStarted(job: Partial<NewJob> = {}, run: Partial<NewRun> = {}): Job {
@@ -170,7 +134,7 @@ describe("timed statuses", () => {
     const deliveredAt = new Date(Date.now() - 10_000);
     const doneAt = new Date(Date.now() - 1_000);
     const job = addStarted(followup, { kind: "followup", deliveredAt, startSha: "old" });
-    const ctx = makeContext({});
+    const ctx = makeDeps({});
 
     await applyThread(
       ctx,
@@ -191,7 +155,7 @@ describe("timed statuses", () => {
     const job = addStarted({}, { deliveredAt });
 
     await applyThread(
-      makeContext({}),
+      makeDeps({}),
       job.key,
       makeThread({
         status: "running",
@@ -207,7 +171,7 @@ describe("timed statuses", () => {
     });
 
     await applyThread(
-      makeContext({}, { pr: { url: PR_URL, title: "Add OAuth", state: "OPEN" } }),
+      makeDeps({}, { pr: { url: PR_URL, title: "Add OAuth", state: "OPEN" } }),
       job.key,
       makeThread({ statusUpdatedAt: answered }),
     );
@@ -218,11 +182,7 @@ describe("timed statuses", () => {
   it("asks for input when the agent never starts", async () => {
     const job = addStarted({}, { deliveredAt: new Date(Date.now() - 121_000) });
 
-    await applyThread(
-      makeContext({}),
-      job.key,
-      makeThread({ status: "idle", statusUpdatedAt: null }),
-    );
+    await applyThread(makeDeps({}), job.key, makeThread({ status: "idle", statusUpdatedAt: null }));
 
     expect(getJob(db, job.key)?.state).toBe("needs_input");
     expect(latestRun(db, job.key)?.result?.reason).toMatch(/never started/);
@@ -264,7 +224,7 @@ describe("timed statuses", () => {
 });
 
 function applyGone(job: Job, pr?: DiscoveredPr): Promise<void> {
-  return applyGoneSession(makeContext({}, { pr }), job.key, "block-1");
+  return applyGoneSession(makeDeps({}, { pr }), job.key, "block-1");
 }
 
 describe("gone sessions", () => {
@@ -332,7 +292,7 @@ describe("gone sessions", () => {
 
   it("ignores the old session while a launch is replacing it", async () => {
     const job = addStarted();
-    const ctx = makeContext({});
+    const ctx = makeDeps({});
 
     void ctx.launches.track(job.key, () => new Promise(() => {}));
     await applyGoneSession(ctx, job.key, "block-1");
@@ -346,7 +306,7 @@ async function showWorking(): Promise<ThreadState> {
 }
 
 function cancel(id: string, runner: Runner) {
-  return cancelJob(makeContext({ rex: runner }), addStarted({ id }));
+  return cancelJob(makeDeps({ rex: runner }), addStarted({ id }));
 }
 
 describe("cancel", () => {
@@ -384,7 +344,7 @@ describe("add --force", () => {
   it("closes the old session, and nothing at all when the add is rejected", async () => {
     const job = addStarted();
     const closed: string[] = [];
-    const ctx = makeContext({
+    const ctx = makeDeps({
       rex: makeRunner({
         close: async (threadId) => {
           expect(getJob(db, job.key)?.state).toBe("running");
@@ -409,7 +369,7 @@ describe("add --force", () => {
 
   it("doesn't re-queue when closing fails or the job is still starting", async () => {
     const job = addStarted();
-    const ctx = makeContext({
+    const ctx = makeDeps({
       rex: makeRunner({
         close: async () => {
           throw new Error("no server");
@@ -427,7 +387,7 @@ describe("add --force", () => {
   it("moves a T3 Code job to openmill's worktree once its session is idle and its branch is safe", async () => {
     const job = addStarted({ runner: "t3", state: "failed" });
     let thread = makeThread({ status: "running" });
-    const ctx = makeContext({ t3: makeRunner({ show: async () => thread }), rex: makeRunner() });
+    const ctx = makeDeps({ t3: makeRunner({ show: async () => thread }), rex: makeRunner() });
 
     await expect(addJob(ctx, forced(), CONFIG)).rejects.toThrow(/stop it in Test runner first/);
 
@@ -454,7 +414,7 @@ describe("add --force", () => {
     git(repo, "worktree", "move", worktree, elsewhere);
     addStarted({ runner: "t3", state: "failed" });
 
-    const ctx = makeContext({ t3: makeRunner(), rex: makeRunner() });
+    const ctx = makeDeps({ t3: makeRunner(), rex: makeRunner() });
 
     await expect(addJob(ctx, forced(), CONFIG)).rejects.toThrow(elsewhere);
     expect(existsSync(elsewhere)).toBe(true);
@@ -471,7 +431,7 @@ describe("reopened sessions", () => {
     });
     const reopened = Promise.withResolvers<void>();
     const sentTo: string[] = [];
-    const ctx = makeContext({
+    const ctx = makeDeps({
       rex: makeRunner({
         open: async () => {
           await reopened.promise;
@@ -505,7 +465,7 @@ describe("reopened sessions", () => {
   it("doesn't take a reopened agent's first status for a new turn", async () => {
     const job = addStarted({ state: "failed" }, { endedAt: new Date() });
     const firstStatusAt = new Date();
-    const ctx = makeContext({
+    const ctx = makeDeps({
       rex: makeRunner({ open: async () => ({ threadId: "block-2" }) }),
     });
 
@@ -524,7 +484,7 @@ describe("worktree cleanup", () => {
   it("closes the session first and keeps the worktree when that fails", async () => {
     const job = addStarted({ state: "cancelled" });
     let fail = true;
-    const ctx = makeContext({
+    const ctx = makeDeps({
       rex: makeRunner({
         show: async () => "gone",
         close: async () => {

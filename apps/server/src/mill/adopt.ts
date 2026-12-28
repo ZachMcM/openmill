@@ -32,13 +32,13 @@ import {
   samePath,
   withRepoLock,
 } from "../sys/git.ts";
-import type { MillContext } from "./context.ts";
+import type { MillDeps } from "./context.ts";
 import { randomFallbackId } from "./job-id.ts";
 import { resolveRunnerSettings } from "./runner-settings.ts";
 import { liveStackParent, repoGraph } from "./session.ts";
 
 export async function adoptJob(
-  ctx: MillContext,
+  ctx: MillDeps,
   request: AdoptRequest,
   config: Config,
 ): Promise<AdoptResult> {
@@ -126,7 +126,7 @@ export async function adoptJob(
     setDependencies(tx, row.key, dependsOnKeys);
   });
 
-  ctx.schedule();
+  ctx.onSchedule();
 
   return {
     id,
@@ -207,7 +207,7 @@ function assertAdoptablePr(pr: ViewedPr): void {
   }
 }
 
-async function viewPr(ctx: MillContext, repoPath: string, ref: string): Promise<ViewedPr> {
+async function viewPr(ctx: MillDeps, repoPath: string, ref: string): Promise<ViewedPr> {
   try {
     return await ctx.github.viewPr(repoPath, ref);
   } catch (error) {
@@ -216,7 +216,7 @@ async function viewPr(ctx: MillContext, repoPath: string, ref: string): Promise<
 }
 
 async function resolveBranchOrPr(
-  ctx: MillContext,
+  ctx: MillDeps,
   repoPath: string,
   target: Awaited<ReturnType<typeof resolveTarget>>,
 ): Promise<{ branch: string; pr: ViewedPr | undefined; defaultBranch: string | undefined }> {
@@ -391,7 +391,7 @@ function resolveBases({
 }
 
 async function findMatchingThread(
-  ctx: MillContext,
+  ctx: MillDeps,
   runner: Runner | undefined,
   repoPath: string,
   existing: Job[],
@@ -435,7 +435,7 @@ async function findMatchingThread(
 }
 
 async function resolveWorktree(
-  paths: MillContext["paths"],
+  paths: MillDeps["paths"],
   repoPath: string,
   id: string,
   branch: string,

@@ -3,7 +3,7 @@ export interface EventBus {
   subscribe(listener: () => void): () => void;
 }
 
-export function createEventBus(log: (message: string) => void): EventBus {
+export function createEventBus(log: (message: string) => void = () => {}): EventBus {
   const listeners = new Set<() => void>();
 
   return {
