@@ -1,5 +1,4 @@
 import {
-  AGENTS,
   SESSION_STATES,
   UPDATABLE_STATES,
   branchName,
@@ -16,8 +15,6 @@ import {
   type AddResult,
   type Config,
   type JobState,
-  type ParsedValue,
-  type RunnerName,
 } from "@openmill/core";
 import {
   insertJob,
@@ -29,7 +26,6 @@ import {
   type Queryable,
 } from "@openmill/db";
 import { ApiError } from "../http/validate.ts";
-import { isAgent, unsupportedAgent } from "../runner/rex/agents.ts";
 import { gitRoot, listJobBranchIds } from "../sys/git.ts";
 import type { MillContext } from "./context.ts";
 import {
@@ -40,6 +36,7 @@ import {
   targetRef,
 } from "./job-id.ts";
 import { assertReleased, releaseSessions, type Requeue } from "./release.ts";
+import { resolveRunnerSettings, type RunnerSettings } from "./runner-settings.ts";
 import { repoGraph } from "./session.ts";
 
 type JobErrorFormatter = (index: number, id: string | undefined, message: string) => string;
@@ -51,13 +48,6 @@ interface NormalizedRequest {
   requestedId: string | undefined;
   explicitId: string | undefined;
   dependsOn: string[];
-}
-
-interface RunnerSettings {
-  runner: RunnerName;
-  provider: string | null;
-  model: string | null;
-  effort: string | null;
 }
 
 interface PlannedJob {
@@ -76,11 +66,16 @@ interface RepoBatchPlan {
   plans: PlannedJob[];
 }
 
-export async function addJob(ctx: MillContext, request: AddRequest): Promise<AddResult> {
+export async function addJob(
+  ctx: MillContext,
+  request: AddRequest,
+  config: Config,
+): Promise<AddResult> {
   const [result] = await addJobs(
     ctx,
     { jobs: [request], rexBlock: request.rexBlock },
     (_index, _id, message) => message,
+    config,
   );
 
   if (!result) {
@@ -93,14 +88,16 @@ export async function addJob(ctx: MillContext, request: AddRequest): Promise<Add
 export async function addBatch(
   ctx: MillContext,
   request: AddBatchRequest,
+  config: Config,
 ): Promise<AddBatchResult> {
-  return { jobs: await addJobs(ctx, request, formatBatchJobError) };
+  return { jobs: await addJobs(ctx, request, formatBatchJobError, config) };
 }
 
 async function addJobs(
   ctx: MillContext,
   { jobs: requests, rexBlock }: AddBatchRequest,
   formatError: JobErrorFormatter,
+  config: Config,
 ): Promise<AddBatchJobResult[]> {
   const { db, paths } = ctx;
   const normalized = await normalizeRequests(requests, formatError);
@@ -115,7 +112,15 @@ async function addJobs(
 
   const planAll = (source: Queryable) =>
     [...byRepo].map(([repoPath, items]) =>
-      planRepoBatch(ctx, source, repoPath, items, branchIdsByRepo.get(repoPath) ?? [], formatError),
+      planRepoBatch(
+        ctx,
+        source,
+        repoPath,
+        items,
+        branchIdsByRepo.get(repoPath) ?? [],
+        formatError,
+        config,
+      ),
     );
   const initial = planAll(db);
   const hasRex = initial.some(({ plans }) =>
@@ -323,6 +328,7 @@ function planRepoBatch(
   items: readonly NormalizedRequest[],
   branchIds: readonly string[],
   formatError: JobErrorFormatter,
+  config: Config,
 ): RepoBatchPlan {
   const existing = jobsById(tx, repoPath);
   const explicitIds = new Set<string>();
@@ -408,8 +414,8 @@ function planRepoBatch(
     }
 
     const kept = action === "updated" ? job : undefined;
-    const settings = resolveRunnerSettings(ctx.config.get(), {
-      runner: kept?.runner ?? ctx.config.get().runner,
+    const settings = resolveRunnerSettings(config, {
+      runner: kept?.runner ?? config.runner,
       provider: item.request.provider ?? kept?.provider ?? null,
       model: item.request.model ?? kept?.model ?? null,
       effort: item.request.effort ?? kept?.effort ?? null,
@@ -443,46 +449,6 @@ function planRepoBatch(
   }
 
   return { repoPath, existing, plans };
-}
-
-export function resolveRunnerSettings(
-  config: Config,
-  settings: RunnerSettings,
-): ParsedValue<RunnerSettings> {
-  if (settings.runner === "t3") {
-    const error = modelOverrideError(settings.provider, settings.model, settings.effort);
-
-    return error ? { ok: false, error } : { ok: true, value: settings };
-  }
-
-  const provider = settings.provider ?? config.agent;
-
-  if (!provider) {
-    return {
-      ok: false,
-      error: `no agent for this job; pass --provider or run openmill config set agent <${AGENTS.join("|")}>`,
-    };
-  }
-
-  return isAgent(provider)
-    ? { ok: true, value: { ...settings, provider } }
-    : { ok: false, error: unsupportedAgent(provider) };
-}
-
-function modelOverrideError(
-  provider: string | null,
-  model: string | null,
-  effort: string | null,
-): string | undefined {
-  if (provider !== null && model === null) {
-    return "--provider requires --model on T3 Code";
-  }
-
-  if (effort !== null && (provider === null || model === null)) {
-    return "--effort requires --provider and --model on T3 Code";
-  }
-
-  return undefined;
 }
 
 function jobFields(request: AddRequest) {

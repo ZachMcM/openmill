@@ -1,11 +1,13 @@
-import type { Config, NotificationEvent } from "@openmill/core";
+import type { NotificationEvent } from "@openmill/core";
 import type { Job } from "@openmill/db";
+import type { ConfigReader } from "../sys/config-store.ts";
 import { createDesktop } from "./desktop.ts";
 import type { NotificationPayload } from "./types.ts";
 
-export type Notify = (payload: NotificationPayload, config: Config) => void;
+export type Notify = (payload: NotificationPayload) => void;
 
 export interface NotifyOptions {
+  config: ConfigReader;
   log: (message: string) => void;
   notifierApp: string;
   iconPath?: string;
@@ -26,11 +28,11 @@ export function notificationPayload(
   };
 }
 
-export function createNotify({ log, notifierApp, iconPath }: NotifyOptions): Notify {
+export function createNotify({ config, log, notifierApp, iconPath }: NotifyOptions): Notify {
   const desktop = createDesktop({ notifierApp, iconPath });
 
-  return (payload, config) => {
-    if (!config.notify_desktop) {
+  return (payload) => {
+    if (!config.get().notify_desktop) {
       return;
     }
 

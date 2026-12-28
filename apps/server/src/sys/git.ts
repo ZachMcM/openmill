@@ -2,7 +2,6 @@ import { existsSync, realpathSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { BranchState } from "@openmill/core";
-import { ApiError } from "../http/validate.ts";
 import { exec } from "./exec.ts";
 
 interface WorktreeInfo {
@@ -29,14 +28,6 @@ export async function gitRoot(dir: string): Promise<string> {
   const stdout = await exec("git", ["rev-parse", "--show-toplevel"], dir);
 
   return resolve(stdout.trim());
-}
-
-export async function repoRoot(repo: string): Promise<string> {
-  try {
-    return await gitRoot(repo);
-  } catch {
-    throw new ApiError(400, `${repo} is not inside a git repository`);
-  }
 }
 
 function parseWorktreeList(stdout: string): WorktreeInfo[] {

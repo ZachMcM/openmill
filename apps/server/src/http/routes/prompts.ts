@@ -1,7 +1,11 @@
 import { configQuerySchema, promptParamSchema, promptSetSchema } from "@openmill/core";
 import { Hono } from "hono";
 import type { ConfigStore } from "../../sys/config-store.ts";
-import { validate } from "../validate.ts";
+import { repoRoot, validate } from "../validate.ts";
+
+function optionalRepoRoot(repo: string | undefined): Promise<string> | undefined {
+  return repo === undefined ? undefined : repoRoot(repo);
+}
 
 export function promptRoutes(config: ConfigStore) {
   return new Hono()
@@ -10,7 +14,12 @@ export function promptRoutes(config: ConfigStore) {
       validate("param", promptParamSchema),
       validate("query", configQuerySchema),
       async (c) =>
-        c.json(await config.getPrompt(c.req.valid("param").kind, c.req.valid("query").repo)),
+        c.json(
+          config.getPrompt(
+            c.req.valid("param").kind,
+            await optionalRepoRoot(c.req.valid("query").repo),
+          ),
+        ),
     )
     .put(
       "/:kind",
@@ -22,7 +31,7 @@ export function promptRoutes(config: ConfigStore) {
           await config.setPrompt(
             c.req.valid("param").kind,
             c.req.valid("json").value,
-            c.req.valid("query").repo,
+            await optionalRepoRoot(c.req.valid("query").repo),
           ),
         ),
     )
@@ -32,7 +41,11 @@ export function promptRoutes(config: ConfigStore) {
       validate("query", configQuerySchema),
       async (c) =>
         c.json(
-          await config.setPrompt(c.req.valid("param").kind, undefined, c.req.valid("query").repo),
+          await config.setPrompt(
+            c.req.valid("param").kind,
+            undefined,
+            await optionalRepoRoot(c.req.valid("query").repo),
+          ),
         ),
     );
 }

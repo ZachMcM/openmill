@@ -16,9 +16,9 @@ import {
 } from "@openmill/db";
 import type { DiscoveredPr } from "../github/discover.ts";
 import { notificationPayload } from "../notifier/index.ts";
-import { liveThread, type ThreadState } from "../runner/types.ts";
+import { liveThread, runnerFor, runnerLabel, type ThreadState } from "../runner/types.ts";
 import { removalRisk, removeWorktree, withRepoLock } from "../sys/git.ts";
-import { runnerFor, runnerLabel, type MillContext } from "./context.ts";
+import type { MillContext } from "./context.ts";
 
 export const SESSION_OPEN_REASON =
   "someone is still using the job's session; follow-ups start when it settles";
@@ -155,7 +155,7 @@ export function send(
   }
 
   try {
-    ctx.notifier(notificationPayload(event, job, reason), ctx.config.get());
+    ctx.notifier(notificationPayload(event, job, reason));
   } catch (error) {
     ctx.log(`notification for ${job.id} failed: ${String(error)}`);
   }
@@ -175,7 +175,7 @@ export async function sessionBusy(ctx: MillContext, job: Job): Promise<boolean> 
     return false;
   }
 
-  const thread = await runnerFor(ctx, job)
+  const thread = await runnerFor(ctx.runners, job)
     .show(job.threadId)
     .then(liveThread)
     .catch(() => undefined);
@@ -204,13 +204,13 @@ export async function sessionRisk(ctx: MillContext, job: Job): Promise<string | 
   let thread: ThreadState | undefined;
 
   try {
-    thread = liveThread(await runnerFor(ctx, job).show(job.threadId));
+    thread = liveThread(await runnerFor(ctx.runners, job).show(job.threadId));
   } catch (error) {
-    return `looking up its ${runnerLabel(ctx, job)} thread failed: ${String(error)}`;
+    return `looking up its ${runnerLabel(ctx.runners, job)} thread failed: ${String(error)}`;
   }
 
   return thread && threadBusy(thread)
-    ? `its ${runnerLabel(ctx, job)} thread was still running a turn or background tasks`
+    ? `its ${runnerLabel(ctx.runners, job)} thread was still running a turn or background tasks`
     : undefined;
 }
 

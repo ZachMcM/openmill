@@ -14,7 +14,6 @@ import {
   type RepoConfigKey,
   type ResolvedRepoConfig,
 } from "@openmill/core";
-import { repoRoot } from "./git.ts";
 
 type Stored = Record<string, unknown>;
 
@@ -37,41 +36,37 @@ export interface ConfigReader {
 }
 
 export interface ConfigStore extends ConfigReader {
-  getRepo(repo: string): Promise<RepoConfigView>;
-  getPrompt(kind: PromptKind, repo?: string): Promise<PromptView>;
+  getRepo(repoPath: string): RepoConfigView;
+  getPrompt(kind: PromptKind, repoPath?: string): PromptView;
   set(key: ConfigKey, value: Config[ConfigKey] | undefined): Promise<Config>;
-  setRepo(repo: string, key: RepoConfigKey, value: RepoConfig[RepoConfigKey]): Promise<Config>;
-  setPrompt(kind: PromptKind, value: string | undefined, repo?: string): Promise<PromptView>;
+  setRepo(repoPath: string, key: RepoConfigKey, value: RepoConfig[RepoConfigKey]): Promise<Config>;
+  setPrompt(kind: PromptKind, value: string | undefined, repoPath?: string): Promise<PromptView>;
   setSetup(fields: SetupFields): Promise<Config>;
+}
+
+export interface ConfigStoreOptions {
+  // Runs after global and repo config writes, but not after prompt or setup writes.
+  onChange?: () => void;
 }
 
 const SCHEMA_FILE = "config.schema.json";
 
-// onChange runs after global and repo config writes, but not after prompt or setup writes.
 export async function createConfigStore(
   path: string,
-  onChange: () => void = () => {},
+  { onChange = () => {} }: ConfigStoreOptions = {},
 ): Promise<ConfigStore> {
   let config = await readConfig(path);
 
   return {
     get: () => config,
 
-    async getRepo(repo) {
-      const root = await repoRoot(repo);
+    getRepo: (repoPath) => ({
+      path: repoPath,
+      overrides: config.repos?.[repoPath] ?? {},
+      resolved: resolveRepoConfig(config, repoPath),
+    }),
 
-      return {
-        path: root,
-        overrides: config.repos?.[root] ?? {},
-        resolved: resolveRepoConfig(config, root),
-      };
-    },
-
-    async getPrompt(kind, repo) {
-      const root = repo === undefined ? undefined : await repoRoot(repo);
-
-      return { kind, ...resolvePrompt(config, kind, root) };
-    },
+    getPrompt: (kind, repoPath) => ({ kind, ...resolvePrompt(config, kind, repoPath) }),
 
     async set(key, value) {
       config = await writeConfigValue(path, key, value);
@@ -80,19 +75,17 @@ export async function createConfigStore(
       return config;
     },
 
-    async setRepo(repo, key, value) {
-      config = await writeRepoConfigValue(path, await repoRoot(repo), key, value);
+    async setRepo(repoPath, key, value) {
+      config = await writeRepoConfigValue(path, repoPath, key, value);
       onChange();
 
       return config;
     },
 
-    async setPrompt(kind, value, repo) {
-      const root = repo === undefined ? undefined : await repoRoot(repo);
+    async setPrompt(kind, value, repoPath) {
+      config = await writePromptOverride(path, kind, value, repoPath);
 
-      config = await writePromptOverride(path, kind, value, root);
-
-      return { kind, ...resolvePrompt(config, kind, root) };
+      return { kind, ...resolvePrompt(config, kind, repoPath) };
     },
 
     async setSetup(fields) {

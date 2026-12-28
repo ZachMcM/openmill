@@ -23,12 +23,12 @@ import {
 import { latestRun, listDependencies, listJobs, updateJob, type Db, type Job } from "@openmill/db";
 import type { GitHub } from "../github/client.ts";
 import { PrWatcher } from "../github/watcher.ts";
+import { repoRoot } from "../http/validate.ts";
 import { createNotify } from "../notifier/index.ts";
 import { ThreadWatcher, isTracked } from "../runner/thread-watcher.ts";
-import type { Runners } from "../runner/types.ts";
+import { runnerFor, runnerLabel, unavailableRunnerReason, type Runners } from "../runner/types.ts";
 import type { ConfigReader } from "../sys/config-store.ts";
 import { createEventBus, type EventBus } from "../sys/events.ts";
-import { repoRoot } from "../sys/git.ts";
 import {
   awaitsHandOff,
   cancelJob,
@@ -42,7 +42,7 @@ import {
 import { addBatch, addJob } from "./add.ts";
 import { suggestJobId } from "./job-id.ts";
 import { adoptJob } from "./adopt.ts";
-import { runnerFor, runnerLabel, unavailableRunnerReason, type MillContext } from "./context.ts";
+import type { MillContext } from "./context.ts";
 import { followUp } from "./followups.ts";
 import { fail } from "./lifecycle.ts";
 import { applyMergeable, applyPrEvents } from "./pr-events.ts";
@@ -66,6 +66,7 @@ export interface MillOptions {
 
 export class Mill {
   private readonly ctx: MillContext;
+  private readonly config: ConfigReader;
   private readonly watcher: PrWatcher;
   private readonly threads: ThreadWatcher;
   private readonly events: EventBus;
@@ -74,13 +75,14 @@ export class Mill {
   private handOffCheck: Promise<void> | undefined;
   private closed = false;
 
-  constructor({ log = () => {}, debug = () => {}, ...options }: MillOptions) {
+  constructor({ config, log = () => {}, debug = () => {}, ...options }: MillOptions) {
+    this.config = config;
     this.events = createEventBus(log);
     this.ctx = {
       ...options,
       log,
       debug,
-      notifier: createNotify({ log, notifierApp: options.paths.notifierApp, iconPath }),
+      notifier: createNotify({ config, log, notifierApp: options.paths.notifierApp, iconPath }),
       preparing: new Set(),
       launches: new Set(),
       followups: new Set(),
@@ -91,7 +93,7 @@ export class Mill {
       wakeThreads: () => this.threads.wake(),
     };
     this.threads = new ThreadWatcher({
-      runnerFor: (job) => runnerFor(this.ctx, job),
+      runnerFor: (job) => runnerFor(this.ctx.runners, job),
       jobs: () =>
         listJobs(this.ctx.db)
           .filter(isTracked)
@@ -112,7 +114,7 @@ export class Mill {
     this.watcher = new PrWatcher({
       db: options.db,
       github: options.github,
-      config: options.config,
+      config,
       onChange: (job, events, observation) => {
         applyPrEvents(this.ctx, job.key, events, observation);
         this.schedule();
@@ -132,15 +134,15 @@ export class Mill {
   }
 
   add(request: AddRequest): Promise<AddResult> {
-    return addJob(this.ctx, request);
+    return addJob(this.ctx, request, this.config.get());
   }
 
   addBatch(request: AddBatchRequest): Promise<AddBatchResult> {
-    return addBatch(this.ctx, request);
+    return addBatch(this.ctx, request, this.config.get());
   }
 
   adopt(request: AdoptRequest): Promise<AdoptResult> {
-    return adoptJob(this.ctx, request);
+    return adoptJob(this.ctx, request, this.config.get());
   }
 
   list(query: JobListQuery): Promise<JobList> {
@@ -211,16 +213,16 @@ export class Mill {
     }
 
     const { db } = this.ctx;
+    const config = this.config.get();
     const jobs = listJobs(db);
     const byKey = new Map(jobs.map((job) => [job.key, job]));
     const repos = Map.groupBy(jobs, (job) => job.repoPath);
     const edges = listDependencies(db);
     const starts: number[] = [];
-    let slots = this.ctx.config.get().concurrency - countRunning(jobs);
+    let slots = config.concurrency - countRunning(jobs);
 
     for (const [repoPath, repoJobs] of repos) {
-      const repoSlots =
-        resolveRepoConfig(this.ctx.config.get(), repoPath).concurrency - countRunning(repoJobs);
+      const repoSlots = resolveRepoConfig(config, repoPath).concurrency - countRunning(repoJobs);
       const graph = graphFor(repoJobs, byKey, edges);
       const byId = new Map(repoJobs.map((job) => [job.id, job]));
       const states = new Map<string, SchedulableJob>(
@@ -247,10 +249,10 @@ export class Mill {
     }
 
     for (const key of starts) {
-      launch(this.ctx, key);
+      launch(this.ctx, key, config);
     }
 
-    followUp(this.ctx);
+    followUp(this.ctx, config);
     this.watcher.wake();
     this.scheduleHandOffCheck(jobs);
     this.events.emit();
@@ -331,7 +333,7 @@ export class Mill {
           this.ctx,
           job.key,
           latestRun(db, job.key),
-          `openmill stopped before ${runnerLabel(this.ctx, job)} started the thread`,
+          `openmill stopped before ${runnerLabel(this.ctx.runners, job)} started the thread`,
         );
       }
     }

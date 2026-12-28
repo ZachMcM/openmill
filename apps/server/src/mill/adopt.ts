@@ -13,6 +13,7 @@ import {
   worktreePath,
   type AdoptRequest,
   type AdoptResult,
+  type Config,
   type JobState,
   type PrRef,
 } from "@openmill/core";
@@ -31,16 +32,20 @@ import {
   samePath,
   withRepoLock,
 } from "../sys/git.ts";
-import { resolveRunnerSettings } from "./add.ts";
 import type { MillContext } from "./context.ts";
 import { randomFallbackId } from "./job-id.ts";
+import { resolveRunnerSettings } from "./runner-settings.ts";
 import { liveStackParent, repoGraph } from "./session.ts";
 
-export async function adoptJob(ctx: MillContext, request: AdoptRequest): Promise<AdoptResult> {
+export async function adoptJob(
+  ctx: MillContext,
+  request: AdoptRequest,
+  config: Config,
+): Promise<AdoptResult> {
   const { db, paths } = ctx;
   const requestedId = validateOptionalId(request.id);
-  const settings = resolveRunnerSettings(ctx.config.get(), {
-    runner: ctx.config.get().runner,
+  const settings = resolveRunnerSettings(config, {
+    runner: config.runner,
     provider: request.provider ?? null,
     model: request.model ?? null,
     effort: request.effort ?? null,
@@ -84,7 +89,7 @@ export async function adoptJob(ctx: MillContext, request: AdoptRequest): Promise
   });
   const parent = liveStackParent(graph, id, (depId) => byId.get(depId));
   const { baseBranch, prBaseBranch } = resolveBases({
-    ctx,
+    config,
     repoPath,
     pr,
     parent,
@@ -332,14 +337,14 @@ function resolveDependencies(
 }
 
 function resolveBases({
-  ctx,
+  config,
   repoPath,
   pr,
   parent,
   requestedBase,
   defaultBranch,
 }: {
-  ctx: MillContext;
+  config: Config;
   repoPath: string;
   pr: ViewedPr | undefined;
   parent: Job | undefined;
@@ -372,7 +377,7 @@ function resolveBases({
     return { baseBranch: `origin/${parent.branchName}`, prBaseBranch: parent.branchName };
   }
 
-  const configured = requestedBase ?? resolveRepoConfig(ctx.config.get(), repoPath).base;
+  const configured = requestedBase ?? resolveRepoConfig(config, repoPath).base;
 
   if (configured) {
     return { baseBranch: configured, prBaseBranch: configured.replace(/^origin\//, "") };

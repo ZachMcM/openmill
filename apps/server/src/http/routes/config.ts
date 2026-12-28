@@ -10,7 +10,7 @@ import {
 } from "@openmill/core";
 import { Hono } from "hono";
 import type { ConfigStore } from "../../sys/config-store.ts";
-import { ApiError, validate } from "../validate.ts";
+import { ApiError, repoRoot, validate } from "../validate.ts";
 
 function repoKey(key: string) {
   if (!isRepoConfigKey(key)) {
@@ -43,7 +43,7 @@ export function configRoutes(config: ConfigStore) {
 
       return c.json({
         config: config.get(),
-        repo: repo === undefined ? undefined : await config.getRepo(repo),
+        repo: repo === undefined ? undefined : config.getRepo(await repoRoot(repo)),
       });
     })
     .put(
@@ -57,8 +57,10 @@ export function configRoutes(config: ConfigStore) {
         if (repo !== undefined) {
           const key = repoKey(c.req.param("key"));
 
+          const parsed = parsedValue(parseRepoConfigValue(key, value));
+
           return c.json({
-            config: await config.setRepo(repo, key, parsedValue(parseRepoConfigValue(key, value))),
+            config: await config.setRepo(await repoRoot(repo), key, parsed),
           });
         }
 
@@ -70,11 +72,12 @@ export function configRoutes(config: ConfigStore) {
     .delete("/:key", validate("query", configQuerySchema), async (c) => {
       const { repo } = c.req.valid("query");
 
-      return c.json({
-        config:
-          repo === undefined
-            ? await config.set(globalKey(c.req.param("key")), undefined)
-            : await config.setRepo(repo, repoKey(c.req.param("key")), undefined),
-      });
+      if (repo !== undefined) {
+        const key = repoKey(c.req.param("key"));
+
+        return c.json({ config: await config.setRepo(await repoRoot(repo), key, undefined) });
+      }
+
+      return c.json({ config: await config.set(globalKey(c.req.param("key")), undefined) });
     });
 }

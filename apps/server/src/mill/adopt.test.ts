@@ -160,7 +160,6 @@ function makeContext(
     log: () => {},
     debug: () => {},
     notifier: () => {},
-    config: { get: () => DEFAULT_CONFIG },
     preparing: new Set(),
     launches: new Set(),
     followups: new Set(),
@@ -202,11 +201,15 @@ describe("adoptJob", () => {
       },
     });
 
-    const result = await adoptJob(ctx, {
-      repo,
-      target: "https://github.com/org/repo/pull/42/files",
-      dependsOn: [],
-    });
+    const result = await adoptJob(
+      ctx,
+      {
+        repo,
+        target: "https://github.com/org/repo/pull/42/files",
+        dependsOn: [],
+      },
+      DEFAULT_CONFIG,
+    );
 
     expect(result).toEqual({
       id: "feat-oauth",
@@ -239,20 +242,18 @@ describe("adoptJob", () => {
 
   it("stamps the configured runner and agent, and requires an agent for Rex", async () => {
     const { repo } = createRepo("https://github.com/org/repo.git");
-    let config: Config = DEFAULT_CONFIG;
-    const ctx = {
-      ...makeContext({ viewPr: async () => makePr() }),
-      config: { get: () => config },
-    };
+    const ctx = makeContext({ viewPr: async () => makePr() });
     const request = { repo, target: "42", dependsOn: [], effort: "high" };
 
-    await expect(adoptJob(ctx, request)).rejects.toThrow(/--effort requires/);
+    await expect(adoptJob(ctx, request, DEFAULT_CONFIG)).rejects.toThrow(/--effort requires/);
 
-    config = { ...DEFAULT_CONFIG, runner: "rex" };
-    await expect(adoptJob(ctx, request)).rejects.toMatchObject({ status: 400 });
+    const rex: Config = { ...DEFAULT_CONFIG, runner: "rex" };
 
-    config = { ...DEFAULT_CONFIG, runner: "rex", agent: "claude" };
-    await adoptJob(ctx, request);
+    await expect(adoptJob(ctx, request, rex)).rejects.toMatchObject({ status: 400 });
+
+    const rexClaude: Config = { ...DEFAULT_CONFIG, runner: "rex", agent: "claude" };
+
+    await adoptJob(ctx, request, rexClaude);
     expect(listJobs(db)).toMatchObject([
       { runner: "rex", provider: "claude", model: null, effort: "high" },
     ]);
@@ -277,21 +278,25 @@ describe("adoptJob", () => {
             }),
     });
 
-    const parent = await adoptJob(ctx, { repo, target: "#10", dependsOn: [] });
-    const child = await adoptJob(ctx, { repo, target: "#11", dependsOn: [] });
+    const parent = await adoptJob(ctx, { repo, target: "#10", dependsOn: [] }, DEFAULT_CONFIG);
+    const child = await adoptJob(ctx, { repo, target: "#11", dependsOn: [] }, DEFAULT_CONFIG);
 
     expect(child.dependsOn).toEqual([parent.id]);
 
     // Queue a brand-new job stacked on top of the adopted child PR.
-    const grandchild = await addJob(ctx, {
-      repo,
-      id: "grandchild",
-      idSource: "explicit",
-      target: { kind: "prompt", text: "Add docs" },
-      dependsOn: [child.id],
-      interactive: false,
-      force: false,
-    });
+    const grandchild = await addJob(
+      ctx,
+      {
+        repo,
+        id: "grandchild",
+        idSource: "explicit",
+        target: { kind: "prompt", text: "Add docs" },
+        dependsOn: [child.id],
+        interactive: false,
+        force: false,
+      },
+      DEFAULT_CONFIG,
+    );
 
     expect(grandchild).toEqual({ id: "grandchild", action: "added", runner: "t3" });
 
@@ -352,9 +357,9 @@ describe("adoptJob", () => {
       prBaseBranch: "main",
     });
 
-    await expect(adoptJob(ctx, { repo, target: "#20", dependsOn: ["parent"] })).rejects.toThrow(
-      /targets "main", not dependency parent's branch "openmill\/parent"/,
-    );
+    await expect(
+      adoptJob(ctx, { repo, target: "#20", dependsOn: ["parent"] }, DEFAULT_CONFIG),
+    ).rejects.toThrow(/targets "main", not dependency parent's branch "openmill\/parent"/);
   });
 
   it("adopts a branch with no open PR yet into needs_input and promotes it when a PR opens", async () => {
@@ -363,7 +368,11 @@ describe("adoptJob", () => {
     run(repo, "branch", "feat/wip", "main");
 
     const ctx = makeContext({ findOpenPr: async () => undefined });
-    const adopted = await adoptJob(ctx, { repo, target: "feat/wip", dependsOn: [] });
+    const adopted = await adoptJob(
+      ctx,
+      { repo, target: "feat/wip", dependsOn: [] },
+      DEFAULT_CONFIG,
+    );
 
     expect(adopted).toEqual({
       id: "feat-wip",
@@ -383,15 +392,19 @@ describe("adoptJob", () => {
     expect(row.targetKind).toBe("branch");
     expect(row.blockedReason).toMatch(/waiting for an open PR/);
 
-    const stacked = await addJob(ctx, {
-      repo,
-      id: "child",
-      idSource: "explicit",
-      target: { kind: "prompt", text: "Stack on adopted branch" },
-      dependsOn: [adopted.id],
-      interactive: false,
-      force: false,
-    });
+    const stacked = await addJob(
+      ctx,
+      {
+        repo,
+        id: "child",
+        idSource: "explicit",
+        target: { kind: "prompt", text: "Stack on adopted branch" },
+        dependsOn: [adopted.id],
+        interactive: false,
+        force: false,
+      },
+      DEFAULT_CONFIG,
+    );
 
     expect(stacked).toEqual({ id: "child", action: "added", runner: "t3" });
     expect((await listJobsView(ctx, { repo })).jobs.map((job) => job.id)).toEqual([
@@ -420,46 +433,62 @@ describe("adoptJob", () => {
     const { repo } = createRepo("https://github.com/org/repo.git");
 
     await expect(
-      adoptJob(makeContext({ viewPr: async () => makePr({ state: "MERGED" }) }), {
-        repo,
-        target: "#42",
-        dependsOn: [],
-      }),
+      adoptJob(
+        makeContext({ viewPr: async () => makePr({ state: "MERGED" }) }),
+        {
+          repo,
+          target: "#42",
+          dependsOn: [],
+        },
+        DEFAULT_CONFIG,
+      ),
     ).rejects.toThrow(/only open PRs/);
 
     await expect(
-      adoptJob(makeContext({ viewPr: async () => makePr({ isCrossRepository: true }) }), {
-        repo,
-        target: "#42",
-        dependsOn: [],
-      }),
+      adoptJob(
+        makeContext({ viewPr: async () => makePr({ isCrossRepository: true }) }),
+        {
+          repo,
+          target: "#42",
+          dependsOn: [],
+        },
+        DEFAULT_CONFIG,
+      ),
     ).rejects.toThrow(/from a fork/);
 
     await expect(
-      adoptJob(makeContext({ viewPr: async () => makePr() }), {
-        repo,
-        target: "https://github.com/other/repo/pull/42",
-        dependsOn: [],
-      }),
+      adoptJob(
+        makeContext({ viewPr: async () => makePr() }),
+        {
+          repo,
+          target: "https://github.com/other/repo/pull/42",
+          dependsOn: [],
+        },
+        DEFAULT_CONFIG,
+      ),
     ).rejects.toThrow(/belongs to other\/repo/);
 
     const { repo: localRepo } = createRepo();
 
     await expect(
-      adoptJob(makeContext(), { repo: localRepo, target: "main", dependsOn: [] }),
+      adoptJob(makeContext(), { repo: localRepo, target: "main", dependsOn: [] }, DEFAULT_CONFIG),
     ).rejects.toThrow(/default branch/);
 
     await expect(
-      adoptJob(makeContext(), { repo: localRepo, target: "does-not-exist", dependsOn: [] }),
+      adoptJob(
+        makeContext(),
+        { repo: localRepo, target: "does-not-exist", dependsOn: [] },
+        DEFAULT_CONFIG,
+      ),
     ).rejects.toThrow(/not found locally or on origin/);
 
     const pr = makePr();
     const ctx = makeContext({ viewPr: async () => pr });
 
-    await adoptJob(ctx, { repo: localRepo, target: "#42", dependsOn: [] });
-    await expect(adoptJob(ctx, { repo: localRepo, target: "#42", dependsOn: [] })).rejects.toThrow(
-      /already tracked/,
-    );
+    await adoptJob(ctx, { repo: localRepo, target: "#42", dependsOn: [] }, DEFAULT_CONFIG);
+    await expect(
+      adoptJob(ctx, { repo: localRepo, target: "#42", dependsOn: [] }, DEFAULT_CONFIG),
+    ).rejects.toThrow(/already tracked/);
   });
 
   it("starts a follow-up thread on origin/<branch> for a threadless adopted PR", async () => {
@@ -477,7 +506,7 @@ describe("adoptJob", () => {
     const started: StartThreadInput[] = [];
     const ctx = makeContext({ viewPr: async () => pr, started });
 
-    await adoptJob(ctx, { repo, target: "#42", dependsOn: [] });
+    await adoptJob(ctx, { repo, target: "#42", dependsOn: [] }, DEFAULT_CONFIG);
 
     const job = listJobs(db)[0]!;
 
@@ -496,7 +525,7 @@ describe("adoptJob", () => {
       latestReviewId: null,
     });
 
-    followUp(ctx);
+    followUp(ctx, DEFAULT_CONFIG);
     await Promise.allSettled(ctx.followups);
 
     const queued = getJob(db, job.key)!;
@@ -504,7 +533,7 @@ describe("adoptJob", () => {
     expect(queued.state).toBe("queued");
     expect(queued.nextRun).toMatchObject({ kind: "followup", startSha: headSha });
 
-    launch(ctx, job.key);
+    launch(ctx, job.key, DEFAULT_CONFIG);
     await Promise.allSettled(ctx.launches);
 
     expect(started).toHaveLength(1);
@@ -533,16 +562,21 @@ describe("adoptJob", () => {
     const alone = await adoptJob(
       makeContext({ viewPr: async () => pr, threads: [other] }),
       request,
+      DEFAULT_CONFIG,
     );
 
     expect(alone.threadId).toBeNull();
 
     updateJob(db, listJobs(db)[0]!.key, { state: "cancelled" });
 
-    const both = await adoptJob(makeContext({ viewPr: async () => pr, threads: [other, own] }), {
-      ...request,
-      id: "oauth-again",
-    });
+    const both = await adoptJob(
+      makeContext({ viewPr: async () => pr, threads: [other, own] }),
+      {
+        ...request,
+        id: "oauth-again",
+      },
+      DEFAULT_CONFIG,
+    );
 
     expect(both.threadId).toBe("t-own");
   });
@@ -564,7 +598,7 @@ describe("adoptJob", () => {
     });
     const ctx = makeContext({ viewPr: async () => pr, threads: [baseThread] });
 
-    await adoptJob(ctx, { repo, target: "#42", dependsOn: [] });
+    await adoptJob(ctx, { repo, target: "#42", dependsOn: [] }, DEFAULT_CONFIG);
 
     const job = listJobs(db)[0]!;
 

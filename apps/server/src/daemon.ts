@@ -35,7 +35,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   try {
     db = openDb(paths.db);
-    config = await createConfigStore(paths.config, () => mill.schedule());
+    config = await createConfigStore(paths.config, { onChange: () => mill.schedule() });
     runners = {
       t3: createT3Runner(paths.worktreesDir),
       rex: createRexRunner(paths.rexSession, options.log),
