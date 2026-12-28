@@ -3,6 +3,7 @@ import {
   REPO_CONFIG_KEYS,
   isConfigKey,
   isRepoConfigKey,
+  isRepoOnlyKey,
   unknownConfigKey,
 } from "@openmill/core";
 import { Command } from "commander";
@@ -126,8 +127,8 @@ export function configCommand(): Command {
         ["KEY", "VALUE", "FROM"],
         REPO_CONFIG_KEYS.map((key) => [
           key,
-          display(repo.resolved[key], "(default)"),
-          key in repo.overrides ? "repo" : pc.dim("global"),
+          display(repo.resolved[key], key === "worktree_setup" ? NOT_SET : "(default)"),
+          key in repo.overrides ? "repo" : pc.dim(isRepoOnlyKey(key) ? "" : "global"),
         ]),
       ),
     );

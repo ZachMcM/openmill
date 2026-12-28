@@ -34,13 +34,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let config: ConfigStore;
   let runners: Runners;
   let mill: Mill;
+  const shutdown = new AbortController();
 
   try {
     db = openDb(paths.db);
     config = await createConfigStore(paths.config, { onChange: () => mill.schedule() });
     runners = {
       t3: createT3Runner(paths.worktreesDir),
-      rex: createRexRunner(paths.rexSession, options.log),
+      rex: createRexRunner(paths.rexSession, options.log, shutdown.signal),
     };
     mill = new Mill({
       db,
@@ -59,7 +60,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   let closing: Promise<void> | undefined;
   const closed = Promise.withResolvers<void>();
-  const shutdown = new AbortController();
 
   function close(): Promise<void> {
     closing ??= (async () => {

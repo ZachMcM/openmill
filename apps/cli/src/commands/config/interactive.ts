@@ -7,6 +7,7 @@ import {
   REPO_CONFIG_KEYS,
   isConfigKey,
   isRepoConfigKey,
+  isRepoOnlyKey,
   unknownConfigKey,
   type ConfigKey,
   type PushMode,
@@ -43,6 +44,7 @@ export const NOT_SET = "(not set)";
 
 const DESCRIPTIONS: Record<Key, string> = {
   base: "base branch for jobs with no dependency",
+  worktree_setup: "shell command that sets up each new Rex worktree",
   runner: "where new jobs run",
   agent: "default agent for Rex jobs",
   model: "default model for new jobs",
@@ -85,7 +87,7 @@ function fetchConfig(client: Client, scope: Scope) {
 }
 
 function keyState({ config, repo }: Snapshot, key: Key): KeyState {
-  const global = key === "base" ? undefined : config[key];
+  const global = isRepoOnlyKey(key) ? undefined : config[key];
 
   if (repo && isRepoConfigKey(key)) {
     return {
@@ -96,7 +98,7 @@ function keyState({ config, repo }: Snapshot, key: Key): KeyState {
     };
   }
 
-  const fallback = key === "base" ? undefined : DEFAULT_CONFIG[key];
+  const fallback = isRepoOnlyKey(key) ? undefined : DEFAULT_CONFIG[key];
 
   return {
     value: global,
@@ -114,8 +116,10 @@ function keyOption(snapshot: Snapshot, key: Key, width: number) {
   const { overridden } = keyState(snapshot, key);
   let hint = DESCRIPTIONS[key];
 
-  if (snapshot.repo) {
-    hint = overridden ? "repo override" : "inherited from global";
+  if (overridden && snapshot.repo) {
+    hint = "repo override";
+  } else if (snapshot.repo && !isRepoOnlyKey(key)) {
+    hint = "inherited from global";
   }
 
   return { value: key, label: `${key.padEnd(width)}  ${currentValue(snapshot, key)}`, hint };
@@ -187,6 +191,8 @@ async function promptValue(snapshot: Snapshot, key: Key): Promise<string | undef
       return promptText(key, explicit, inRepo ? { blank: `inherits global (${globalLabel})` } : {});
     case "base":
       return promptText(key, explicit, { blank: "uses the repo's default branch" });
+    case "worktree_setup":
+      return promptText(key, explicit, { blank: "runs nothing" });
     case "trusted_bots":
       return answer(
         await p.text({

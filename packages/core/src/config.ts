@@ -29,6 +29,7 @@ export interface RepoConfig {
   model?: string;
   effort?: string;
   base?: string;
+  worktree_setup?: string;
   concurrency?: number;
   trusted_bots?: string[];
   review_push?: PushMode;
@@ -73,6 +74,7 @@ export const REPO_CONFIG_KEYS = [
   "model",
   "effort",
   "base",
+  "worktree_setup",
   "concurrency",
   "trusted_bots",
   "review_push",
@@ -81,6 +83,11 @@ export const REPO_CONFIG_KEYS = [
 ] as const;
 
 export type RepoConfigKey = (typeof REPO_CONFIG_KEYS)[number];
+
+// Keys with no global value to fall back to.
+export const REPO_ONLY_KEYS = ["base", "worktree_setup"] as const;
+
+export type RepoOnlyKey = (typeof REPO_ONLY_KEYS)[number];
 
 export const DEFAULT_CONFIG: Config = {
   runner: "t3",
@@ -98,7 +105,15 @@ export function isConfigKey(key: string): key is ConfigKey {
   return (CONFIG_KEYS as readonly string[]).includes(key);
 }
 
+export function isRepoOnlyKey(key: string): key is RepoOnlyKey {
+  return (REPO_ONLY_KEYS as readonly string[]).includes(key);
+}
+
 export function unknownConfigKey(key: string): string {
+  if (isRepoOnlyKey(key)) {
+    return `${key} can only be set per repo; pass --repo <path>`;
+  }
+
   return key === "runner"
     ? `runner isn't a config key; use openmill runner <${RUNNERS.join("|")}>`
     : `unknown config key ${key}`;
@@ -170,6 +185,7 @@ export function parseRepoConfigValue(
 ): ParsedValue<RepoConfig[RepoConfigKey]> {
   switch (key) {
     case "base":
+    case "worktree_setup":
       return parseNonEmpty(key)(value);
     case "runner":
       return parseOneOf(key, RUNNERS)(value);
@@ -263,7 +279,7 @@ export function resolveConfig(stored: unknown): Config {
   return config;
 }
 
-export type ResolvedRepoConfig = Omit<Config, "repos"> & { base?: string };
+export type ResolvedRepoConfig = Omit<Config, "repos"> & Pick<RepoConfig, RepoOnlyKey>;
 
 export function resolveRepoConfig(config: Config, repoPath: string): ResolvedRepoConfig {
   const { repos, ...global } = config;
@@ -365,6 +381,11 @@ export const CONFIG_JSON_SCHEMA = {
         type: "object",
         properties: {
           base: { ...nonEmptyString, description: "Base branch for jobs with no dependency." },
+          worktree_setup: {
+            ...nonEmptyString,
+            description:
+              "Shell command that sets up each new Rex worktree before the agent starts.",
+          },
           ...overridableProperties,
         },
         additionalProperties: false,

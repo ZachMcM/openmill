@@ -5,8 +5,10 @@ import {
   REQUEUEABLE_STATES,
   canTransition,
   filterJobs,
+  resolveRepoConfig,
   treeParent,
   type CancelResult,
+  type Config,
   type JobDetail,
   type JobList,
   type JobListQuery,
@@ -149,7 +151,7 @@ export function showJob(db: Queryable, job: Job): JobDetail {
   };
 }
 
-export async function openJob(ctx: MillDeps, requested: Job): Promise<OpenResult> {
+export async function openJob(ctx: MillDeps, requested: Job, config: Config): Promise<OpenResult> {
   const { key } = requested;
 
   requireThread(ctx, requested);
@@ -165,6 +167,7 @@ export async function openJob(ctx: MillDeps, requested: Job): Promise<OpenResult
 
     const { hint, ...replacement } = await runnerFor(ctx.runners, job).open({
       ...sessionRef(job, threadId, latestRun(ctx.db, key)),
+      worktreeSetup: resolveRepoConfig(config, job.repoPath).worktree_setup,
       isCurrent: () => ownsSession(ctx, job),
     });
 

@@ -20,7 +20,15 @@ export interface ThreadState {
   error: string | null;
 }
 
-export interface StartThreadInput {
+// For a runner that creates the worktree itself. T3 Code has its own setup scripts.
+export interface WorktreeSetup {
+  // The repo's worktree_setup command, which only ever comes from the user's own config.
+  worktreeSetup?: string;
+  // Called after the command succeeds, before the session opens.
+  onWorktreeSetup?: () => void;
+}
+
+export interface StartThreadInput extends WorktreeSetup {
   repoPath: string;
   message: string;
   jobId: string;
@@ -76,7 +84,7 @@ export interface SessionRef {
   callerSessionId: string | null;
 }
 
-export interface OpenInput extends SessionRef {
+export interface OpenInput extends SessionRef, WorktreeSetup {
   // Turns false when the job no longer wants its session, which a slow reopen must respect.
   isCurrent: () => boolean;
 }
