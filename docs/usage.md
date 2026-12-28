@@ -242,8 +242,11 @@ openmill ls                             # fast one-shot tree of active jobs
 openmill ls --all                       # include merged, cancelled, and closed jobs
 openmill ls --since 2d --state failed   # failed jobs updated in the last 2 days
 openmill ls --repo .                    # jobs in the current git repo
+openmill ls --json                      # the same list as JSON, for scripts and agents
 openmill watch                          # live interactive terminal view over SSE
 openmill show eng-142                   # worktree, branch, PR, and runner details
+openmill show eng-142 --runs            # also list every run, its trigger, and its result
+openmill show eng-142 --json            # job details and run history as JSON
 openmill open eng-142                   # open the job's T3 Code thread or Rex tab
 openmill cancel eng-142                 # cancel the job, and interrupt its turn on Rex
 openmill requeue eng-142                # retry a failed job or approve an awaiting_push job

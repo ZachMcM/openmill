@@ -1,4 +1,4 @@
-import { insertJob, openDb, setDependencies, updateJob, type Db } from "@openmill/db";
+import { insertJob, insertRun, openDb, setDependencies, updateJob, type Db } from "@openmill/db";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { listJobsView, showJob } from "./actions.ts";
 
@@ -69,4 +69,58 @@ it("keeps dependencies apart when two repos share a job ID", async () => {
   expect((await listJobsView(db, {})).jobs.map((job) => job.dependsOn)).toEqual([[], ["base"], []]);
   expect(showJob(db, one)).toMatchObject({ dependsOn: ["base"], parentId: "base" });
   expect(showJob(db, two)).toMatchObject({ dependsOn: [], parentId: null });
+});
+
+it("shows every run of a job, oldest first", () => {
+  const job = addJob("a", "running");
+  const other = addJob("b", "running");
+  const trigger = { reviewId: "r1", threads: ["t1"], checks: ["lint"], headSha: "abc" };
+  const agent = { provider: "claude", model: "opus", effort: "high" };
+
+  const first = insertRun(db, {
+    jobKey: job.key,
+    startedAt: new Date(1000),
+    deliveredAt: new Date(2000),
+    endedAt: new Date(3000),
+    result: { status: "failed", reason: "the agent exited" },
+  });
+
+  insertRun(db, { jobKey: other.key });
+
+  const second = insertRun(db, {
+    jobKey: job.key,
+    ...agent,
+    kind: "followup",
+    trigger,
+    gate: "closed",
+    startedAt: new Date(4000),
+  });
+
+  expect(showJob(db, job)).toMatchObject({ ...agent, lastResult: null });
+  expect(showJob(db, job).runs).toEqual([
+    {
+      id: first.id,
+      kind: "feature",
+      provider: null,
+      model: null,
+      effort: null,
+      gate: null,
+      trigger: null,
+      startedAt: 1000,
+      deliveredAt: 2000,
+      endedAt: 3000,
+      result: { status: "failed", reason: "the agent exited" },
+    },
+    {
+      id: second.id,
+      kind: "followup",
+      ...agent,
+      gate: "closed",
+      trigger,
+      startedAt: 4000,
+      deliveredAt: null,
+      endedAt: null,
+      result: null,
+    },
+  ]);
 });

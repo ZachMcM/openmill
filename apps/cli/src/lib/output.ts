@@ -1,5 +1,7 @@
+import type { RunSummary } from "@openmill/core";
 import pc from "picocolors";
 import stringWidth from "string-width";
+import { state } from "./ui.ts";
 
 export function hyperlink(text: string, url: string): string {
   return `\x1b]8;;${url}\x07${text}\x1b]8;;\x07`;
@@ -66,4 +68,57 @@ export function table(header: string[], rows: string[][]): string {
         .trimEnd(),
     )
     .join("\n");
+}
+
+function duration(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(seconds / 60);
+
+  if (minutes < 1) {
+    return `${seconds}s`;
+  }
+
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function triggerLabel({ checks, reviewId, threads }: NonNullable<RunSummary["trigger"]>): string {
+  return [
+    checks.length > 0 && `failing checks ${checks.join(", ")}`,
+    reviewId !== null && "review",
+    threads.length > 0 && `${threads.length} ${threads.length === 1 ? "thread" : "threads"}`,
+  ]
+    .filter(Boolean)
+    .join("; ");
+}
+
+export function formatRuns(runs: readonly RunSummary[], jobState: string): string {
+  if (runs.length === 0) {
+    return pc.dim("no runs yet");
+  }
+
+  const latest = runs.at(-1);
+  const rows = runs.map((run) => {
+    // An open run is only live if it's the latest. The job's state says if it's running or waiting.
+    const open = run === latest ? state(jobState) : "-";
+
+    return [
+      String(run.id),
+      run.kind,
+      run.endedAt === null ? open : duration(run.endedAt - run.startedAt),
+      run.gate ?? "-",
+      run.result ? state(run.result.status) : "-",
+    ];
+  });
+  const [header, ...lines] = table(["RUN", "KIND", "TIME", "GATE", "RESULT"], rows).split("\n");
+
+  return [
+    header,
+    ...runs.flatMap(({ trigger, result }, index) => [
+      lines[index],
+      ...(trigger ? [`  ${pc.dim("trigger:")} ${triggerLabel(trigger)}`] : []),
+      ...(result?.reason
+        ? [`  ${pc.dim("reason:")} ${result.reason.replace(/\s+/g, " ").trim()}`]
+        : []),
+    ]),
+  ].join("\n");
 }

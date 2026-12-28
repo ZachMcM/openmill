@@ -13,6 +13,7 @@ import {
   type JobState,
   type JobSummary,
   type OpenResult,
+  type RunSummary,
 } from "@openmill/core";
 import {
   findJobsById,
@@ -21,6 +22,7 @@ import {
   latestRuns,
   listDependencies,
   listJobs,
+  listRuns,
   updateRun,
   type Job,
   type NextRunRecord,
@@ -125,7 +127,8 @@ export async function resolveJob(db: Queryable, id: string, repo?: string): Prom
 }
 
 export function showJob(db: Queryable, job: Job): JobDetail {
-  const run = latestRun(db, job.key);
+  const runs = listRuns(db, job.key);
+  const run = runs.at(-1);
   const current = getJob(db, job.key) ?? job;
   const jobs = listJobs(db);
   const links = jobLinks(jobs, listDependencies(db), jobs);
@@ -142,6 +145,7 @@ export function showJob(db: Queryable, job: Job): JobDetail {
     model: run?.model ?? current.model,
     effort: run?.effort ?? current.effort,
     lastResult: run?.result ?? null,
+    runs: runs.map(summarizeRun),
   };
 }
 
@@ -351,6 +355,22 @@ function summary(
     dependsOn,
     parentId,
     updatedAt: job.updatedAt.getTime(),
+  };
+}
+
+function summarizeRun(run: Run): RunSummary {
+  return {
+    id: run.id,
+    kind: run.kind,
+    provider: run.provider,
+    model: run.model,
+    effort: run.effort,
+    gate: run.gate,
+    trigger: run.trigger,
+    startedAt: run.startedAt.getTime(),
+    deliveredAt: run.deliveredAt?.getTime() ?? null,
+    endedAt: run.endedAt?.getTime() ?? null,
+    result: run.result,
   };
 }
 
