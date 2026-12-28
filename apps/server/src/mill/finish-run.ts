@@ -6,9 +6,9 @@ import {
   type FollowupOutcome,
 } from "@openmill/core";
 import { getJob, updateRun, type Job, type Run } from "@openmill/db";
-import type { ThreadState } from "../runner/types.ts";
+import { runnerLabel, type ThreadState } from "../runner/types.ts";
 import { branchState, git, withRepoLock } from "../sys/git.ts";
-import { runnerLabel, type MillContext } from "./context.ts";
+import type { MillContext } from "./context.ts";
 import { completeFollowup } from "./followups.ts";
 import { awaitPush, endRun, fail, findPr, inEditTurn, notify, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
@@ -32,7 +32,12 @@ export async function finishRun(
   thread: ThreadState | "gone",
 ): Promise<void> {
   if (thread !== "gone" && (thread.error || FAILED_STATUSES.includes(thread.status))) {
-    fail(ctx, job.key, run, thread.error ?? `the ${runnerLabel(ctx, job)} thread ${thread.status}`);
+    fail(
+      ctx,
+      job.key,
+      run,
+      thread.error ?? `the ${runnerLabel(ctx.runners, job)} thread ${thread.status}`,
+    );
 
     return;
   }
@@ -77,7 +82,7 @@ export async function finishRun(
     }
 
     if (job.interactive && thread !== "gone") {
-      pauseForInput(ctx, job, run, interactiveReadyReason(runnerLabel(ctx, job)));
+      pauseForInput(ctx, job, run, interactiveReadyReason(runnerLabel(ctx.runners, job)));
     } else {
       await stopShort(NO_DRAFT_REASON);
     }

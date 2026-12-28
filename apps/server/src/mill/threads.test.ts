@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_CONFIG, resolvePaths } from "@openmill/core";
+import { resolvePaths } from "@openmill/core";
 import {
   getJob,
   insertJob,
@@ -80,7 +80,6 @@ function makeContext(pr?: DiscoveredPr, notified: NotificationPayload[] = []): M
     log: () => {},
     debug: () => {},
     notifier: (payload) => notified.push(payload),
-    config: DEFAULT_CONFIG,
     preparing: new Set(),
     launches: new Set(),
     followups: new Set(),

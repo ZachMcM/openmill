@@ -7,6 +7,7 @@ import {
   resolvePrompt,
   resolveRepoConfig,
   stackParent,
+  type Config,
   type PromptTarget,
 } from "@openmill/core";
 import {
@@ -23,8 +24,8 @@ import {
   type Run,
 } from "@openmill/db";
 import { fetchDefaultBranch, git, remoteBranchExists, samePath, withRepoLock } from "../sys/git.ts";
-import type { SessionReplacement } from "../runner/types.ts";
-import { runnerFor, runnerLabel, sessionRef, trackLaunch, type MillContext } from "./context.ts";
+import { runnerFor, runnerLabel, type SessionReplacement } from "../runner/types.ts";
+import { sessionRef, trackLaunch, type MillContext } from "./context.ts";
 import { fail, send, transition } from "./lifecycle.ts";
 import { interactiveReadyReason } from "./finish-run.ts";
 
@@ -34,7 +35,7 @@ export const APPROVED_MESSAGE =
 export const RESUMED_MESSAGE =
   "openmill restarted this job. Check where you left off and continue until the work is done.";
 
-export function launch(ctx: MillContext, key: number): void {
+export function launch(ctx: MillContext, key: number, config: Config): void {
   const job = transition(ctx, key, {
     from: ["queued"],
     to: "running",
@@ -64,7 +65,7 @@ export function launch(ctx: MillContext, key: number): void {
   void trackLaunch(ctx, key, async () => {
     try {
       // An open that was already running may have replaced the job's session.
-      await startRun(ctx, getJob(ctx.db, key) ?? job, run, message);
+      await startRun(ctx, getJob(ctx.db, key) ?? job, run, message, config);
     } catch (error) {
       if (latestRun(ctx.db, key)?.id === run.id) {
         fail(ctx, key, getRun(ctx.db, run.id), (error as Error).message ?? String(error));
@@ -79,11 +80,12 @@ async function startRun(
   job: Job,
   run: Run,
   message: string | undefined,
+  config: Config,
 ): Promise<void> {
   const isCurrentRun = () =>
     getJob(ctx.db, job.key)?.state === "running" && latestRun(ctx.db, job.key)?.id === run.id;
 
-  const runner = runnerFor(ctx, job);
+  const runner = runnerFor(ctx.runners, job);
   const readiness = await runner.ready();
 
   if (!isCurrentRun()) {
@@ -105,7 +107,7 @@ async function startRun(
       return { baseBranch: job.baseBranch, prBaseBranch: job.prBaseBranch };
     }
 
-    const resolved = await branchBase(ctx, job);
+    const resolved = await branchBase(ctx, job, config);
 
     if (!isCurrentRun()) {
       return undefined;
@@ -120,7 +122,7 @@ async function startRun(
     return;
   }
 
-  const prompt = buildPrompt(ctx, job, run, branches.prBaseBranch);
+  const prompt = buildPrompt(ctx, job, run, branches.prBaseBranch, config);
   const text = message ?? prompt;
 
   if (text === null) {
@@ -198,7 +200,7 @@ async function startRun(
     }
 
     if (job.interactive && run.kind === "feature") {
-      send(ctx, "needs_input", job.key, interactiveReadyReason(runnerLabel(ctx, job)));
+      send(ctx, "needs_input", job.key, interactiveReadyReason(runnerLabel(ctx.runners, job)));
     }
   }
 
@@ -255,12 +257,18 @@ function promptTarget(job: Job): PromptTarget | undefined {
   }
 }
 
-function buildPrompt(ctx: MillContext, job: Job, run: Run, prBaseBranch: string): string | null {
+function buildPrompt(
+  ctx: MillContext,
+  job: Job,
+  run: Run,
+  prBaseBranch: string,
+  config: Config,
+): string | null {
   const target = promptTarget(job);
   const push = run.gate === null;
   const branch = job.branchName;
   const restack = run.restack ?? job.restack;
-  const { renameNote } = runnerFor(ctx, job);
+  const { renameNote } = runnerFor(ctx.runners, job);
 
   if (run.kind === "followup" && run.trigger && job.prUrl) {
     return buildFollowupPrompt({
@@ -271,7 +279,7 @@ function buildPrompt(ctx: MillContext, job: Job, run: Run, prBaseBranch: string)
       checks: run.trigger.checks,
       push,
       renameNote,
-      instructions: resolvePrompt(ctx.config, "followup", job.repoPath).text,
+      instructions: resolvePrompt(config, "followup", job.repoPath).text,
     });
   }
 
@@ -298,7 +306,7 @@ function buildPrompt(ctx: MillContext, job: Job, run: Run, prBaseBranch: string)
     branch,
     prBaseBranch,
     renameNote,
-    instructions: resolvePrompt(ctx.config, "feature", job.repoPath).text,
+    instructions: resolvePrompt(config, "feature", job.repoPath).text,
   });
 }
 
@@ -325,6 +333,7 @@ export function liveStackParent(
 async function branchBase(
   ctx: MillContext,
   job: Job,
+  config: Config,
 ): Promise<{ baseBranch: string; prBaseBranch: string }> {
   const parent = liveStackParent(repoGraph(ctx, job.repoPath), job.id, (id) =>
     findJob(ctx.db, job.repoPath, id),
@@ -340,7 +349,7 @@ async function branchBase(
     return { baseBranch, prBaseBranch: parent.branchName };
   }
 
-  const requested = job.requestedBase ?? resolveRepoConfig(ctx.config, job.repoPath).base;
+  const requested = job.requestedBase ?? resolveRepoConfig(config, job.repoPath).base;
 
   if (requested) {
     return { baseBranch: requested, prBaseBranch: requested.replace(/^origin\//, "") };

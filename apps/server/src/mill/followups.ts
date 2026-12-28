@@ -6,11 +6,11 @@ import {
   prNotificationFor,
   pushModeFor,
   resolveRepoConfig,
+  type Config,
   type FollowupDecision,
   type JobState,
   type PrObservation,
   type PrState,
-  type ResolvedRepoConfig,
 } from "@openmill/core";
 import {
   getJob,
@@ -37,7 +37,7 @@ import {
 } from "./lifecycle.ts";
 import { conflictDecision, markDependents } from "./pr-events.ts";
 
-export function followUp(ctx: MillContext): void {
+export function followUp(ctx: MillContext, config: Config): void {
   for (const job of listJobs(ctx.db)) {
     if (job.state !== "done") {
       continue;
@@ -52,11 +52,11 @@ export function followUp(ctx: MillContext): void {
     const { restack } = job;
 
     if (restack) {
-      inBackground(ctx, job, () => restackJob(ctx, job.key, restack));
+      inBackground(ctx, job, () => restackJob(ctx, job.key, restack, config));
     } else if (conflictDecision(ctx, job, storedMergeable(ctx, job)) === "reconcile") {
-      inBackground(ctx, job, () => reconcile(ctx, job.key));
-    } else if (decide(ctx, job).action !== "none") {
-      inBackground(ctx, job, () => prepareFollowup(ctx, job.key));
+      inBackground(ctx, job, () => reconcile(ctx, job.key, config));
+    } else if (decide(ctx, job, config).action !== "none") {
+      inBackground(ctx, job, () => prepareFollowup(ctx, job.key, config));
     }
   }
 }
@@ -104,12 +104,12 @@ function notifyReady(ctx: MillContext, job: Job): void {
   }
 }
 
-function decide(ctx: MillContext, job: Job): FollowupDecision {
+function decide(ctx: MillContext, job: Job, config: Config): FollowupDecision {
   return decideFollowup({
     state: job.state as JobState,
     observation: observationOf(ctx, job),
     runs: listRuns(ctx.db, job.key),
-    attempts: repoConfig(ctx, job).followup_attempts,
+    attempts: resolveRepoConfig(config, job.repoPath).followup_attempts,
     staleHead: ctx.staleHeads.get(job.key),
   });
 }
@@ -135,7 +135,7 @@ function stillDone(ctx: MillContext, key: number): boolean {
   return getJob(ctx.db, key)?.state === "done";
 }
 
-async function prepareFollowup(ctx: MillContext, key: number): Promise<void> {
+async function prepareFollowup(ctx: MillContext, key: number, config: Config): Promise<void> {
   const job = getJob(ctx.db, key);
 
   if (!job) {
@@ -153,7 +153,7 @@ async function prepareFollowup(ctx: MillContext, key: number): Promise<void> {
   }
 
   const current = getJob(ctx.db, key);
-  const decision = current ? decide(ctx, current) : { action: "none" as const };
+  const decision = current ? decide(ctx, current, config) : { action: "none" as const };
 
   if (decision.action === "none") {
     return;
@@ -188,13 +188,16 @@ async function prepareFollowup(ctx: MillContext, key: number): Promise<void> {
   queueRun(ctx, key, {
     kind: "followup",
     trigger: decision.trigger,
-    gate: pushModeFor(decision.trigger, repoConfig(ctx, job)) === "wait" ? "closed" : null,
+    gate:
+      pushModeFor(decision.trigger, resolveRepoConfig(config, job.repoPath)) === "wait"
+        ? "closed"
+        : null,
     startSha,
     resume: false,
   });
 }
 
-async function reconcile(ctx: MillContext, key: number): Promise<void> {
+async function reconcile(ctx: MillContext, key: number, config: Config): Promise<void> {
   const job = getJob(ctx.db, key);
   const base = job?.prBaseBranch;
 
@@ -222,17 +225,22 @@ async function reconcile(ctx: MillContext, key: number): Promise<void> {
 
   if (
     conflictAttempts(listRuns(ctx.db, key), base, record.baseSha) >=
-    repoConfig(ctx, job).followup_attempts
+    resolveRepoConfig(config, job.repoPath).followup_attempts
   ) {
     needsInput(ctx, key, conflictReason(base), true);
 
     return;
   }
 
-  await restackJob(ctx, key, record);
+  await restackJob(ctx, key, record, config);
 }
 
-async function restackJob(ctx: MillContext, key: number, record: RestackRecord): Promise<void> {
+async function restackJob(
+  ctx: MillContext,
+  key: number,
+  record: RestackRecord,
+  config: Config,
+): Promise<void> {
   const { base, cut } = record;
   const job = getJob(ctx.db, key);
 
@@ -308,7 +316,7 @@ async function restackJob(ctx: MillContext, key: number, record: RestackRecord):
   queueRun(ctx, key, {
     kind: "restack",
     trigger: null,
-    gate: repoConfig(ctx, job).review_push === "wait" ? "closed" : null,
+    gate: resolveRepoConfig(config, job.repoPath).review_push === "wait" ? "closed" : null,
     startSha: landed.head,
     resume: false,
     restack: record,
@@ -345,8 +353,4 @@ async function landRestack(
 
 function queueRun(ctx: MillContext, key: number, nextRun: NextRunRecord): void {
   transition(ctx, key, { from: ["done"], to: "queued", fields: { nextRun } });
-}
-
-function repoConfig(ctx: MillContext, job: Job): ResolvedRepoConfig {
-  return resolveRepoConfig(ctx.config, job.repoPath);
 }

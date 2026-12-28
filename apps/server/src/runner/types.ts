@@ -133,6 +133,24 @@ export interface Runner {
 
 export type Runners = Partial<Record<RunnerName, Runner>>;
 
+export function unavailableRunnerReason(runner: RunnerName): string {
+  return `the ${runner} runner isn't available`;
+}
+
+export function runnerFor(runners: Runners, { runner }: { runner: RunnerName }): Runner {
+  const found = runners[runner];
+
+  if (!found) {
+    throw new Error(unavailableRunnerReason(runner));
+  }
+
+  return found;
+}
+
+export function runnerLabel(runners: Runners, { runner }: { runner: RunnerName }): string {
+  return runners[runner]?.displayName ?? runner;
+}
+
 export function liveThread(lookup: ThreadLookup): ThreadState | undefined {
   return lookup === "gone" ? undefined : lookup;
 }

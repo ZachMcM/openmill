@@ -1,6 +1,7 @@
 import { cleanPrTitle, prLabel } from "@openmill/core";
 import { getJob, setPrTitle, type Job } from "@openmill/db";
-import { runnerFor, type MillContext } from "./context.ts";
+import { runnerFor } from "../runner/types.ts";
+import type { MillContext } from "./context.ts";
 
 // Takes the job as it was before its PR was looked up, so a new PR with the same title counts as a
 // change too.
@@ -29,6 +30,6 @@ async function renameSession(ctx: MillContext, key: number): Promise<void> {
   const label = job && prLabel(job);
 
   if (job?.threadId && label) {
-    await runnerFor(ctx, job).rename?.(job.threadId, label);
+    await runnerFor(ctx.runners, job).rename?.(job.threadId, label);
   }
 }

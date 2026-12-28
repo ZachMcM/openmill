@@ -6,7 +6,6 @@ import {
   parsePrUrl,
   resolveRepoConfig,
   stackedOn,
-  type Config,
   type JobState,
   type PrAuthor,
   type PrEvent,
@@ -27,6 +26,7 @@ import {
 import { FastLane, type LaneTarget } from "./fast-lane.ts";
 import { DEFAULT_PAUSE, classifyError, ssoMessage } from "./limits.ts";
 import type { GitHub } from "./client.ts";
+import type { ConfigReader } from "../sys/config-store.ts";
 import { appendPage, pageQuery, parseWatchResponse, watchQuery } from "./pr-query.ts";
 
 const LOW_BUDGET = 0.1;
@@ -41,7 +41,7 @@ interface Target {
 export interface WatcherOptions {
   db: Db;
   github: GitHub;
-  config: () => Config;
+  config: ConfigReader;
   onChange: (job: Job, events: PrEvent[], observation: PrObservation) => void;
   onTitle: (job: Job, title: string) => void;
   onMergeable: (job: Job, mergeable: boolean | null) => void;
@@ -304,7 +304,7 @@ export class PrWatcher {
 
     onTitle(current, title);
 
-    const trustedBots = resolveRepoConfig(config(), job.repoPath).trusted_bots;
+    const trustedBots = resolveRepoConfig(config.get(), job.repoPath).trusted_bots;
 
     for (const item of [...snapshot.threads, ...snapshot.reviews]) {
       if (!isTrusted(item.author, trustedBots)) {

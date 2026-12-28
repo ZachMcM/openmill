@@ -9,9 +9,9 @@ import {
   type NewRun,
   type Run,
 } from "@openmill/db";
-import type { ThreadState } from "../runner/types.ts";
+import { runnerLabel, type ThreadState } from "../runner/types.ts";
 import { branchState, samePath } from "../sys/git.ts";
-import { isLaunching, runnerLabel, type MillContext } from "./context.ts";
+import { isLaunching, type MillContext } from "./context.ts";
 import { adoptBranchPr, finishRun, waitForInput } from "./finish-run.ts";
 import { completeFollowup } from "./followups.ts";
 import {
@@ -177,7 +177,7 @@ async function onRunning(
         ctx,
         job,
         run,
-        thread.pendingRequestReason ?? `waiting for input in ${runnerLabel(ctx, job)}`,
+        thread.pendingRequestReason ?? `waiting for input in ${runnerLabel(ctx.runners, job)}`,
       );
 
       return;

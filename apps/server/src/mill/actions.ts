@@ -27,9 +27,9 @@ import {
   type Run,
 } from "@openmill/db";
 import { ApiError } from "../http/validate.ts";
-import { liveThread } from "../runner/types.ts";
+import { liveThread, runnerFor, runnerLabel } from "../runner/types.ts";
 import { gitRoot } from "../sys/git.ts";
-import { runnerFor, runnerLabel, sessionRef, trackLaunch, type MillContext } from "./context.ts";
+import { sessionRef, trackLaunch, type MillContext } from "./context.ts";
 import { endRun, findPr, sessionGone, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
 import { APPROVED_MESSAGE, graphFor, saveReplacement } from "./session.ts";
@@ -159,7 +159,7 @@ export async function openJob(ctx: MillContext, requested: Job): Promise<OpenRes
       throw new ApiError(409, `${job.id} is merged and its worktree was removed`);
     }
 
-    const { hint, ...replacement } = await runnerFor(ctx, job).open({
+    const { hint, ...replacement } = await runnerFor(ctx.runners, job).open({
       ...sessionRef(job, threadId, latestRun(ctx.db, key)),
       isCurrent: () => ownsSession(ctx, job),
     });
@@ -179,7 +179,7 @@ export async function openJob(ctx: MillContext, requested: Job): Promise<OpenRes
 
 function requireThread(ctx: MillContext, job: Job): string {
   if (!job.threadId) {
-    throw new ApiError(409, `${job.id} has no ${runnerLabel(ctx, job)} thread yet`);
+    throw new ApiError(409, `${job.id} has no ${runnerLabel(ctx.runners, job)} thread yet`);
   }
 
   return job.threadId;
@@ -277,7 +277,7 @@ export async function requeueJob(ctx: MillContext, job: Job): Promise<JobState> 
       throw new ApiError(
         409,
         current.threadId
-          ? `${job.id} is waiting for an answer; reply in its ${runnerLabel(ctx, job)} thread (openmill open ${job.id})`
+          ? `${job.id} is waiting for an answer; reply in its ${runnerLabel(ctx.runners, job)} thread (openmill open ${job.id})`
           : `${job.id} has no open PR yet; open a PR for ${current.branchName} first`,
       );
     }

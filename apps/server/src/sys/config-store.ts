@@ -4,16 +4,97 @@ import {
   CONFIG_JSON_SCHEMA,
   isRecord,
   resolveConfig,
+  resolvePrompt,
+  resolveRepoConfig,
   type Config,
   type ConfigKey,
   type PromptKind,
+  type PromptSource,
   type RepoConfig,
   type RepoConfigKey,
+  type ResolvedRepoConfig,
 } from "@openmill/core";
 
 type Stored = Record<string, unknown>;
 
+type SetupFields = Pick<Partial<Config>, "setupComplete" | "runner" | "agent">;
+
+export interface RepoConfigView {
+  path: string;
+  overrides: RepoConfig;
+  resolved: ResolvedRepoConfig;
+}
+
+export interface PromptView {
+  kind: PromptKind;
+  text: string;
+  source: PromptSource;
+}
+
+export interface ConfigReader {
+  get(): Config;
+}
+
+export interface ConfigStore extends ConfigReader {
+  getRepo(repoPath: string): RepoConfigView;
+  getPrompt(kind: PromptKind, repoPath?: string): PromptView;
+  set(key: ConfigKey, value: Config[ConfigKey] | undefined): Promise<Config>;
+  setRepo(repoPath: string, key: RepoConfigKey, value: RepoConfig[RepoConfigKey]): Promise<Config>;
+  setPrompt(kind: PromptKind, value: string | undefined, repoPath?: string): Promise<PromptView>;
+  setSetup(fields: SetupFields): Promise<Config>;
+}
+
+export interface ConfigStoreOptions {
+  // Runs after global and repo config writes, but not after prompt or setup writes.
+  onChange?: () => void;
+}
+
 const SCHEMA_FILE = "config.schema.json";
+
+export async function createConfigStore(
+  path: string,
+  { onChange = () => {} }: ConfigStoreOptions = {},
+): Promise<ConfigStore> {
+  let config = await readConfig(path);
+
+  return {
+    get: () => config,
+
+    getRepo: (repoPath) => ({
+      path: repoPath,
+      overrides: config.repos?.[repoPath] ?? {},
+      resolved: resolveRepoConfig(config, repoPath),
+    }),
+
+    getPrompt: (kind, repoPath) => ({ kind, ...resolvePrompt(config, kind, repoPath) }),
+
+    async set(key, value) {
+      config = await writeConfigValue(path, key, value);
+      onChange();
+
+      return config;
+    },
+
+    async setRepo(repoPath, key, value) {
+      config = await writeRepoConfigValue(path, repoPath, key, value);
+      onChange();
+
+      return config;
+    },
+
+    async setPrompt(kind, value, repoPath) {
+      config = await writePromptOverride(path, kind, value, repoPath);
+
+      return { kind, ...resolvePrompt(config, kind, repoPath) };
+    },
+
+    async setSetup(fields) {
+      config = await writeSetupFields(path, fields);
+
+      return config;
+    },
+  };
+}
 
 export async function readConfig(path: string): Promise<Config> {
   return resolveConfig(await readStored(path));
@@ -51,10 +132,7 @@ export function writePromptOverride(
   return update(path, (stored) => setIn(stored, [...owner, "prompts", kind], value));
 }
 
-export function writeSetupFields(
-  path: string,
-  fields: Pick<Partial<Config>, "setupComplete" | "runner" | "agent">,
-): Promise<Config> {
+export function writeSetupFields(path: string, fields: SetupFields): Promise<Config> {
   return update(path, (stored) => {
     for (const [key, value] of Object.entries(fields)) {
       setIn(stored, [key], value);

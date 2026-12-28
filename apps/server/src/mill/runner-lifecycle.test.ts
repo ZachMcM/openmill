@@ -2,7 +2,13 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { DEFAULT_CONFIG, resolvePaths, worktreePath, type AddRequest } from "@openmill/core";
+import {
+  DEFAULT_CONFIG,
+  resolvePaths,
+  worktreePath,
+  type AddRequest,
+  type Config,
+} from "@openmill/core";
 import {
   getJob,
   insertJob,
@@ -76,9 +82,11 @@ function makeRunner(overrides: Partial<Runner> = {}): Runner {
   };
 }
 
+const CONFIG: Config = { ...DEFAULT_CONFIG, runner: "rex", agent: "claude" };
+
 function makeContext(
   runners: MillContext["runners"],
-  { pr, runner = "rex" }: { pr?: DiscoveredPr; runner?: "t3" | "rex" } = {},
+  { pr }: { pr?: DiscoveredPr } = {},
 ): MillContext {
   return {
     db,
@@ -96,7 +104,6 @@ function makeContext(
     log: () => {},
     debug: () => {},
     notifier: () => {},
-    config: { ...DEFAULT_CONFIG, runner, agent: "claude" },
     preparing: new Set(),
     launches: new Set(),
     followups: new Set(),
@@ -389,11 +396,11 @@ describe("add --force", () => {
     });
 
     await expect(
-      addBatch(ctx, { jobs: [forced(), { ...forced("job-2"), dependsOn: ["missing"] }] }),
+      addBatch(ctx, { jobs: [forced(), { ...forced("job-2"), dependsOn: ["missing"] }] }, CONFIG),
     ).rejects.toThrow(/unknown job missing/);
     expect(closed).toEqual([]);
 
-    await addJob(ctx, forced());
+    await addJob(ctx, forced(), CONFIG);
     expect(closed).toEqual(["block-1"]);
     expect(getJob(db, job.key)).toMatchObject({
       state: "queued",
@@ -412,10 +419,10 @@ describe("add --force", () => {
       }),
     });
 
-    await expect(addJob(ctx, forced())).rejects.toMatchObject({ status: 409 });
+    await expect(addJob(ctx, forced(), CONFIG)).rejects.toMatchObject({ status: 409 });
 
     ctx.launches.add(Object.assign(Promise.resolve(), { jobKey: job.key }));
-    await expect(addJob(ctx, forced())).rejects.toThrow(/still starting/);
+    await expect(addJob(ctx, forced(), CONFIG)).rejects.toThrow(/still starting/);
     expect(getJob(db, job.key)).toMatchObject({ state: "running", threadId: "block-1" });
   });
 
@@ -424,16 +431,16 @@ describe("add --force", () => {
     let thread = makeThread({ status: "running" });
     const ctx = makeContext({ t3: makeRunner({ show: async () => thread }), rex: makeRunner() });
 
-    await expect(addJob(ctx, forced())).rejects.toThrow(/stop it in Test runner first/);
+    await expect(addJob(ctx, forced(), CONFIG)).rejects.toThrow(/stop it in Test runner first/);
 
     thread = makeThread();
     writeFileSync(join(worktree, "file.txt"), "unsaved\n");
-    await expect(addJob(ctx, forced())).rejects.toThrow(worktree);
+    await expect(addJob(ctx, forced(), CONFIG)).rejects.toThrow(worktree);
     expect(getJob(db, job.key)).toMatchObject({ runner: "t3", state: "failed" });
     expect(existsSync(worktree)).toBe(true);
 
     rmSync(join(worktree, "file.txt"));
-    await addJob(ctx, forced());
+    await addJob(ctx, forced(), CONFIG);
     expect(getJob(db, job.key)).toMatchObject({
       runner: "rex",
       state: "queued",
@@ -451,7 +458,7 @@ describe("add --force", () => {
 
     const ctx = makeContext({ t3: makeRunner(), rex: makeRunner() });
 
-    await expect(addJob(ctx, forced())).rejects.toThrow(elsewhere);
+    await expect(addJob(ctx, forced(), CONFIG)).rejects.toThrow(elsewhere);
     expect(existsSync(elsewhere)).toBe(true);
   });
 });
@@ -483,7 +490,7 @@ describe("reopened sessions", () => {
 
     const opening = openJob(ctx, job);
 
-    launch(ctx, job.key);
+    launch(ctx, job.key, CONFIG);
     reopened.resolve();
     await opening;
     await Promise.all(ctx.launches);

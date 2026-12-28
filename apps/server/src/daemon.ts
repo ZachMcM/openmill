@@ -5,11 +5,12 @@ import { createAdaptorServer } from "@hono/node-server";
 import { resolvePaths } from "@openmill/core";
 import { openDb } from "@openmill/db";
 import { createApp } from "./http/app.ts";
-import { readConfig } from "./sys/config-store.ts";
+import { createConfigStore, type ConfigStore } from "./sys/config-store.ts";
 import { ghCli } from "./github/client.ts";
 import { Mill } from "./mill/index.ts";
 import { createRexRunner } from "./runner/rex/index.ts";
 import { createT3Runner } from "./runner/t3.ts";
+import type { Runners } from "./runner/types.ts";
 
 export interface ServerOptions {
   version: string;
@@ -28,18 +29,22 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   acquireLock(paths.pid);
 
   let db: ReturnType<typeof openDb>;
+  let config: ConfigStore;
+  let runners: Runners;
   let mill: Mill;
 
   try {
     db = openDb(paths.db);
+    config = await createConfigStore(paths.config, { onChange: () => mill.schedule() });
+    runners = {
+      t3: createT3Runner(paths.worktreesDir),
+      rex: createRexRunner(paths.rexSession, options.log),
+    };
     mill = new Mill({
       db,
       paths,
-      config: await readConfig(paths.config),
-      runners: {
-        t3: createT3Runner(paths.worktreesDir),
-        rex: createRexRunner(paths.rexSession, options.log),
-      },
+      config,
+      runners,
       github: ghCli,
       log: options.log,
       debug: process.env.OPENMILL_DEBUG ? options.log : undefined,
@@ -68,6 +73,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   const server = createAdaptorServer({
     fetch: createApp(mill, {
+      config,
+      runners,
       version: options.version,
       shutdown: shutdown.signal,
       onShutdown: () => void close(),
