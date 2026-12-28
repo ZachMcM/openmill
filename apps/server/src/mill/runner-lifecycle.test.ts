@@ -29,7 +29,7 @@ import { addBatch, addJob } from "./add.ts";
 import type { MillDeps } from "./context.ts";
 import { SESSION_OPEN_REASON, removeWorktreeIfSafe } from "./lifecycle.ts";
 import { launch } from "./session.ts";
-import { makeMillDeps, makeRunner, noRefresh } from "./test-helpers.ts";
+import { makeMillDeps, makeRunner } from "./test-helpers.ts";
 import { applyGoneSession, applyThread } from "./threads.ts";
 
 const PR_URL = "https://github.com/org/repo/pull/42";
@@ -140,11 +140,10 @@ describe("timed statuses", () => {
       ctx,
       job.key,
       makeThread({ statusUpdatedAt: new Date(deliveredAt.getTime() - 1) }),
-      noRefresh,
     );
     expect(getJob(db, job.key)?.state).toBe("running");
 
-    await applyThread(ctx, job.key, makeThread({ statusUpdatedAt: doneAt }), noRefresh);
+    await applyThread(ctx, job.key, makeThread({ statusUpdatedAt: doneAt }));
     expect(getJob(db, job.key)?.state).toBe("done");
     expect(latestRun(db, job.key)?.statusAt).toEqual(doneAt);
   });
@@ -164,7 +163,6 @@ describe("timed statuses", () => {
         pendingRequestCount: 1,
         pendingRequestReason: "Which database?",
       }),
-      noRefresh,
     );
     expect(getJob(db, job.key)?.state).toBe("needs_input");
     expect(latestRun(db, job.key)).toMatchObject({
@@ -176,7 +174,6 @@ describe("timed statuses", () => {
       makeDeps({}, { pr: { url: PR_URL, title: "Add OAuth", state: "OPEN" } }),
       job.key,
       makeThread({ statusUpdatedAt: answered }),
-      noRefresh,
     );
     expect(getJob(db, job.key)).toMatchObject({ state: "done", prUrl: PR_URL });
     expect(latestRun(db, job.key)?.statusAt).toEqual(answered);
@@ -185,12 +182,7 @@ describe("timed statuses", () => {
   it("asks for input when the agent never starts", async () => {
     const job = addStarted({}, { deliveredAt: new Date(Date.now() - 121_000) });
 
-    await applyThread(
-      makeDeps({}),
-      job.key,
-      makeThread({ status: "idle", statusUpdatedAt: null }),
-      noRefresh,
-    );
+    await applyThread(makeDeps({}), job.key, makeThread({ status: "idle", statusUpdatedAt: null }));
 
     expect(getJob(db, job.key)?.state).toBe("needs_input");
     expect(latestRun(db, job.key)?.result?.reason).toMatch(/never started/);
@@ -232,7 +224,7 @@ describe("timed statuses", () => {
 });
 
 function applyGone(job: Job, pr?: DiscoveredPr): Promise<void> {
-  return applyGoneSession(makeDeps({}, { pr }), job.key, "block-1", noRefresh);
+  return applyGoneSession(makeDeps({}, { pr }), job.key, "block-1");
 }
 
 describe("gone sessions", () => {
@@ -303,7 +295,7 @@ describe("gone sessions", () => {
     const ctx = makeDeps({});
 
     void ctx.launches.track(job.key, () => new Promise(() => {}));
-    await applyGoneSession(ctx, job.key, "block-1", noRefresh);
+    await applyGoneSession(ctx, job.key, "block-1");
 
     expect(getJob(db, job.key)?.state).toBe("running");
   });
@@ -456,7 +448,7 @@ describe("reopened sessions", () => {
 
     const opening = openJob(ctx, job);
 
-    launch(ctx, job.key, CONFIG, () => {});
+    launch(ctx, job.key, CONFIG);
     reopened.resolve();
     await opening;
     await ctx.launches.drain();
@@ -482,7 +474,6 @@ describe("reopened sessions", () => {
       ctx,
       job.key,
       makeThread({ threadId: "block-2", statusUpdatedAt: firstStatusAt }),
-      noRefresh,
     );
 
     expect(getJob(db, job.key)?.state).toBe("failed");

@@ -30,7 +30,7 @@ export async function applyThread(
   ctx: MillDeps,
   key: number,
   thread: ThreadState,
-  refreshPr: RefreshPr,
+  refreshPr: RefreshPr = async () => undefined,
 ): Promise<void> {
   const stored = getJob(ctx.db, key);
 
@@ -81,7 +81,7 @@ export async function applyGoneSession(
   ctx: MillDeps,
   key: number,
   threadId: string,
-  refreshPr: RefreshPr,
+  refreshPr: RefreshPr = async () => undefined,
 ): Promise<void> {
   const job = getJob(ctx.db, key);
 

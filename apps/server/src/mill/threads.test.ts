@@ -19,7 +19,7 @@ import type { ThreadState } from "../runner/types.ts";
 import { isTracked } from "../runner/thread-watcher.ts";
 import type { MillDeps } from "./context.ts";
 import { SESSION_OPEN_REASON } from "./lifecycle.ts";
-import { makeMillDeps, noRefresh } from "./test-helpers.ts";
+import { makeMillDeps } from "./test-helpers.ts";
 import { applyThread } from "./threads.ts";
 
 let db: Db;
@@ -120,7 +120,6 @@ describe("failed thread recovery", () => {
       ctx,
       job.key,
       makeThread({ status: "running", latestRunId: "run:2", error: null }),
-      noRefresh,
     );
 
     const updated = getJob(db, job.key);
@@ -152,7 +151,6 @@ describe("failed thread recovery", () => {
         latestRunId: "run:2",
         error: null,
       }),
-      noRefresh,
     );
 
     const updated = getJob(db, job.key);
@@ -172,14 +170,13 @@ describe("failed thread recovery", () => {
       linkedPullRequestUrl: "https://github.com/org/repo/pull/41",
     });
 
-    await applyThread(makeDeps(), job.key, thread, noRefresh);
+    await applyThread(makeDeps(), job.key, thread);
     expect(getJob(db, job.key)).toMatchObject({ state: "failed", prUrl: null });
 
     await applyThread(
       makeDeps({ url: PR_URL, title: "Add OAuth", state: "OPEN" }),
       job.key,
       thread,
-      noRefresh,
     );
     expect(getJob(db, job.key)).toMatchObject({ state: "done", prUrl: PR_URL });
   });
@@ -188,7 +185,7 @@ describe("failed thread recovery", () => {
     const job = addFailedJob();
     const ctx = makeDeps();
 
-    await applyThread(ctx, job.key, makeThread(), noRefresh);
+    await applyThread(ctx, job.key, makeThread());
     expect(getJob(db, job.key)?.state).toBe("failed");
     expect(listRuns(db, job.key)).toHaveLength(1);
 
@@ -196,7 +193,6 @@ describe("failed thread recovery", () => {
       ctx,
       job.key,
       makeThread({ latestRunId: "run:2", error: "still rate limited" }),
-      noRefresh,
     );
     expect(getJob(db, job.key)?.state).toBe("failed");
     expect(listRuns(db, job.key)).toHaveLength(2);
@@ -209,7 +205,6 @@ describe("failed thread recovery", () => {
       ctx,
       job.key,
       makeThread({ latestRunId: "run:2", error: "still rate limited" }),
-      noRefresh,
     );
     expect(listRuns(db, job.key)).toHaveLength(2);
   });
@@ -222,7 +217,6 @@ describe("failed thread recovery", () => {
       ctx,
       job.key,
       makeThread({ status: "completed", latestRunId: "run:1", error: null }),
-      noRefresh,
     );
 
     expect(getJob(db, job.key)?.state).toBe("failed");
@@ -271,7 +265,7 @@ describe("session left open by a user", () => {
     const job = addSessionJob("needs_input");
 
     updateJob(db, job.key, { prUrl: PR_URL, blockedReason });
-    await applyThread(makeDeps(), job.key, idleThread, noRefresh);
+    await applyThread(makeDeps(), job.key, idleThread);
 
     expect(getJob(db, job.key)).toMatchObject({ state: "done", blockedReason: null });
   });
@@ -286,7 +280,6 @@ describe("PR discovery", () => {
       makeDeps({ url: PR_URL, title: "Add OAuth", state: "MERGED" }, notified),
       job.key,
       makeThread(),
-      noRefresh,
     );
 
     expect(getJob(db, job.key)).toMatchObject({ state: "merged", prUrl: PR_URL });
@@ -302,7 +295,6 @@ describe("PR discovery", () => {
       makeDeps({ url: PR_URL, title: "Add OAuth", state: "OPEN" }, notified),
       job.key,
       idleThread,
-      noRefresh,
     );
 
     expect(getJob(db, job.key)).toMatchObject({ state: "done", prUrl: PR_URL });
@@ -318,7 +310,6 @@ describe("PR discovery", () => {
       makeDeps({ url: PR_URL, title: "Add OAuth", state: "MERGED" }, notified),
       job.key,
       idleThread,
-      noRefresh,
     );
 
     expect(getJob(db, job.key)).toMatchObject({ state: "merged", prUrl: PR_URL });
@@ -333,7 +324,6 @@ describe("PR discovery", () => {
       makeDeps({ url: PR_URL, title: "Add OAuth", state: "OPEN" }),
       job.key,
       idleThread,
-      noRefresh,
     );
 
     expect(getJob(db, job.key)).toMatchObject({ state: "done", prUrl: PR_URL });
@@ -348,7 +338,6 @@ describe("PR discovery", () => {
       makeDeps({ url: PR_URL, title: "Add OAuth", state: "MERGED" }, notified),
       job.key,
       idleThread,
-      noRefresh,
     );
 
     expect(getJob(db, job.key)).toMatchObject({ state: "merged", prUrl: PR_URL });
@@ -428,7 +417,6 @@ describe("awaiting_push approval", () => {
         worktreePath,
         error: null,
       }),
-      noRefresh,
     );
 
     expect(getJob(db, job.key)?.state).toBe("awaiting_push");
@@ -444,7 +432,6 @@ describe("awaiting_push approval", () => {
         worktreePath,
         error: null,
       }),
-      noRefresh,
     );
 
     expect(getJob(db, job.key)?.state).toBe("awaiting_push");
@@ -458,7 +445,7 @@ describe("awaiting_push approval", () => {
     execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
     writeFileSync(join(worktreePath, "file.txt"), "uncommitted\n");
 
-    await applyThread(makeDeps(), job.key, makeThread({ ...idleThread, worktreePath }), noRefresh);
+    await applyThread(makeDeps(), job.key, makeThread({ ...idleThread, worktreePath }));
 
     expect(getJob(db, job.key)?.state).toBe("awaiting_push");
     expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null });
@@ -474,7 +461,6 @@ describe("awaiting_push approval", () => {
       makeDeps(),
       job.key,
       makeThread({ status: "completed", latestRunId: "run:2", worktreePath, error: null }),
-      noRefresh,
     );
 
     expect(getJob(db, job.key)?.state).toBe("done");
@@ -491,7 +477,7 @@ describe("awaiting_push approval", () => {
 
     execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
 
-    await applyThread(makeDeps(), job.key, makeThread({ ...idleThread, worktreePath }), noRefresh);
+    await applyThread(makeDeps(), job.key, makeThread({ ...idleThread, worktreePath }));
 
     expect(getJob(db, job.key)?.state).toBe("done");
     expect(latestRun(db, job.key)?.result).toEqual({ status: "done" });

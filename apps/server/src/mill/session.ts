@@ -40,7 +40,7 @@ export function launch(
   ctx: MillDeps,
   key: number,
   config: Config,
-  onThreadStarted: () => void,
+  onThreadStarted: () => void = () => {},
 ): void {
   const job = transition(ctx, key, {
     from: ["queued"],

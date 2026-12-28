@@ -3,10 +3,7 @@ import type { Db } from "@openmill/db";
 import type { GitHub } from "../github/client.ts";
 import type { Runner } from "../runner/types.ts";
 import type { MillDeps } from "./context.ts";
-import type { RefreshPr } from "./finish-run.ts";
 import { createLaunchTracker } from "./launches.ts";
-
-export const noRefresh: RefreshPr = async () => undefined;
 
 async function unexpected(): Promise<never> {
   throw new Error("unexpected call");

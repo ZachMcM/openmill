@@ -30,7 +30,7 @@ import type { MillDeps } from "./context.ts";
 import { createFollowupRunner } from "./followups.ts";
 import { adoptPr, applyPrEvents } from "./pr-events.ts";
 import { graphFor, launch } from "./session.ts";
-import { makeMillDeps, makeRunner, noRefresh } from "./test-helpers.ts";
+import { makeMillDeps, makeRunner } from "./test-helpers.ts";
 import { applyThread } from "./threads.ts";
 
 let db: Db;
@@ -511,7 +511,7 @@ describe("adoptJob", () => {
     expect(queued.state).toBe("queued");
     expect(queued.nextRun).toMatchObject({ kind: "followup", startSha: headSha });
 
-    launch(ctx, job.key, DEFAULT_CONFIG, () => {});
+    launch(ctx, job.key, DEFAULT_CONFIG);
     await ctx.launches.drain();
 
     expect(started).toHaveLength(1);
@@ -581,50 +581,30 @@ describe("adoptJob", () => {
     const job = listJobs(db)[0]!;
 
     // A thread reporting the main repo as worktreePath must never overwrite job.worktreePath.
-    await applyThread(ctx, job.key, { ...baseThread, worktreePath: repo }, noRefresh);
+    await applyThread(ctx, job.key, { ...baseThread, worktreePath: repo });
     expect(getJob(db, job.key)?.worktreePath).toBe(wt);
 
     // Manual turn starts (done -> running) and finishes cleanly (running -> done) with no prior runs.
-    await applyThread(
-      ctx,
-      job.key,
-      { ...baseThread, status: "running", activeRunId: "run:2" },
-      noRefresh,
-    );
+    await applyThread(ctx, job.key, { ...baseThread, status: "running", activeRunId: "run:2" });
     expect(getJob(db, job.key)?.state).toBe("running");
 
-    await applyThread(
-      ctx,
-      job.key,
-      {
-        ...baseThread,
-        status: "completed",
-        activeRunId: null,
-        latestRunId: "run:2",
-      },
-      noRefresh,
-    );
+    await applyThread(ctx, job.key, {
+      ...baseThread,
+      status: "completed",
+      activeRunId: null,
+      latestRunId: "run:2",
+    });
     expect(getJob(db, job.key)?.state).toBe("done");
 
     // Manual turn that errors transitions running -> failed instead of hanging in running.
-    await applyThread(
-      ctx,
-      job.key,
-      { ...baseThread, status: "running", activeRunId: "run:3" },
-      noRefresh,
-    );
-    await applyThread(
-      ctx,
-      job.key,
-      {
-        ...baseThread,
-        status: "failed",
-        activeRunId: null,
-        latestRunId: "run:3",
-        error: "boom",
-      },
-      noRefresh,
-    );
+    await applyThread(ctx, job.key, { ...baseThread, status: "running", activeRunId: "run:3" });
+    await applyThread(ctx, job.key, {
+      ...baseThread,
+      status: "failed",
+      activeRunId: null,
+      latestRunId: "run:3",
+      error: "boom",
+    });
     expect(getJob(db, job.key)?.state).toBe("failed");
   });
 });
