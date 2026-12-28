@@ -182,7 +182,7 @@ async function onRunning(
 
       return;
     case "settled":
-      await finishRun(ctx, job, run ? syncRun(ctx, run, thread) : undefined, thread);
+      await finishRun(ctx, job, run ? syncRun(ctx.db, run, thread) : undefined, thread);
   }
 }
 
@@ -224,7 +224,7 @@ async function completeIfPushed(
     return;
   }
 
-  const updated = thread ? syncRun(ctx, run, thread) : run;
+  const updated = thread ? syncRun(ctx.db, run, thread) : run;
 
   endRun(ctx, updated, { status: "done" });
   await completeFollowup(ctx, job.key, updated);

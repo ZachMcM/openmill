@@ -1,6 +1,5 @@
-import { updateRun, type NewRun, type Run } from "@openmill/db";
+import { updateRun, type Db, type NewRun, type Run } from "@openmill/db";
 import { idleSettlesAt, justWentIdle, type ThreadState } from "../runner/types.ts";
-import type { MillContext } from "./context.ts";
 
 const SETTLE_GRACE_MS = 15_000;
 const REGISTERED_GRACE_MS = 3_000;
@@ -105,13 +104,13 @@ export function statusFields(thread: ThreadState): Pick<NewRun, "statusAt"> {
   return thread.statusUpdatedAt ? { statusAt: thread.statusUpdatedAt } : {};
 }
 
-export function syncRun(ctx: MillContext, run: Run, thread: ThreadState): Run {
+export function syncRun(db: Db, run: Run, thread: ThreadState): Run {
   const fields = {
     ...statusFields(thread),
     ...(thread.latestRunId === null ? {} : { runnerRunId: thread.latestRunId }),
   };
 
-  updateRun(ctx.db, run.id, fields);
+  updateRun(db, run.id, fields);
 
   return { ...run, ...fields };
 }

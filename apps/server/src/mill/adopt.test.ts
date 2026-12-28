@@ -407,7 +407,7 @@ describe("adoptJob", () => {
     );
 
     expect(stacked).toEqual({ id: "child", action: "added", runner: "t3" });
-    expect((await listJobsView(ctx, { repo })).jobs.map((job) => job.id)).toEqual([
+    expect((await listJobsView(ctx.db, { repo })).jobs.map((job) => job.id)).toEqual([
       "feat-wip",
       "child",
     ]);
