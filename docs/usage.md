@@ -285,6 +285,21 @@ still running, it prints the thread link and you stop it in T3 Code.
 `openmill prune` deletes finished jobs and removes the worktrees and branches of closed and
 cancelled jobs when nothing would be lost. See [CLI reference](cli.md#openmill-prune).
 
+## Agent skill
+
+openmill comes with a skill that teaches a coding agent to queue, stack, and manage jobs, so you can
+ask an agent to hand work to openmill. The setup wizard offers to install it. To install it later,
+or pick the directory yourself:
+
+```sh
+openmill skill install                          # choose from the common directories
+openmill skill install --dir ~/.agents/skills   # install without prompting
+openmill skill uninstall
+```
+
+An installed release links the skill to the current version, so `openmill update` updates it too. See
+[CLI reference](./cli.md#openmill-skill-action).
+
 ## Bot reviewers
 
 openmill ignores bot reviewers such as Copilot or CodeRabbit until you add their logins to

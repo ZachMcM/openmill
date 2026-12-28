@@ -244,6 +244,36 @@ anything:
 The change applies to new jobs right away. Unfinished jobs stay on the runner they were added with,
 and the command says how many there are. See [Usage](./usage.md#choosing-a-runner).
 
+## Skill command
+
+### `openmill skill <action>`
+
+Print, install, or remove the skill that teaches coding agents to use openmill.
+
+```sh
+openmill skill show
+openmill skill install [--dir <path>...] [--copy] [--force]
+openmill skill uninstall [--dir <path>...]
+```
+
+`install` creates `<dir>/openmill`. Without `--dir`, it asks you to pick from `~/.agents/skills`,
+`~/.claude/skills`, and `~/.gemini/config/skills`. Without a terminal, `--dir` is required.
+
+By default, `<dir>/openmill` is a symlink into `~/.openmill/current`, so it always matches the
+installed release. With `--copy`, or when no installed release has the skill, openmill copies it
+instead. `openmill update` refreshes a copy unless you edited it.
+
+`uninstall` removes every skill openmill installed, or only the ones in the directories you pass.
+
+Neither command touches an `openmill` skill that openmill didn't create, or a copy you edited. They
+print a warning and exit with code 1.
+
+| Flag           | Description                                                                   |
+| -------------- | ----------------------------------------------------------------------------- |
+| `--dir <path>` | Skills directory to install into or remove from. Repeat it for several        |
+| `--copy`       | Copy the skill instead of linking it (`install` only)                         |
+| `--force`      | Delete whatever is at `<dir>/openmill` and install the skill (`install` only) |
+
 ## Server and lifecycle commands
 
 ### `openmill server status`
@@ -257,10 +287,10 @@ them back up when the server starts again.
 
 ### `openmill install`
 
-Run the setup wizard to configure the runner, concurrency, workflow prompts, and the macOS
-`Openmill.app` helper. It requires Node, `git`, and `gh`. If the runner or Rex agent isn't usable,
-the wizard asks what to do. With `--yes`, without a terminal, or when setup is already complete, it
-warns and finishes with exit code 0.
+Run the setup wizard to configure the runner, concurrency, workflow prompts, the optional [agent
+skill](#openmill-skill-action), and the macOS `Openmill.app` helper. It requires Node, `git`, and
+`gh`. If the runner or Rex agent isn't usable, the wizard asks what to do. With `--yes`, without a
+terminal, or when setup is already complete, it warns and finishes with exit code 0.
 
 | Flag            | Description                                              |
 | --------------- | -------------------------------------------------------- |
@@ -289,7 +319,8 @@ Download and install a release through `install.sh`.
 
 ### `openmill uninstall`
 
-Stop the server and remove installed versions, CLI symlinks, and `Openmill.app`.
+Stop the server and remove installed versions, CLI symlinks, installed agent skills, and
+`Openmill.app`. It keeps a copied skill you edited.
 
 | Flag        | Description                                                    |
 | ----------- | -------------------------------------------------------------- |

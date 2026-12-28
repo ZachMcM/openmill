@@ -25,8 +25,8 @@ together. Package exports:
   `ApiClientError`.
 - `@openmill/server/config`: config persistence.
 
-`apps/cli/src/index.ts` only registers commands. Each command lives in `src/commands/`, and shared
-helpers live in `src/lib/`.
+`apps/cli/src/program.ts` only registers commands, and `index.ts` runs them. Each command lives in
+`src/commands/`, and shared helpers live in `src/lib/`.
 
 ## Commands
 
@@ -39,6 +39,8 @@ Use `pnpm` across the workspace.
 - `pnpm --filter <name> <script>` targets a single package.
 - `OPENMILL_HOME=$(mktemp -d) node apps/cli/src/index.ts <cmd>` runs the CLI from source without
   touching `~/.openmill`.
+
+Review `skills/openmill/SKILL.md` when queueing, dependency, or lifecycle commands change.
 
 ## Architecture notes
 

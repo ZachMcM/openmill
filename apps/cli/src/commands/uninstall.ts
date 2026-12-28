@@ -6,6 +6,7 @@ import { resolvePaths, type Paths } from "@openmill/core";
 import { Command } from "commander";
 import pc from "picocolors";
 import { localClient, serverStatus, stopServer } from "../lib/connect.ts";
+import { uninstallSkills } from "../lib/skill.ts";
 import { answer, handleCancel, step } from "../lib/ui.ts";
 import { isInside } from "../lib/versions.ts";
 
@@ -42,6 +43,14 @@ async function uninstall(options: UninstallOptions): Promise<void> {
 
       await stopServer(client);
     });
+
+    for (const { path, result } of await uninstallSkills(paths)) {
+      if (result === "removed") {
+        p.log.info(`Removed the openmill skill from ${path}`);
+      } else if (result === "unmanaged") {
+        p.log.warn(`Kept ${path} because you changed it`);
+      }
+    }
 
     await rm(paths.notifierApp, { recursive: true, force: true });
     await rm(paths.notifierAppHash, { force: true });
