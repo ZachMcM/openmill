@@ -69,7 +69,8 @@ On first install, `openmill install` runs an interactive wizard that configures:
 2. Maximum concurrent jobs (`concurrency`).
 3. Workflow prompts: keep the built-in `feature` and `followup` prompts or customize them in your
    editor.
-4. On macOS, compilation and local ad-hoc signing of `~/.openmill/Openmill.app` for native desktop
+4. The [agent skill](./usage.md#agent-skill): which skill directories to install it in, if any.
+5. On macOS, compilation and local ad-hoc signing of `~/.openmill/Openmill.app` for native desktop
    notifications.
 
 The wizard writes `setupComplete: true` to `~/.openmill/config.json` alongside
@@ -138,8 +139,8 @@ openmill update --force
 
 `openmill update` fetches `install.sh` from GitHub Releases and runs it with the flags you passed.
 It keeps your `config.json`, skips the setup wizard when `setupComplete` is `true`, refreshes
-`Openmill.app` when its sources change, and stops a running server from an older version so the next
-command starts the new one.
+installed copies of the agent skill and `Openmill.app` when their sources change, and stops a
+running server from an older version so the next command starts the new one.
 
 With `--prerelease`, openmill picks the highest semver tag across both stable releases and
 `-rc.<n>` prereleases.
@@ -155,10 +156,10 @@ openmill uninstall --purge
 openmill uninstall --purge --yes
 ```
 
-`openmill uninstall` stops the background server and removes installed versions, CLI symlinks, and
-`~/.openmill/Openmill.app`. It leaves your config and database under `~/.openmill` alone unless you
-pass `--purge`. `--purge` asks before deleting `~/.openmill`. Add `--yes` to skip the prompt
-(required when stdin isn't a terminal).
+`openmill uninstall` stops the background server and removes installed versions, CLI symlinks,
+installed agent skills, and `~/.openmill/Openmill.app`. It leaves your config and database under
+`~/.openmill` alone unless you pass `--purge`. `--purge` asks before deleting `~/.openmill`. Add
+`--yes` to skip the prompt (required when stdin isn't a terminal).
 
 Next: [Usage](./usage.md), [CLI reference](./cli.md), [How it works](./how-it-works.md), or
 [Configuration](./configuration.md).

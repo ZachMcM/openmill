@@ -14,6 +14,7 @@ export interface Paths {
   log: string;
   worktreesDir: string;
   rexSession: string;
+  installedSkills: string;
 }
 
 export function resolvePaths(home?: string): Paths {
@@ -31,6 +32,7 @@ export function resolvePaths(home?: string): Paths {
     log: join(root, "server.log"),
     worktreesDir: join(root, "worktrees"),
     rexSession: join(root, "rex-session"),
+    installedSkills: join(root, "installed-skills.json"),
   };
 }
 

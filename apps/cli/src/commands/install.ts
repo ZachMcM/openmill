@@ -34,6 +34,7 @@ import {
   verifyAgent,
   verifyRunner,
 } from "../lib/runners.ts";
+import { installSkill, refreshCopiedSkills, selectSkillDirs } from "../lib/skill.ts";
 import { hasCommand, run } from "../lib/system.ts";
 import { answer, handleCancel, step } from "../lib/ui.ts";
 import { meetsNodeVersion, MIN_NODE_MAJOR } from "../lib/versions.ts";
@@ -109,8 +110,13 @@ async function promptRunner(
   };
 }
 
-// Returns what the user still has to install.
-async function promptConfig(path: string, current: Config): Promise<string | undefined> {
+interface WizardResult {
+  // What the user still has to install.
+  reminder: string | undefined;
+  skillDirs: string[];
+}
+
+async function promptConfig(path: string, current: Config): Promise<WizardResult> {
   const { choice, reminder } = await promptRunner(current);
   const concurrency = answer(
     await p.text({
@@ -174,6 +180,10 @@ async function promptConfig(path: string, current: Config): Promise<string | und
     }
   }
 
+  const skillDirs = await selectSkillDirs(
+    "Install the openmill agent skill? Pick where, or deselect all to skip.",
+  );
+
   await writeSetupFields(path, choice);
   await writeConfigValue(path, "concurrency", Number(concurrency));
 
@@ -189,7 +199,25 @@ async function promptConfig(path: string, current: Config): Promise<string | und
     p.log.info("Reset global prompt overrides to defaults.");
   }
 
-  return reminder;
+  return { reminder, skillDirs };
+}
+
+async function setUpSkills(paths: Paths, dirs: string[]): Promise<void> {
+  for (const path of await refreshCopiedSkills(paths)) {
+    p.log.info(`Updated the openmill skill in ${path}`);
+  }
+
+  for (const dir of dirs) {
+    const { path, result } = await installSkill(paths, dir);
+
+    if (result === "unmanaged") {
+      p.log.warn(
+        `Skipped ${path}, which openmill didn't create or you edited. Run ${pc.bold("openmill skill install --force")} to replace it.`,
+      );
+    } else {
+      p.log.success(`Installed the openmill skill in ${path}`);
+    }
+  }
 }
 
 async function setUpMacosNotifier(paths: Paths): Promise<void> {
@@ -270,13 +298,15 @@ async function install(options: InstallOptions): Promise<void> {
       Boolean(process.stdin.isTTY);
 
     let reminder: string | undefined;
+    let skillDirs: string[] = [];
 
     if (wizard) {
-      reminder = await promptConfig(paths.config, config);
+      ({ reminder, skillDirs } = await promptConfig(paths.config, config));
     } else {
       await checkConfigured(config);
     }
 
+    await setUpSkills(paths, skillDirs);
     await setUpMacosNotifier(paths);
     await stopStaleServer(wizard);
     await writeSetupFields(paths.config, { setupComplete: true });
