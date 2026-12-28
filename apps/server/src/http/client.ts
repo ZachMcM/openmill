@@ -158,7 +158,7 @@ export function createClient(socketPath: string) {
     },
     config: {
       get: (repo?: string) => unwrap(api.config.$get({ query: { repo } })),
-      set: (key: string, value: string, repo?: string) =>
+      set: (key: string, value: string | null, repo?: string) =>
         unwrap(api.config[":key"].$put({ param: { key }, query: { repo }, json: { value } })),
       unset: (key: string, repo?: string) =>
         unwrap(api.config[":key"].$delete({ param: { key }, query: { repo } })),

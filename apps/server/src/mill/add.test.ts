@@ -16,7 +16,6 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ApiError } from "../http/validate.ts";
 import { addBatch, addJob } from "./add.ts";
-import { resolveRunnerSettings } from "./runner-settings.ts";
 import { makeMillDeps, makeRunner } from "./test-helpers.ts";
 
 let db: Db;
@@ -69,94 +68,6 @@ function depEdgesById(): Array<[string, string]> {
     ])
     .toSorted(([a1, b1], [a2, b2]) => a1.localeCompare(a2) || b1.localeCompare(b2));
 }
-
-describe("resolveRunnerSettings", () => {
-  const none = { agent: null, model: null, effort: null };
-  const config = { ...DEFAULT_CONFIG, agent: "claude" as const };
-
-  it.each([
-    [{}, true],
-    [{ agent: "my-claude", model: "anthropic/opus" }, true],
-    [{ agent: "claudeAgent", model: "opus", effort: "high" }, true],
-    [{ agent: "claudeAgent" }, false],
-    [{ effort: "high" }, false],
-  ])("on T3 Code, accepts %o: %s", (overrides, ok) => {
-    const settings = { runner: "t3" as const, ...none, ...overrides };
-
-    expect(resolveRunnerSettings(config, settings)).toMatchObject(
-      ok ? { ok, value: settings } : { ok },
-    );
-  });
-
-  it.each([
-    [{}, "claude"],
-    [{ agent: "codex" }, "codex"],
-    [{ model: "opus" }, "claude"],
-    [{ effort: "high" }, "claude"],
-  ])("on Rex, runs %o with %s", (overrides, agent) => {
-    const settings = { runner: "rex" as const, ...none, ...overrides };
-
-    expect(resolveRunnerSettings(config, settings)).toEqual({
-      ok: true,
-      value: { ...settings, agent },
-    });
-  });
-
-  it("on Rex, names the supported agents when it rejects one", () => {
-    expect(resolveRunnerSettings(config, { runner: "rex", ...none, agent: "claudeAgent" })).toEqual(
-      { ok: false, error: expect.stringMatching(/"claudeAgent".*claude, codex/) },
-    );
-  });
-
-  const rexOpus = { ...config, runner: "rex" as const, model: "opus", effort: "high" };
-  const t3Opus = { ...rexOpus, runner: "t3" as const };
-
-  it.each([
-    ["the default agent", rexOpus, { runner: "rex" }, ["claude", "opus", "high"]],
-    ["an explicit model", rexOpus, { runner: "rex", model: "haiku" }, ["claude", "haiku", "high"]],
-    ["another agent", rexOpus, { runner: "rex", agent: "codex" }, ["codex", null, null]],
-    ["Rex on a T3 Code default", t3Opus, { runner: "rex" }, ["claude", null, null]],
-    ["T3 Code on a Rex default", rexOpus, { runner: "t3" }, [null, null, null]],
-    ["T3 Code with the default agent", t3Opus, { runner: "t3" }, ["claude", "opus", "high"]],
-    [
-      "T3 Code with an explicit model",
-      { ...t3Opus, model: undefined },
-      { runner: "t3", model: "anthropic/haiku", effort: "low" },
-      ["claude", "anthropic/haiku", "low"],
-    ],
-    [
-      "T3 Code with a custom default agent",
-      { ...t3Opus, agent: "my-claude" },
-      { runner: "t3" },
-      ["my-claude", "opus", "high"],
-    ],
-    [
-      "T3 Code without an agent",
-      { ...t3Opus, agent: undefined },
-      { runner: "t3" },
-      [null, "opus", null],
-    ],
-    [
-      "T3 Code without a model",
-      { ...t3Opus, model: undefined },
-      { runner: "t3" },
-      [null, null, null],
-    ],
-    [
-      "T3 Code with another agent",
-      t3Opus,
-      { runner: "t3", agent: "claudeAgent" },
-      ["claudeAgent", "opus", "high"],
-    ],
-  ] as const)("applies the configured model and effort to %s", (_name, defaults, job, expected) => {
-    const [agent, model, effort] = expected;
-
-    expect(resolveRunnerSettings(defaults, { ...none, ...job })).toEqual({
-      ok: true,
-      value: { runner: job.runner, agent, model, effort },
-    });
-  });
-});
 
 describe("addBatch", () => {
   it("queues a stacked DAG regardless of job order and schedules once", async () => {
@@ -427,7 +338,7 @@ describe("addBatch", () => {
         },
         DEFAULT_CONFIG,
       ),
-    ).rejects.toThrow(/--agent requires --model/);
+    ).rejects.toThrow(/bad-opts.*needs a model/);
 
     expect(listJobs(db).map((job) => job.id)).toEqual(["running-1", "running-2"]);
 
@@ -607,9 +518,9 @@ describe("addBatch", () => {
     });
     await expect(
       addJob(ctx, promptReq(repo, { id: "job", force: true, agent: "codex" }), t3Claude),
-    ).rejects.toThrow(/--agent requires --model/);
+    ).rejects.toThrow(/needs a model to use the agent "codex"/);
 
-    await addJob(ctx, promptReq(repo, { id: "job", force: true }), t3Claude);
+    await addJob(ctx, promptReq(repo, { id: "job", force: true, agent: null }), t3Claude);
     expect(stored()).toMatchObject({
       runner: "t3",
       agent: null,
@@ -677,6 +588,61 @@ describe("addBatch", () => {
         ],
       ]),
     );
+  });
+
+  it("applies batch defaults between the repo's config and each job", async () => {
+    const repo = createRepo();
+    const ctx = makeMillDeps({ db });
+    const config: Config = {
+      ...DEFAULT_CONFIG,
+      model: "global",
+      repos: { [repo]: { runner: "rex", agent: "claude", model: "opus", effort: "high" } },
+    };
+
+    await addBatch(
+      ctx,
+      {
+        defaults: [{ agent: "claude", model: "sonnet" }, { effort: "low" }],
+        jobs: [
+          promptReq(repo, { id: "inherits" }),
+          promptReq(repo, { id: "same-runner", runner: "rex" }),
+          promptReq(repo, { id: "other-agent", agent: "codex" }),
+          promptReq(repo, { id: "other-runner", runner: "t3", model: "gpt" }),
+          promptReq(repo, { id: "cleared", model: null }),
+        ],
+      },
+      config,
+    );
+
+    const settings = listJobs(db).map((job) => [
+      job.id,
+      [job.runner, job.agent, job.model, job.effort],
+    ]);
+
+    expect(Object.fromEntries(settings)).toEqual({
+      inherits: ["rex", "claude", "sonnet", "low"],
+      "same-runner": ["rex", "claude", "sonnet", "low"],
+      "other-agent": ["rex", "codex", null, null],
+      "other-runner": ["t3", null, "gpt", null],
+      cleared: ["rex", "claude", null, "low"],
+    });
+  });
+
+  it("doesn't fill a queued job's cleared settings from the config when it's added again", async () => {
+    const repo = createRepo();
+    const ctx = makeMillDeps({ db });
+    const config: Config = {
+      ...DEFAULT_CONFIG,
+      runner: "rex",
+      agent: "claude",
+      model: "opus",
+      effort: "high",
+    };
+
+    await addJob(ctx, promptReq(repo, { id: "job", model: null }), config);
+    await addJob(ctx, promptReq(repo, { id: "job" }), config);
+
+    expect(listJobs(db)).toMatchObject([{ agent: "claude", model: null, effort: "high" }]);
   });
 
   it("drops saved settings that belong to the runner or agent a queued job leaves", async () => {

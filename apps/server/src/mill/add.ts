@@ -15,6 +15,8 @@ import {
   type AddRequest,
   type AddResult,
   type Config,
+  type ExecutionOverrides,
+  type ExecutionSettings,
   type JobState,
   type ResolvedRepoConfig,
 } from "@openmill/core";
@@ -38,7 +40,7 @@ import {
   targetRef,
 } from "./job-id.ts";
 import { assertReleased, releaseSessions, type Requeue } from "./release.ts";
-import { resolveRunnerSettings, type RunnerSettings } from "./runner-settings.ts";
+import { resolveRunnerSettings } from "./runner-settings.ts";
 import { repoGraph } from "./session.ts";
 
 type JobErrorFormatter = (index: number, id: string | undefined, message: string) => string;
@@ -58,7 +60,7 @@ interface PlannedJob {
   action: AddAction;
   job: Job | undefined;
   request: AddRequest;
-  settings: RunnerSettings;
+  settings: ExecutionSettings;
   dependsOn: string[];
 }
 
@@ -99,7 +101,7 @@ export async function addBatch(
 
 async function addJobs(
   ctx: MillDeps,
-  { jobs: requests, rexBlock }: AddBatchRequest,
+  { jobs: requests, defaults = [], rexBlock }: AddBatchRequest,
   formatError: JobErrorFormatter,
   config: Config,
 ): Promise<AddBatchJobResult[]> {
@@ -124,6 +126,7 @@ async function addJobs(
         branchIdsByRepo.get(repoPath) ?? [],
         formatError,
         resolveRepoConfig(config, repoPath),
+        defaults,
       ),
     );
   const initial = planAll(db);
@@ -335,6 +338,7 @@ function planRepoBatch(
   branchIds: readonly string[],
   formatError: JobErrorFormatter,
   config: ResolvedRepoConfig,
+  defaults: readonly ExecutionOverrides[],
 ): RepoBatchPlan {
   const existing = jobsById(tx, repoPath);
   const explicitIds = new Set<string>();
@@ -420,8 +424,9 @@ function planRepoBatch(
       );
     }
 
-    const kept = action === "updated" ? job : undefined;
-    const settings = resolveRunnerSettings(config, requestedSettings(item.request, kept, config));
+    // A queued job keeps the settings it was added with, even if the config has changed since.
+    const base = action === "updated" && job ? job : config;
+    const settings = resolveRunnerSettings(ctx.runners, base, [...defaults, item.request]);
 
     if (!settings.ok) {
       throw new ApiError(400, formatError(item.index, id, settings.error));
@@ -451,26 +456,6 @@ function planRepoBatch(
   }
 
   return { repoPath, existing, plans };
-}
-
-// A saved agent only carries over to the same runner, and a saved model and effort only to the
-// same agent.
-function requestedSettings(
-  request: AddRequest,
-  kept: Job | undefined,
-  config: ResolvedRepoConfig,
-): RunnerSettings {
-  const runner = request.runner ?? kept?.runner ?? config.runner;
-  const saved = kept?.runner === runner ? kept : undefined;
-  const agent = request.agent ?? saved?.agent ?? null;
-  const sameAgent = !saved?.agent || saved.agent === agent;
-
-  return {
-    runner,
-    agent,
-    model: request.model ?? (sameAgent ? saved?.model : null) ?? null,
-    effort: request.effort ?? (sameAgent ? saved?.effort : null) ?? null,
-  };
 }
 
 function jobFields(request: AddRequest) {

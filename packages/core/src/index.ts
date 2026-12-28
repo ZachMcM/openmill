@@ -3,6 +3,7 @@ export * from "./api.ts";
 export * from "./batch.ts";
 export * from "./config.ts";
 export * from "./conflict.ts";
+export * from "./execution.ts";
 export * from "./followups.ts";
 export * from "./graph.ts";
 export * from "./job-filter.ts";

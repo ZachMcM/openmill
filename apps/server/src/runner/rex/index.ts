@@ -10,6 +10,7 @@ import {
   launchAgent,
   requireAgent,
   resumeAgent,
+  validateRexSettings,
 } from "./agents.ts";
 import { findAntigravityConversation, isTrustedByAntigravity } from "./antigravity.ts";
 import { createRex, isNotFound, requireRex } from "./cli.ts";
@@ -273,6 +274,7 @@ export function createRexRunner(
   return {
     displayName: RUNNER_LABELS.rex,
     callerSessionId: tabs.callerSessionId,
+    validateSettings: validateRexSettings,
 
     async ready(name) {
       try {

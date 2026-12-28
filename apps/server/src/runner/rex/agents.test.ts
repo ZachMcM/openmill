@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { launchAgent, requireAgent, resumeAgent } from "./agents.ts";
+import { launchAgent, requireAgent, resumeAgent, validateRexSettings } from "./agents.ts";
 
 const input = {
   prompt: 'fix `$HOME` and "quotes"\nthen stop',
@@ -7,6 +7,20 @@ const input = {
   gitDir: "/src/my app/.git/worktrees/login",
   gitCommonDir: "/src/my app/.git",
 };
+
+describe("validateRexSettings", () => {
+  const settings = { runner: "rex" as const, agent: "claude", model: null, effort: null };
+
+  it("needs a known agent and leaves model and effort optional", () => {
+    expect(validateRexSettings(settings)).toBeUndefined();
+    expect(validateRexSettings({ ...settings, model: "opus" })).toBeUndefined();
+    expect(validateRexSettings({ ...settings, effort: "high" })).toBeUndefined();
+    expect(validateRexSettings({ ...settings, agent: null })).toMatch(/pass --agent/);
+    expect(validateRexSettings({ ...settings, agent: "claudeAgent" })).toMatch(
+      /"claudeAgent".*claude, codex/,
+    );
+  });
+});
 
 describe("launchAgent", () => {
   it("starts claude in auto mode with a session ID it can resume", () => {

@@ -98,6 +98,22 @@ describe("config", () => {
     expect(invalid.repos).toEqual({ "/work/app": {} });
   });
 
+  it("reads null as a cleared agent, model, or effort and drops it for other keys", () => {
+    const config = resolveConfig({
+      agent: "claude",
+      model: "opus",
+      effort: null,
+      concurrency: null,
+      repos: { "/work/app": { model: null, runner: null, base: null } },
+    });
+
+    expect(config).toMatchObject({ effort: null, concurrency: DEFAULT_CONFIG.concurrency });
+    expect(config.repos).toEqual({ "/work/app": { model: null } });
+    expect(resolveRepoConfig(config, "/work/app")).toMatchObject({ agent: "claude", model: null });
+    expect(parseConfigValue("concurrency", null).ok).toBe(false);
+    expect(parseRepoConfigValue("runner", null).ok).toBe(false);
+  });
+
   it("merges repo overrides over global defaults", () => {
     const config = resolveConfig({
       concurrency: 4,
@@ -125,11 +141,17 @@ describe("config", () => {
     });
 
     expect(resolveRepoConfig(config, "/work/app")).toMatchObject({
-      ...global,
+      runner: "rex",
       agent: "codex",
       model: "gpt",
+      effort: null,
     });
-    expect(resolveRepoConfig(config, "/work/t3")).toMatchObject({ ...global, runner: "t3" });
+    expect(resolveRepoConfig(config, "/work/t3")).toMatchObject({
+      runner: "t3",
+      agent: null,
+      model: null,
+      effort: null,
+    });
     expect(resolveRepoConfig(config, "/work/other")).toMatchObject(global);
   });
 

@@ -1,0 +1,52 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { readConfig, writeRepoConfigValue, writeSetupFields } from "./config-store.ts";
+
+let dir: string;
+let path: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "openmill-config-"));
+  path = join(dir, "config.json");
+});
+
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+function save(config: unknown): void {
+  writeFileSync(path, JSON.stringify(config));
+}
+
+function stored(): Record<string, unknown> {
+  return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+}
+
+it("keeps null through a write and read, and removes it when unset", async () => {
+  save({ model: "opus" });
+
+  await writeRepoConfigValue(path, "/work/app", "model", null);
+  expect(stored().repos).toEqual({ "/work/app": { model: null } });
+  expect((await readConfig(path)).repos).toEqual({ "/work/app": { model: null } });
+
+  await writeRepoConfigValue(path, "/work/app", "model", undefined);
+  expect(stored()).not.toHaveProperty("repos");
+});
+
+it("removes settings that belong to a replaced runner or agent", async () => {
+  const rex = { runner: "rex", agent: "claude", model: "opus", effort: "high" };
+
+  save(rex);
+  await writeSetupFields(path, { runner: "rex", agent: "claude" });
+  await writeSetupFields(path, { setupComplete: true });
+  expect(stored()).toMatchObject(rex);
+
+  await writeSetupFields(path, { runner: "rex", agent: "codex" });
+  expect(stored()).toMatchObject({ runner: "rex", agent: "codex" });
+  expect(stored()).not.toHaveProperty("model");
+  expect(stored()).not.toHaveProperty("effort");
+
+  await writeSetupFields(path, { runner: "t3" });
+  expect(stored()).toMatchObject({ runner: "t3" });
+  expect(stored()).not.toHaveProperty("agent");
+});

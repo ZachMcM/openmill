@@ -1,3 +1,4 @@
+import { resolveExecution, type ExecutionSettings } from "./execution.ts";
 import { DEFAULT_PROMPTS, PROMPT_KINDS, type PromptKind } from "./prompts.ts";
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
@@ -23,11 +24,12 @@ export const AGENT_LABELS: Record<AgentName, string> = {
 
 export type PromptOverrides = Partial<Record<PromptKind, string>>;
 
+// A null agent, model, or effort clears the inherited one.
 export interface RepoConfig {
   runner?: RunnerName;
-  agent?: string;
-  model?: string;
-  effort?: string;
+  agent?: string | null;
+  model?: string | null;
+  effort?: string | null;
   base?: string;
   rex_worktree_setup?: string;
   concurrency?: number;
@@ -42,9 +44,9 @@ export interface Config {
   setupComplete?: boolean;
   runner: RunnerName;
   // One of AGENTS, or on T3 Code any provider instance ID.
-  agent?: string;
-  model?: string;
-  effort?: string;
+  agent?: string | null;
+  model?: string | null;
+  effort?: string | null;
   concurrency: number;
   notify_desktop: boolean;
   trusted_bots: string[];
@@ -85,6 +87,11 @@ export const REPO_CONFIG_KEYS = [
 
 export type RepoConfigKey = (typeof REPO_CONFIG_KEYS)[number];
 
+// Keys that accept null, which means the runner's or agent's own default.
+export const CLEARABLE_KEYS = ["agent", "model", "effort"] as const;
+
+export type ClearableKey = (typeof CLEARABLE_KEYS)[number];
+
 // Keys with no global value to fall back to.
 export const REPO_ONLY_KEYS = ["base", "rex_worktree_setup"] as const;
 
@@ -116,6 +123,10 @@ export function isConfigKey(key: string): key is ConfigKey {
 
 export function isRepoOnlyKey(key: string): key is RepoOnlyKey {
   return (REPO_ONLY_KEYS as readonly string[]).includes(key);
+}
+
+export function isClearableKey(key: string): key is ClearableKey {
+  return (CLEARABLE_KEYS as readonly string[]).includes(key);
 }
 
 export function unknownConfigKey(key: string): string {
@@ -158,7 +169,20 @@ export const parseModel = parseNonEmpty("model");
 export const parseEffort = parseNonEmpty("effort");
 export const parseAgent = parseNonEmpty("agent");
 
-export function parseConfigValue(key: ConfigKey, value: string): ParsedValue<Config[ConfigKey]> {
+function parseNull(key: ConfigKey | RepoConfigKey): ParsedValue<null> {
+  return isClearableKey(key)
+    ? { ok: true, value: null }
+    : { ok: false, error: `${key} can't be null` };
+}
+
+export function parseConfigValue(
+  key: ConfigKey,
+  value: string | null,
+): ParsedValue<Config[ConfigKey]> {
+  if (value === null) {
+    return parseNull(key);
+  }
+
   switch (key) {
     case "agent":
       return parseAgent(value);
@@ -190,8 +214,12 @@ export function parseConfigValue(key: ConfigKey, value: string): ParsedValue<Con
 
 export function parseRepoConfigValue(
   key: RepoConfigKey,
-  value: string,
+  value: string | null,
 ): ParsedValue<RepoConfig[RepoConfigKey]> {
+  if (value === null) {
+    return parseNull(key);
+  }
+
   switch (key) {
     case "base":
     case "rex_worktree_setup":
@@ -210,18 +238,18 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 function parseFields<K extends string>(
   stored: Record<string, unknown>,
   keys: readonly K[],
-  parse: (key: K, value: string) => ParsedValue<unknown>,
+  parse: (key: K, value: string | null) => ParsedValue<unknown>,
 ): Partial<Record<K, unknown>> {
   const fields: Partial<Record<K, unknown>> = {};
 
   for (const key of keys) {
     const raw = stored[key];
 
-    if (raw === undefined || raw === null) {
+    if (raw === undefined) {
       continue;
     }
 
-    const parsed = parse(key, String(raw));
+    const parsed = parse(key, raw === null ? null : String(raw));
 
     if (parsed.ok && parsed.value !== undefined) {
       fields[key] = parsed.value;
@@ -288,28 +316,20 @@ export function resolveConfig(stored: unknown): Config {
   return config;
 }
 
-export type ResolvedRepoConfig = Omit<Config, "repos"> & Pick<RepoConfig, RepoOnlyKey>;
+export type ResolvedRepoConfig = Omit<Config, "repos" | keyof ExecutionSettings> &
+  ExecutionSettings &
+  Pick<RepoConfig, RepoOnlyKey>;
 
 export function resolveRepoConfig(config: Config, repoPath: string): ResolvedRepoConfig {
   const { repos, ...global } = config;
   const { prompts, ...overrides } = repos?.[repoPath] ?? {};
 
-  return { ...global, ...overrides, prompts: { ...global.prompts, ...prompts } };
-}
-
-// A configured model and effort are meant for the configured runner and agent, so a job that picks
-// another one doesn't get them.
-export function modelDefaults(
-  config: Pick<Config, "runner" | "agent" | "model" | "effort">,
-  runner: RunnerName,
-  agent?: string | null,
-): { model?: string; effort?: string } {
-  const otherAgent =
-    runner === "rex" && agent && config.agent !== undefined && agent !== config.agent;
-
-  return runner !== config.runner || otherAgent
-    ? {}
-    : { model: config.model, effort: config.effort };
+  return {
+    ...global,
+    ...overrides,
+    ...resolveExecution(global, overrides),
+    prompts: { ...global.prompts, ...prompts },
+  };
 }
 
 export type PromptSource = "default" | "global" | "repo";
@@ -335,6 +355,7 @@ export function resolvePrompt(
 
 const positiveInteger = { type: "integer", minimum: 1 } as const;
 const nonEmptyString = { type: "string", minLength: 1 } as const;
+const clearableString = { type: ["string", "null"], minLength: 1 } as const;
 const pushMode = { enum: PUSH_MODES } as const;
 
 const promptsSchema = {
@@ -350,16 +371,19 @@ const promptsSchema = {
 const overridableProperties = {
   runner: { enum: RUNNERS, description: "Where new jobs run." },
   agent: {
-    ...nonEmptyString,
+    ...clearableString,
     examples: AGENTS,
     description:
-      "Default agent for new jobs. Rex takes only the listed names. T3 Code also takes a provider instance ID, and only uses the agent for jobs with a model.",
+      "Default agent for new jobs, or null for the runner's default. Rex takes only the listed names. T3 Code also takes a provider instance ID, and needs a model with it.",
   },
-  model: { ...nonEmptyString, description: "Default model for new jobs." },
+  model: {
+    ...clearableString,
+    description: "Default model for new jobs, or null for the runner's or agent's default.",
+  },
   effort: {
-    ...nonEmptyString,
+    ...clearableString,
     description:
-      "Default effort for new jobs. T3 Code only uses it for jobs with an agent and a model.",
+      "Default effort for new jobs, or null for the model's default. T3 Code needs an agent and a model with it.",
   },
   concurrency: { ...positiveInteger, description: "Jobs that can run at once." },
   trusted_bots: {

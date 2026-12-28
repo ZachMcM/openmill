@@ -46,12 +46,7 @@ export async function adoptJob(
   const requestedId = validateOptionalId(request.id);
   const repoPath = await resolveMainRepo(request.repo);
   const repoConfig = resolveRepoConfig(config, repoPath);
-  const settings = resolveRunnerSettings(repoConfig, {
-    runner: request.runner ?? repoConfig.runner,
-    agent: request.agent ?? null,
-    model: request.model ?? null,
-    effort: request.effort ?? null,
-  });
+  const settings = resolveRunnerSettings(ctx.runners, repoConfig, [request]);
 
   if (!settings.ok) {
     throw new ApiError(400, settings.error);

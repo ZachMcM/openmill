@@ -41,9 +41,13 @@ function parsedValue<T>(result: ParsedValue<T>): T {
 
 // T3 Code takes any provider instance ID, but Rex can only start the agents it knows.
 function checkAgent(key: string, value: unknown, runner: RunnerName): void {
+  if (key !== "agent" || runner !== "rex" || value === null) {
+    return;
+  }
+
   const agent = String(value);
 
-  if (key === "agent" && runner === "rex" && !isAgent(agent)) {
+  if (!isAgent(agent)) {
     throw new ApiError(400, unsupportedAgent(agent));
   }
 }

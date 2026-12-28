@@ -25,10 +25,10 @@ interface RunnerOptions {
   agent?: AgentName;
 }
 
-function describe({ runner, agent }: Config): string {
+function describe({ runner, agent, model }: Config): string {
   return [
     `${pc.dim("runner:")} ${runner} (${RUNNER_LABELS[runner]})`,
-    `${pc.dim("agent:")}  ${agent ?? "-"}${runner === "rex" ? "" : pc.dim(" (only jobs with a model use this)")}`,
+    `${pc.dim("agent:")}  ${agent ?? "-"}${runner === "t3" && agent && !model ? pc.dim(" (needs a default model)") : ""}`,
   ].join("\n");
 }
 

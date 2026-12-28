@@ -1,6 +1,13 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { isAgent, supportedAgentVersion, unsupportedAgent, type AgentName } from "@openmill/core";
+import {
+  AGENTS,
+  isAgent,
+  supportedAgentVersion,
+  unsupportedAgent,
+  type AgentName,
+  type ExecutionSettings,
+} from "@openmill/core";
 import { exec } from "../../sys/exec.ts";
 
 const CODEX_PROFILE = "openmill";
@@ -28,6 +35,14 @@ export interface ResumeInput extends AgentOptions {
 export interface Launch {
   command: string[];
   agentSessionId?: string;
+}
+
+export function validateRexSettings({ agent }: ExecutionSettings): string | undefined {
+  if (agent === null) {
+    return `no agent for this job; pass --agent <${AGENTS.join("|")}>, or set a default with openmill config set agent`;
+  }
+
+  return isAgent(agent) ? undefined : unsupportedAgent(agent);
 }
 
 export function requireAgent(name: string | null | undefined): AgentName {

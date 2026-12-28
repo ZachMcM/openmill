@@ -7,26 +7,22 @@ import {
   parseAgent,
   RUNNERS,
   validateJobId,
-  type RunnerName,
+  type ExecutionOverrides,
 } from "@openmill/core";
 import { Command, Option } from "commander";
 import pc from "picocolors";
-import { providerOption, withAgent } from "../lib/agent-option.ts";
+import { executionOptions, providerOption } from "../lib/agent-option.ts";
 import { warnUnusableAgents } from "../lib/agent-warnings.ts";
 import { connect } from "../lib/connect.ts";
 import { collectOption, parseDeps, parseOption } from "../lib/target.ts";
 import { spin, state } from "../lib/ui.ts";
 
-interface AdoptOptions {
+interface AdoptOptions extends ExecutionOverrides {
   id?: string;
   deps: string[];
   repo?: string;
   base?: string;
-  runner?: RunnerName;
-  agent?: string;
   provider?: string;
-  model?: string;
-  effort?: string;
 }
 
 export function adoptCommand(): Command {
@@ -50,18 +46,22 @@ export function adoptCommand(): Command {
     )
     .option(
       "--agent <name>",
-      `agent for follow-ups and restacks: ${AGENTS.join(", ")}, or a provider instance ID on T3 Code (needs a model there)`,
+      `agent for follow-ups and restacks: ${AGENTS.join(", ")}, or a provider instance ID on T3 Code (needs a model there); "default" clears the configured one`,
       parseOption(parseAgent),
     )
     .addOption(providerOption())
-    .option("--model <name>", "model for follow-ups and restacks", parseOption(parseModel))
+    .option(
+      "--model <name>",
+      'model for follow-ups and restacks; "default" clears the configured one',
+      parseOption(parseModel),
+    )
     .option(
       "--effort <level>",
-      "effort for follow-ups and restacks (needs an agent and a model on T3 Code)",
+      'effort for follow-ups and restacks (needs an agent and a model on T3 Code); "default" clears the configured one',
       parseOption(parseEffort),
     )
     .action(async (target: string | undefined, flags: AdoptOptions) => {
-      const options = withAgent(flags);
+      const options = executionOptions(flags);
 
       if (target !== undefined) {
         const parsed = parseAdoptTarget(target);

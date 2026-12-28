@@ -11,7 +11,7 @@ import {
 import { ApiClientError, type Client } from "@openmill/server/client";
 import { Command, Option } from "commander";
 import pc from "picocolors";
-import { providerOption, withAgent } from "../../lib/agent-option.ts";
+import { executionOptions, providerOption } from "../../lib/agent-option.ts";
 import { warnUnusableAgents } from "../../lib/agent-warnings.ts";
 import { connect } from "../../lib/connect.ts";
 import {
@@ -129,21 +129,25 @@ export function addCommand(): Command {
     )
     .option(
       "--agent <name>",
-      `agent for this job: ${AGENTS.join(", ")}, or a provider instance ID on T3 Code (needs a model there)`,
+      `agent for this job: ${AGENTS.join(", ")}, or a provider instance ID on T3 Code (needs a model there); "default" clears the configured one`,
       parseOption(parseAgent),
     )
     .addOption(providerOption())
-    .option("--model <name>", "model for this job", parseOption(parseModel))
+    .option(
+      "--model <name>",
+      'model for this job; "default" clears the configured one',
+      parseOption(parseModel),
+    )
     .option(
       "--effort <level>",
-      "effort for this job (needs an agent and a model on T3 Code)",
+      'effort for this job (needs an agent and a model on T3 Code); "default" clears the configured one',
       parseOption(parseEffort),
     )
     .option("--force", "re-queue a job that already started", false)
     .option("--batch <path>", "queue multiple jobs from a JSON file, or - to read stdin")
     .addHelpText("after", BATCH_HELP)
     .action(async (target: string | undefined, flags: AddCommandOptions) => {
-      const options = withAgent(flags);
+      const options = executionOptions(flags);
 
       if (options.batch !== undefined) {
         if (
