@@ -1,5 +1,7 @@
 import { z } from "zod";
-import { isRecord, RUNNERS, type ParsedValue, type RunnerName } from "./config.ts";
+import { executionOverridesSchema } from "./api.ts";
+import { isRecord, type ParsedValue } from "./config.ts";
+import type { ExecutionOverrides } from "./execution.ts";
 import { ancestors, findCycle, stackParent } from "./graph.ts";
 import { parseTarget, validateJobId, type IdSource, type JobTarget } from "./targets.ts";
 
@@ -11,10 +13,7 @@ const nonEmptyTrimmedString = z
 const batchDefaultsShape = {
   repo: nonEmptyTrimmedString.optional(),
   base: nonEmptyTrimmedString.optional(),
-  runner: z.enum(RUNNERS).optional(),
-  agent: nonEmptyTrimmedString.optional(),
-  model: nonEmptyTrimmedString.optional(),
-  effort: nonEmptyTrimmedString.optional(),
+  ...executionOverridesSchema.shape,
   force: z.boolean().optional(),
 };
 
@@ -39,13 +38,9 @@ const batchObjectInputSchema = z.strictObject({
 
 type BatchJobInput = z.infer<typeof batchJobInputSchema>;
 
-export interface BatchDefaults {
+export interface BatchDefaults extends ExecutionOverrides {
   repo?: string;
   base?: string;
-  runner?: RunnerName;
-  agent?: string;
-  model?: string;
-  effort?: string;
   force?: boolean;
 }
 
@@ -54,7 +49,7 @@ export interface ParseBatchOptions {
   resolveRepo?: (repo: string | undefined) => string;
 }
 
-export interface ParsedBatchJob {
+export interface ParsedBatchJob extends ExecutionOverrides {
   index: number;
   id: string | undefined;
   idSource: IdSource;
@@ -63,11 +58,13 @@ export interface ParsedBatchJob {
   interactive: boolean;
   repo: string | undefined;
   base: string | undefined;
-  runner: RunnerName | undefined;
-  agent: string | undefined;
-  model: string | undefined;
-  effort: string | undefined;
   force: boolean;
+}
+
+export interface ParsedBatch {
+  // From lowest to highest precedence, all below each job's own settings.
+  defaults: ExecutionOverrides[];
+  jobs: ParsedBatchJob[];
 }
 
 function formatZodIssues(error: z.ZodError, prefix = ""): string {
@@ -170,10 +167,14 @@ function checkBatchRepoGraph(jobs: readonly ParsedBatchJob[]): ParsedValue<void>
   return { ok: true, value: undefined };
 }
 
+function executionOverrides({ runner, agent, model, effort }: BatchDefaults): ExecutionOverrides {
+  return { runner, agent, model, effort };
+}
+
 export function parseBatchInput(
   raw: unknown,
-  { defaults, resolveRepo }: ParseBatchOptions = {},
-): ParsedValue<ParsedBatchJob[]> {
+  { defaults = {}, resolveRepo }: ParseBatchOptions = {},
+): ParsedValue<ParsedBatch> {
   let topLevel: BatchDefaults;
   let rawJobs: BatchJobInput[];
 
@@ -227,7 +228,7 @@ export function parseBatchInput(
       };
     }
 
-    const rawRepo = job.repo ?? defaults?.repo ?? topLevel.repo;
+    const rawRepo = job.repo ?? defaults.repo ?? topLevel.repo;
     const repo = resolveRepo ? resolveRepo(rawRepo) : rawRepo;
 
     jobs.push({
@@ -238,12 +239,9 @@ export function parseBatchInput(
       dependsOn: parsedDeps.value,
       interactive: job.interactive,
       repo,
-      base: job.base ?? defaults?.base ?? topLevel.base,
-      runner: job.runner ?? defaults?.runner ?? topLevel.runner,
-      agent: job.agent ?? defaults?.agent ?? topLevel.agent,
-      model: job.model ?? defaults?.model ?? topLevel.model,
-      effort: job.effort ?? defaults?.effort ?? topLevel.effort,
-      force: defaults?.force ? true : (job.force ?? topLevel.force ?? false),
+      base: job.base ?? defaults.base ?? topLevel.base,
+      ...executionOverrides(job),
+      force: defaults.force ? true : (job.force ?? topLevel.force ?? false),
     });
   }
 
@@ -257,13 +255,16 @@ export function parseBatchInput(
     }
   }
 
-  return { ok: true, value: jobs };
+  return {
+    ok: true,
+    value: { defaults: [topLevel, defaults].map(executionOverrides), jobs },
+  };
 }
 
 export function parseBatchJson(
   text: string,
   options: ParseBatchOptions = {},
-): ParsedValue<ParsedBatchJob[]> {
+): ParsedValue<ParsedBatch> {
   if (text.trim() === "") {
     return { ok: false, error: "batch input is empty" };
   }

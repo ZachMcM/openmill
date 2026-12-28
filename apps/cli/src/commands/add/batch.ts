@@ -1,11 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import {
-  formatBatchJobError,
-  parseBatchJson,
-  type AddBatchRequest,
-  type AddRequest,
-} from "@openmill/core";
+import { formatBatchJobError, parseBatchJson, type AddBatchRequest } from "@openmill/core";
 import pc from "picocolors";
 import { warnUnusableAgents } from "../../lib/agent-warnings.ts";
 import { connect } from "../../lib/connect.ts";
@@ -61,7 +56,7 @@ async function loadBatchRequest(
     throw new Error(parsed.error);
   }
 
-  const jobs: AddRequest[] = parsed.value.map((job) => {
+  const jobs = parsed.value.jobs.map((job) => {
     let target = job.target;
 
     if (target.kind === "file") {
@@ -90,7 +85,7 @@ async function loadBatchRequest(
     };
   });
 
-  return { jobs, rexBlock: process.env.REX_BLOCK };
+  return { jobs, defaults: parsed.value.defaults, rexBlock: process.env.REX_BLOCK };
 }
 
 export async function addBatchFromInput(source: string, options: AddOptions): Promise<void> {

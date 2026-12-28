@@ -45,7 +45,7 @@ export async function verifyAgent(agent: string): Promise<string> {
   return supportedAgentVersion(agent, result.stdout);
 }
 
-export async function selectAgent(current?: string): Promise<AgentName> {
+export async function selectAgent(current?: string | null): Promise<AgentName> {
   return answer(
     await p.select<AgentName>({
       message: "Which agent should Rex jobs use by default?",

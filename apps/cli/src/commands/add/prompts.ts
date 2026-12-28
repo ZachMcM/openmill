@@ -3,13 +3,13 @@ import * as p from "@clack/prompts";
 import {
   EFFORTS,
   RUNNER_LABELS,
-  modelDefaults,
   parseEffort,
+  resolveExecution,
   validateJobId,
   type IdSource,
   type JobSummary,
-  type ResolvedRepoConfig,
-  type RunnerName,
+  type ExecutionOverrides,
+  type ExecutionSettings,
 } from "@openmill/core";
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
@@ -23,20 +23,16 @@ import {
   type ResetOption,
   type SelectOption,
 } from "../../lib/config-prompts.ts";
-import { resolveTargetInput, type ResolvedTargetInput } from "../../lib/target.ts";
+import { clearableValue, resolveTargetInput, type ResolvedTargetInput } from "../../lib/target.ts";
 import { answer, state } from "../../lib/ui.ts";
 
-export interface AddOptions {
+export interface AddOptions extends ExecutionOverrides {
   id?: string;
   deps: string[];
   prompt?: string;
   interactive: boolean;
   repo?: string;
   base?: string;
-  runner?: RunnerName;
-  agent?: string;
-  model?: string;
-  effort?: string;
   force: boolean;
 }
 
@@ -128,16 +124,16 @@ async function promptBase(): Promise<string | undefined> {
   return base === "" ? undefined : base;
 }
 
-function promptRexAgent(fallback?: string): Promise<string | undefined> {
+function promptRexAgent(fallback: string | null): Promise<string | undefined> {
   return selectValue(
     "Agent",
     AGENT_OPTIONS,
     undefined,
-    fallback === undefined ? undefined : { label: `Default (${agentLabel(fallback)})` },
+    fallback === null ? undefined : { label: `Default (${agentLabel(fallback)})` },
   );
 }
 
-async function promptModel(blank: string, required = false): Promise<string | undefined> {
+async function promptModel(blank: string, required = false): Promise<string | null | undefined> {
   const model = answer(
     await p.text({
       message: "Model",
@@ -146,22 +142,22 @@ async function promptModel(blank: string, required = false): Promise<string | un
     }),
   ).trim();
 
-  return model === "" ? undefined : model;
+  return model === "" ? undefined : clearableValue(model);
 }
 
-async function promptEffort(fallback?: string): Promise<string | undefined> {
+async function promptEffort(fallback: string | null): Promise<string | null | undefined> {
   const effort = await selectValue(
     "Effort",
     EFFORT_OPTIONS,
     undefined,
-    fallback === undefined ? MODEL_DEFAULT : { label: `Default (${fallback})` },
+    fallback === null ? MODEL_DEFAULT : { label: `Default (${fallback})` },
   );
 
   if (effort !== OTHER) {
     return effort;
   }
 
-  return answer(
+  const typed = answer(
     await p.text({
       message: "Effort",
       validate: (input = "") => {
@@ -171,15 +167,14 @@ async function promptEffort(fallback?: string): Promise<string | undefined> {
       },
     }),
   ).trim();
+
+  return clearableValue(typed);
 }
 
-async function promptRunnerOverrides(
-  runner: RunnerName,
-  config: ResolvedRepoConfig,
-): Promise<Partial<AddOptions>> {
-  if (runner === "rex") {
-    const agent = await promptRexAgent(config.agent);
-    const defaults = modelDefaults(config, runner, agent);
+async function promptSettings(base: ExecutionSettings): Promise<ExecutionOverrides> {
+  if (base.runner === "rex") {
+    const agent = await promptRexAgent(base.agent);
+    const defaults = resolveExecution(base, { agent });
 
     return {
       agent,
@@ -188,20 +183,18 @@ async function promptRunnerOverrides(
     };
   }
 
-  const defaults = modelDefaults(config, runner);
   const agent = await promptT3Agent(
     "Agent",
     undefined,
-    config.agent === undefined
-      ? T3_DEFAULT
-      : { label: `Default (${agentLabel(config.agent)})`, hint: "only used with a model" },
+    base.agent === null ? T3_DEFAULT : { label: `Default (${agentLabel(base.agent)})` },
   );
+  const defaults = resolveExecution(base, { agent });
   const model = await promptModel(
     defaults.model ?? "the T3 Code project default",
-    agent !== undefined && defaults.model === undefined,
+    defaults.agent !== null && defaults.model === null,
   );
   const effort =
-    (agent ?? config.agent) !== undefined && (model ?? defaults.model) !== undefined
+    defaults.agent !== null && resolveExecution(defaults, { model }).model !== null
       ? await promptEffort(defaults.effort)
       : undefined;
 
@@ -209,8 +202,7 @@ async function promptRunnerOverrides(
 }
 
 async function promptOverrides(
-  runner: RunnerName,
-  config: ResolvedRepoConfig,
+  settings: ExecutionSettings,
   stacked: boolean,
 ): Promise<Partial<AddOptions>> {
   const override = answer(
@@ -226,7 +218,7 @@ async function promptOverrides(
 
   const base = stacked ? undefined : await promptBase();
 
-  return { base, ...(await promptRunnerOverrides(runner, config)) };
+  return { base, ...(await promptSettings(settings)) };
 }
 
 export async function promptAdd(
@@ -236,7 +228,7 @@ export async function promptAdd(
 ): Promise<{ resolved: ResolvedTargetInput; options: AddOptions }> {
   const { config: global, repo } = await client.config.get(resolve(options.repo ?? process.cwd()));
   const config = repo?.resolved ?? global;
-  const runner = options.runner ?? config.runner;
+  const settings = resolveExecution(config, { runner: options.runner });
   const kind = answer(
     await p.select<TargetKind>({
       message: "What do you want to queue?",
@@ -250,7 +242,7 @@ export async function promptAdd(
         {
           value: "session",
           label: "Interactive session",
-          hint: `worktree + ${RUNNER_LABELS[runner]} thread, no autonomous PR loop`,
+          hint: `worktree + ${RUNNER_LABELS[settings.runner]} thread, no autonomous PR loop`,
         },
       ],
     }),
@@ -290,15 +282,15 @@ export async function promptAdd(
   );
   const merged: AddOptions = {
     ...options,
-    ...(hasOverride ? {} : await promptOverrides(runner, config, deps.length > 0)),
+    ...(hasOverride ? {} : await promptOverrides(settings, deps.length > 0)),
     id,
     deps,
     prompt,
     interactive,
   };
 
-  if (runner === "rex" && !merged.agent && !config.agent) {
-    merged.agent = await promptRexAgent();
+  if (settings.runner === "rex" && resolveExecution(config, merged).agent === null) {
+    merged.agent = await promptRexAgent(null);
   }
 
   return {

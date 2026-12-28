@@ -1,10 +1,9 @@
-import { parseAgent } from "@openmill/core";
+import { parseAgent, type ExecutionOverrides } from "@openmill/core";
 import { Option } from "commander";
-import { parseOption } from "./target.ts";
+import { clearableValue, parseOption } from "./target.ts";
 import { warn } from "./ui.ts";
 
-interface ProviderAlias {
-  agent?: string;
+interface ExecutionFlags extends ExecutionOverrides {
   provider?: string;
 }
 
@@ -14,12 +13,18 @@ export function providerOption(): Option {
     .conflicts("agent");
 }
 
-export function withAgent<T extends ProviderAlias>({ provider, ...options }: T) {
-  if (provider === undefined) {
-    return options;
+// Commander turns a null from an option parser into an empty string, so "default" is read here.
+export function executionOptions<T extends ExecutionFlags>({ provider, ...options }: T) {
+  if (provider !== undefined) {
+    warn("--provider is deprecated, use --agent");
   }
 
-  warn("--provider is deprecated, use --agent");
+  const { agent = provider, model, effort } = options;
 
-  return { ...options, agent: provider };
+  return {
+    ...options,
+    agent: agent && clearableValue(agent),
+    model: model && clearableValue(model),
+    effort: effort && clearableValue(effort),
+  };
 }

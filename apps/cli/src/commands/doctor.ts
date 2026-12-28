@@ -93,7 +93,7 @@ async function checkT3(): Promise<Check[]> {
   return t3.level === "pass" ? [t3, ...(await checkT3Project())] : [t3];
 }
 
-async function checkRex(agent: string | undefined): Promise<Check[]> {
+async function checkRex(agent: string | null | undefined): Promise<Check[]> {
   const rex = await checkTool("rex", () => verifyRunner("rex"));
 
   return [

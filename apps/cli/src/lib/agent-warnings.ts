@@ -8,7 +8,7 @@ interface AgentUse {
 }
 
 interface ConfiguredAgent extends AgentUse {
-  model?: string;
+  model?: string | null;
 }
 
 export async function warnConfiguredAgent({
@@ -22,7 +22,7 @@ export async function warnConfiguredAgent({
 
   if (runner === "t3" && agent && !model) {
     warn(
-      "T3 Code only uses the default agent for jobs with a model; set one with openmill config set model <name>, or pass --model",
+      `T3 Code needs a model to use the default agent "${agent}"; set one with openmill config set model <name>, or run openmill config set agent default`,
     );
   }
 

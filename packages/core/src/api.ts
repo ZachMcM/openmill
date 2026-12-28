@@ -15,6 +15,15 @@ export const jobTargetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("none") }),
 ]);
 
+const clearableSetting = z.string().trim().min(1, "must not be empty").nullable().optional();
+
+export const executionOverridesSchema = z.object({
+  runner: z.enum(RUNNERS).optional(),
+  agent: clearableSetting,
+  model: clearableSetting,
+  effort: clearableSetting,
+});
+
 export const suggestIdSchema = z.object({
   repo: z.string().min(1),
   target: jobTargetSchema,
@@ -26,10 +35,7 @@ const addJobSchema = suggestIdSchema.extend({
   dependsOn: z.array(z.string().min(1)).default([]),
   interactive: z.boolean().default(false),
   base: z.string().min(1).optional(),
-  runner: z.enum(RUNNERS).optional(),
-  agent: z.string().min(1).optional(),
-  model: z.string().min(1).optional(),
-  effort: z.string().min(1).optional(),
+  ...executionOverridesSchema.shape,
   force: z.boolean().default(false),
 });
 
@@ -39,6 +45,9 @@ export type AddRequest = z.infer<typeof addRequestSchema>;
 
 export const addBatchRequestSchema = z.object({
   rexBlock: z.string().optional(),
+  // Settings for every job, from lowest to highest precedence. Whether one of them resets another
+  // depends on the repo's config, so they can't be merged into the jobs before they get here.
+  defaults: z.array(executionOverridesSchema).optional(),
   jobs: z.array(addJobSchema).min(1, "batch must contain at least one job"),
 });
 
@@ -68,10 +77,7 @@ export const adoptRequestSchema = z.object({
   id: z.string().min(1).optional(),
   dependsOn: z.array(z.string().min(1)).default([]),
   base: z.string().min(1).optional(),
-  runner: z.enum(RUNNERS).optional(),
-  agent: z.string().min(1).optional(),
-  model: z.string().min(1).optional(),
-  effort: z.string().min(1).optional(),
+  ...executionOverridesSchema.shape,
 });
 
 export type AdoptRequest = z.infer<typeof adoptRequestSchema>;
@@ -203,7 +209,7 @@ export const runnerSetSchema = z.object({
 
 export type RunnerSetRequest = z.infer<typeof runnerSetSchema>;
 
-export const configSetSchema = z.object({ value: z.string() });
+export const configSetSchema = z.object({ value: z.string().nullable() });
 
 export const configQuerySchema = z.object({ repo: z.string().min(1).optional() });
 

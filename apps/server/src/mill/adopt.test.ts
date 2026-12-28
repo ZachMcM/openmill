@@ -22,6 +22,8 @@ import {
 } from "@openmill/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GitHub, ViewedPr } from "../github/client.ts";
+import { validateRexSettings } from "../runner/rex/agents.ts";
+import { validateT3Settings } from "../runner/t3.ts";
 import type { StartThreadInput, ThreadState } from "../runner/types.ts";
 import { listJobsView } from "./actions.ts";
 import { addJob } from "./add.ts";
@@ -117,7 +119,9 @@ function makeDeps(
     db,
     paths: resolvePaths(worktreesRoot),
     runners: {
+      rex: makeRunner({ validateSettings: validateRexSettings }),
       t3: makeRunner({
+        validateSettings: validateT3Settings,
         start: async (input) => {
           options.started?.push(input);
 
@@ -222,7 +226,9 @@ describe("adoptJob", () => {
     const ctx = makeDeps({ viewPr: async () => makePr() });
     const request = { repo, target: "42", dependsOn: [], effort: "high" };
 
-    await expect(adoptJob(ctx, request, DEFAULT_CONFIG)).rejects.toThrow(/--effort requires/);
+    await expect(adoptJob(ctx, request, DEFAULT_CONFIG)).rejects.toThrow(
+      /needs an agent and a model to use the effort "high"/,
+    );
 
     const rex: Config = { ...DEFAULT_CONFIG, runner: "rex" };
 
@@ -266,7 +272,7 @@ describe("adoptJob", () => {
     await adoptJob(ctx, { ...request, target: "1", runner: "t3" }, rexRepo);
     expect(lookups).toEqual([]);
 
-    await adoptJob(ctx, { ...request, target: "2", runner: "rex" }, t3Default);
+    await adoptJob(ctx, { ...request, target: "2", runner: "rex", agent: "claude" }, t3Default);
     await adoptJob(ctx, { ...request, target: "3" }, rexRepo);
     expect(lookups).toEqual(["block-1", "block-1"]);
 

@@ -5,6 +5,7 @@ import {
   DEFAULT_CONFIG,
   PUSH_MODES,
   REPO_CONFIG_KEYS,
+  isClearableKey,
   isConfigKey,
   isRepoConfigKey,
   isRepoOnlyKey,
@@ -27,6 +28,7 @@ import {
   type Scope,
 } from "../../lib/config-prompts.ts";
 import { connect } from "../../lib/connect.ts";
+import { clearableValue } from "../../lib/target.ts";
 import { answer } from "../../lib/ui.ts";
 
 type Key = ConfigKey | RepoConfigKey;
@@ -64,7 +66,7 @@ const PUSH_MODE_HINTS: Record<PushMode, string> = {
 };
 
 export function display(value: unknown, fallback: string): string {
-  return value === undefined ? pc.dim(fallback) : String(value);
+  return value === undefined || value === null ? pc.dim(fallback) : String(value);
 }
 
 function formatValue(value: unknown, fallback: string): string {
@@ -141,7 +143,7 @@ async function promptText(
     await p.text({
       message: DESCRIPTIONS[key],
       placeholder: blank === undefined ? undefined : `blank ${blank}`,
-      initialValue: current === undefined ? "" : String(current),
+      initialValue: String(current ?? ""),
       validate: configValidator(key, { allowBlank: blank !== undefined }),
     }),
   ).trim();
@@ -211,6 +213,15 @@ async function promptValue(snapshot: Snapshot, key: Key): Promise<string | undef
   }
 }
 
+export async function setConfigValue(
+  client: Client,
+  key: string,
+  value: string,
+  repo: string | undefined,
+): Promise<void> {
+  await client.config.set(key, isClearableKey(key) ? clearableValue(value) : value, repo);
+}
+
 async function saveKey(
   client: Client,
   scope: Scope,
@@ -222,7 +233,7 @@ async function saveKey(
   if (value === undefined) {
     await client.config.unset(key, repo);
   } else {
-    await client.config.set(key, value, repo);
+    await setConfigValue(client, key, value, repo);
   }
 
   const snapshot = await fetchConfig(client, scope);

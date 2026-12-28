@@ -1,9 +1,11 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
+  CLEARABLE_KEYS,
   CONFIG_JSON_SCHEMA,
   isRecord,
   resolveConfig,
+  resolveExecution,
   resolvePrompt,
   resolveRepoConfig,
   type Config,
@@ -132,8 +134,18 @@ export function writePromptOverride(
   return update(path, (stored) => setIn(stored, [...owner, "prompts", kind], value));
 }
 
+// Settings that belong to the runner or agent being replaced are removed.
 export function writeSetupFields(path: string, fields: SetupFields): Promise<Config> {
   return update(path, (stored) => {
+    const current = resolveConfig(stored);
+    const next = resolveExecution(current, { runner: fields.runner, agent: fields.agent });
+
+    for (const key of CLEARABLE_KEYS) {
+      if (next[key] === null && current[key]) {
+        setIn(stored, [key], undefined);
+      }
+    }
+
     for (const [key, value] of Object.entries(fields)) {
       setIn(stored, [key], value);
     }

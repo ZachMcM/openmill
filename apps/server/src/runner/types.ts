@@ -1,4 +1,4 @@
-import type { RunnerName } from "@openmill/core";
+import type { ExecutionSettings, RunnerName } from "@openmill/core";
 
 export interface ThreadState {
   threadId: string;
@@ -129,6 +129,8 @@ export interface WatchListener {
 
 export interface Runner {
   displayName: string;
+  // Returns what's wrong with a new job's resolved settings, if anything.
+  validateSettings(settings: ExecutionSettings): string | undefined;
   // With an agent, also checks that the runner can use it.
   ready(agent?: string | null): Promise<Readiness>;
   callerSessionId?(blockId: string | undefined): Promise<string | null>;

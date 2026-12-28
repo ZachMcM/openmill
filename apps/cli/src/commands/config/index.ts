@@ -13,7 +13,15 @@ import { repoPath, type RepoOption } from "../../lib/config-prompts.ts";
 import { connect } from "../../lib/connect.ts";
 import { table } from "../../lib/output.ts";
 import { isInteractive } from "../../lib/ui.ts";
-import { NOT_SET, display, editKey, editKeys, interactive, unsetKey } from "./interactive.ts";
+import {
+  NOT_SET,
+  display,
+  editKey,
+  editKeys,
+  interactive,
+  setConfigValue,
+  unsetKey,
+} from "./interactive.ts";
 
 const REPO_HELP = "the repo whose overrides to use";
 const KEYS_HELP = `${CONFIG_KEYS.join(", ")}; with --repo: ${REPO_CONFIG_KEYS.join(", ")}`;
@@ -66,7 +74,7 @@ export function configCommand(): Command {
           const client = await connect();
           const repo = repoPath(options);
 
-          await client.config.set(key, value, repo);
+          await setConfigValue(client, key, value, repo);
 
           if (key === "agent" || key === "runner") {
             await warnConfiguredAgent(await client.config.get(repo));

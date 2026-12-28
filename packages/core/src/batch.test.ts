@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { addBatchRequestSchema } from "./api.ts";
 import { parseBatchInput, parseBatchJson } from "./batch.ts";
 
 describe("parseBatchJson and parseBatchInput", () => {
@@ -43,38 +44,35 @@ describe("parseBatchJson and parseBatchInput", () => {
       return;
     }
 
-    expect(parsed.value).toHaveLength(5);
-    expect(parsed.value[0]).toMatchObject({
+    expect(parsed.value.jobs).toHaveLength(5);
+    expect(parsed.value.jobs[0]).toMatchObject({
       id: "eng-140",
       idSource: "derived",
       target: { kind: "linear", url: "https://linear.app/acme/issue/ENG-140/session-store" },
       dependsOn: [],
       repo: ".",
       base: "main",
-      agent: "claudeAgent",
-      model: "claude-sonnet-4-6",
-      effort: undefined,
       force: false,
     });
-    expect(parsed.value[1]).toMatchObject({
+    expect(parsed.value.jobs[1]).toMatchObject({
       id: "eng-141",
       idSource: "derived",
       dependsOn: ["eng-140"],
     });
-    expect(parsed.value[2]).toMatchObject({
+    expect(parsed.value.jobs[2]).toMatchObject({
       id: "login-ui",
       idSource: "explicit",
       target: { kind: "file", path: "docs/login-ui.md" },
       dependsOn: ["eng-141"],
       effort: "high",
     });
-    expect(parsed.value[3]).toMatchObject({
+    expect(parsed.value.jobs[3]).toMatchObject({
       id: "rate-limit",
       idSource: "explicit",
       target: { kind: "prompt", text: "Add rate limiting to POST /login" },
       model: "claude-opus-4-6",
     });
-    expect(parsed.value[4]).toMatchObject({
+    expect(parsed.value.jobs[4]).toMatchObject({
       id: "review-session",
       idSource: "explicit",
       target: { kind: "none" },
@@ -96,7 +94,7 @@ describe("parseBatchJson and parseBatchInput", () => {
       return;
     }
 
-    expect(parsed.value.map((job) => [job.id, job.dependsOn])).toEqual([
+    expect(parsed.value.jobs.map((job) => [job.id, job.dependsOn])).toEqual([
       ["first", []],
       ["second", ["first"]],
     ]);
@@ -144,24 +142,38 @@ describe("parseBatchJson and parseBatchInput", () => {
       return;
     }
 
-    expect(parsed.value[0]).toMatchObject({
-      repo: "/cli-repo",
-      base: "main",
-      runner: "rex",
-      agent: "claudeAgent",
-      model: "claude-sonnet-4-6",
-      effort: "medium",
-      force: true,
-    });
-    expect(parsed.value[1]).toMatchObject({
-      repo: "/job-repo",
-      base: "release",
-      runner: "t3",
-      agent: "claudeAgent",
-      model: "claude-opus-4-6",
-      effort: "high",
-      force: true,
-    });
+    expect(parsed.value.jobs).toMatchObject([
+      { repo: "/cli-repo", base: "main", force: true },
+      { repo: "/job-repo", base: "release", force: true },
+    ]);
+    expect(parsed.value.defaults).toEqual([
+      { runner: "t3", agent: "codex", model: "gpt-5", effort: "medium" },
+      { runner: "rex", agent: "claudeAgent", model: "claude-sonnet-4-6" },
+    ]);
+    expect(parsed.value.jobs.map((job) => job.runner)).toEqual([undefined, "t3"]);
+    expect(parsed.value.jobs[1]).toMatchObject({ model: "claude-opus-4-6", effort: "high" });
+  });
+
+  it("keeps null apart from a missing setting through JSON and the batch request", () => {
+    const parsed = parseBatchJson(
+      JSON.stringify({ model: null, jobs: [{ prompt: "A", agent: null }, { prompt: "B" }] }),
+    );
+
+    if (!parsed.ok) {
+      throw new Error(parsed.error);
+    }
+
+    const { defaults, jobs } = parsed.value;
+    const sent = addBatchRequestSchema.parse(
+      JSON.parse(JSON.stringify({ defaults, jobs: jobs.map((job) => ({ ...job, repo: "/r" })) })),
+    );
+
+    expect(sent.defaults).toEqual([{ model: null }, {}]);
+    expect(sent.jobs[0]).toHaveProperty("agent", null);
+    expect(sent.jobs[0]).not.toHaveProperty("model");
+    expect(sent.jobs[1]).not.toHaveProperty("agent");
+    expect(parseBatchInput([{ prompt: "A", runner: null }]).ok).toBe(false);
+    expect(parseBatchInput([{ prompt: "A", model: " " }]).ok).toBe(false);
   });
 
   it("rejects empty input, invalid JSON, empty jobs, and unknown keys", () => {
