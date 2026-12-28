@@ -523,9 +523,9 @@ describe("adoptJob", () => {
       latestReviewId: null,
     });
 
-    const followups = createFollowupRunner(ctx);
+    const followups = createFollowupRunner(ctx, { get: () => DEFAULT_CONFIG });
 
-    followups.run(DEFAULT_CONFIG);
+    followups.run();
     await followups.close();
 
     const queued = getJob(db, job.key)!;

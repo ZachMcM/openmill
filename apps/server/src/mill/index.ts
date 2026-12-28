@@ -91,7 +91,7 @@ export class Mill {
       refresh: (job) => this.watcher.refresh(job),
       wakeThreads: () => this.threads.wake(),
     };
-    this.followups = createFollowupRunner(this.ctx);
+    this.followups = createFollowupRunner(this.ctx, config);
     this.threads = new ThreadWatcher({
       db: options.db,
       runners: options.runners,
@@ -249,7 +249,7 @@ export class Mill {
       launch(this.ctx, key, config);
     }
 
-    this.followups.run(config);
+    this.followups.run();
     this.watcher.wake();
     this.scheduleHandOffCheck(jobs);
     this.events.emit();

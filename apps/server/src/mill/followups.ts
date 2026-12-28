@@ -24,6 +24,7 @@ import {
   type RestackRecord,
   type Run,
 } from "@openmill/db";
+import type { ConfigReader } from "../sys/config-store.ts";
 import { errorDetail } from "../sys/exec.ts";
 import { fastForward, fetchBranch, fetchOriginHead, git, withRepoLock } from "../sys/git.ts";
 import type { MillContext } from "./context.ts";
@@ -38,12 +39,12 @@ import {
 import { conflictDecision, markDependents } from "./pr-events.ts";
 
 export interface FollowupRunner {
-  run(config: Config): void;
+  run(): void;
   forget(jobKey: number): void;
   close(): Promise<void>;
 }
 
-export function createFollowupRunner(ctx: MillContext): FollowupRunner {
+export function createFollowupRunner(ctx: MillContext, config: ConfigReader): FollowupRunner {
   const preparing = new Set<number>();
   const followups = new Set<Promise<void>>();
   const staleHeads = new Map<number, string>();
@@ -66,7 +67,9 @@ export function createFollowupRunner(ctx: MillContext): FollowupRunner {
   }
 
   return {
-    run(config) {
+    run() {
+      const snapshot = config.get();
+
       for (const job of listJobs(ctx.db)) {
         if (job.state !== "done") {
           continue;
@@ -81,11 +84,11 @@ export function createFollowupRunner(ctx: MillContext): FollowupRunner {
         const { restack } = job;
 
         if (restack) {
-          inBackground(job, () => restackJob(ctx, job.key, restack, config));
+          inBackground(job, () => restackJob(ctx, job.key, restack, snapshot));
         } else if (conflictDecision(ctx, job, storedMergeable(ctx, job)) === "reconcile") {
-          inBackground(job, () => reconcile(ctx, job.key, config));
-        } else if (decide(ctx, job, config, staleHeads).action !== "none") {
-          inBackground(job, () => prepareFollowup(ctx, job.key, config, staleHeads));
+          inBackground(job, () => reconcile(ctx, job.key, snapshot));
+        } else if (decide(ctx, job, snapshot, staleHeads).action !== "none") {
+          inBackground(job, () => prepareFollowup(ctx, job.key, snapshot, staleHeads));
         }
       }
     },
