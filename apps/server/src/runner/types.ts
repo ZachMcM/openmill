@@ -43,7 +43,7 @@ export interface StartThreadInput extends WorktreeSetup {
   isCurrent: () => boolean;
   // Called before the session opens. Null means the agent picks its own conversation ID.
   onAgentSession: (agentSessionId: string | null) => void;
-  provider?: string;
+  agent?: string;
   model?: string;
   effort?: string;
 }
@@ -77,7 +77,7 @@ export interface SessionRef {
   branchName: string;
   jobId: string;
   prLabel: string | null;
-  provider: string | null;
+  agent: string | null;
   model: string | null;
   effort: string | null;
   agentSessionId: string | null;
@@ -129,8 +129,8 @@ export interface WatchListener {
 
 export interface Runner {
   displayName: string;
-  // With a provider, also checks that the runner can use that agent.
-  ready(provider?: string | null): Promise<Readiness>;
+  // With an agent, also checks that the runner can use it.
+  ready(agent?: string | null): Promise<Readiness>;
   callerSessionId?(blockId: string | undefined): Promise<string | null>;
   // Resolves to undefined when isCurrent turns false before the thread starts.
   start(input: StartThreadInput): Promise<StartThreadResult | undefined>;
@@ -145,12 +145,12 @@ export interface Runner {
   rename?(threadId: string, name: string): Promise<void>;
   // For a runner without rename. Goes into the prompt so the agent names its own thread.
   renameNote?: string;
-  interrupt?(target: { threadId: string; provider: string | null }): Promise<void>;
+  interrupt?(target: { threadId: string; agent: string | null }): Promise<void>;
   close?(threadId: string): Promise<void>;
   // Explains why a gone session's agent exited, when the runner can tell.
   exitReason?(target: {
     threadId: string;
-    provider: string | null;
+    agent: string | null;
     jobId: string;
   }): Promise<string | undefined>;
   // Returns a function that stops watching. The listener isn't called after that.

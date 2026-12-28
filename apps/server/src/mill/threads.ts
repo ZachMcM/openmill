@@ -341,7 +341,7 @@ async function onFailed(
   } else {
     resumed = insertRun(ctx.db, {
       jobKey: job.key,
-      provider: run?.provider ?? job.provider ?? null,
+      agent: run?.agent ?? job.agent ?? null,
       model: run?.model ?? job.model ?? null,
       effort: run?.effort ?? job.effort ?? null,
       kind: run?.kind ?? "feature",

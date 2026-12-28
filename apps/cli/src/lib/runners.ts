@@ -2,7 +2,9 @@ import * as p from "@clack/prompts";
 import {
   RUNNER_LABELS,
   RUNNERS,
+  isAgent,
   supportedAgentVersion,
+  unsupportedAgent,
   type AgentName,
   type JobSummary,
   type RunnerName,
@@ -29,7 +31,11 @@ export async function verifyRunner(runner: RunnerName): Promise<string> {
   return result.stdout.trim();
 }
 
-export async function verifyAgent(agent: AgentName): Promise<string> {
+export async function verifyAgent(agent: string): Promise<string> {
+  if (!isAgent(agent)) {
+    throw new Error(unsupportedAgent(agent));
+  }
+
   const result = await run(agent, ["--version"]);
 
   if (!result.ok) {
@@ -39,12 +45,12 @@ export async function verifyAgent(agent: AgentName): Promise<string> {
   return supportedAgentVersion(agent, result.stdout);
 }
 
-export async function selectAgent(current?: AgentName): Promise<AgentName> {
+export async function selectAgent(current?: string): Promise<AgentName> {
   return answer(
     await p.select<AgentName>({
       message: "Which agent should Rex jobs use by default?",
       options: AGENT_OPTIONS,
-      initialValue: current,
+      initialValue: isAgent(current) ? current : undefined,
     }),
   );
 }

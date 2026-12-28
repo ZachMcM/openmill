@@ -127,7 +127,7 @@ async function exitReason(ctx: MillDeps, job: Job, run: Run | undefined): Promis
       : await ctx.runners[job.runner]
           ?.exitReason?.({
             threadId: job.threadId,
-            provider: run?.provider ?? job.provider,
+            agent: run?.agent ?? job.agent,
             jobId: job.id,
           })
           .catch(() => undefined);

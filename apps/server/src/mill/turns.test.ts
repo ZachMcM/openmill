@@ -13,7 +13,7 @@ function makeRun(overrides: Partial<Run> = {}): Run {
   return {
     id: 1,
     jobKey: 1,
-    provider: "codex",
+    agent: "codex",
     model: null,
     effort: null,
     kind: "followup",

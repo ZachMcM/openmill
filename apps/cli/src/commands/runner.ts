@@ -2,6 +2,7 @@ import {
   AGENTS,
   RUNNER_LABELS,
   RUNNERS,
+  isAgent,
   type AgentName,
   type Config,
   type RunnerName,
@@ -27,14 +28,14 @@ interface RunnerOptions {
 function describe({ runner, agent }: Config): string {
   return [
     `${pc.dim("runner:")} ${runner} (${RUNNER_LABELS[runner]})`,
-    `${pc.dim("agent:")}  ${agent ?? "-"}${runner === "rex" ? "" : pc.dim(" (only Rex jobs use this)")}`,
+    `${pc.dim("agent:")}  ${agent ?? "-"}${runner === "rex" ? "" : pc.dim(" (only jobs with a model use this)")}`,
   ].join("\n");
 }
 
 async function resolveAgent(chosen: AgentName | undefined, config: Config): Promise<AgentName> {
   const agent = chosen ?? config.agent;
 
-  if (agent) {
+  if (isAgent(agent)) {
     return agent;
   }
 

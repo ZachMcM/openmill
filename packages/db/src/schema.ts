@@ -70,7 +70,7 @@ export interface Job {
   branchName: string;
   worktreePath: string;
   runner: RunnerRecord;
-  provider: string | null;
+  agent: string | null;
   model: string | null;
   effort: string | null;
   state: string;
@@ -93,7 +93,7 @@ export type NewJob = Partial<Job> &
 export interface Run {
   id: number;
   jobKey: number;
-  provider: string | null;
+  agent: string | null;
   model: string | null;
   effort: string | null;
   kind: RunKindRecord;

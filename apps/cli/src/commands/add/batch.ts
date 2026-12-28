@@ -49,7 +49,7 @@ async function loadBatchRequest(
       repo: options.repo,
       base: options.base,
       runner: options.runner,
-      provider: options.provider,
+      agent: options.agent,
       model: options.model,
       effort: options.effort,
       force: options.force,
@@ -83,7 +83,7 @@ async function loadBatchRequest(
       interactive: job.interactive,
       base: job.base,
       runner: job.runner,
-      provider: job.provider,
+      agent: job.agent,
       model: job.model,
       effort: job.effort,
       force: job.force,
@@ -106,7 +106,5 @@ export async function addBatchFromInput(source: string, options: AddOptions): Pr
     console.log(`${pc.green(job.action)} ${pc.bold(job.id)}${deps}`);
   }
 
-  await warnUnusableAgents(
-    result.jobs.map(({ runner, provider }) => ({ runner, agent: provider })),
-  );
+  await warnUnusableAgents(result.jobs);
 }

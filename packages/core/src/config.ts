@@ -4,7 +4,7 @@ export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const PUSH_MODES = ["wait", "auto"] as const;
 
 export const RUNNERS = ["t3", "rex"] as const;
-// Each name is the command that starts the agent.
+// The agents openmill knows by name. On Rex, each name is the command that starts the agent.
 export const AGENTS = ["claude", "codex", "pi", "grok", "agy"] as const;
 
 export type PushMode = (typeof PUSH_MODES)[number];
@@ -25,7 +25,7 @@ export type PromptOverrides = Partial<Record<PromptKind, string>>;
 
 export interface RepoConfig {
   runner?: RunnerName;
-  agent?: AgentName;
+  agent?: string;
   model?: string;
   effort?: string;
   base?: string;
@@ -41,7 +41,8 @@ export interface RepoConfig {
 export interface Config {
   setupComplete?: boolean;
   runner: RunnerName;
-  agent?: AgentName;
+  // One of AGENTS, or on T3 Code any provider instance ID.
+  agent?: string;
   model?: string;
   effort?: string;
   concurrency: number;
@@ -101,6 +102,14 @@ export const DEFAULT_CONFIG: Config = {
 
 export type ParsedValue<T> = { ok: true; value: T } | { ok: false; error: string };
 
+export function isAgent(name: string | null | undefined): name is AgentName {
+  return (AGENTS as readonly (string | null | undefined)[]).includes(name);
+}
+
+export function unsupportedAgent(name: string | null | undefined): string {
+  return `Rex can't run ${name ? `the agent "${name}"` : "a job without an agent"}; use one of ${AGENTS.join(", ")}`;
+}
+
 export function isConfigKey(key: string): key is ConfigKey {
   return (CONFIG_KEYS as readonly string[]).includes(key);
 }
@@ -147,12 +156,12 @@ function parseNonEmpty(name: string) {
 
 export const parseModel = parseNonEmpty("model");
 export const parseEffort = parseNonEmpty("effort");
-export const parseProvider = parseNonEmpty("provider");
+export const parseAgent = parseNonEmpty("agent");
 
 export function parseConfigValue(key: ConfigKey, value: string): ParsedValue<Config[ConfigKey]> {
   switch (key) {
     case "agent":
-      return parseOneOf(key, AGENTS)(value);
+      return parseAgent(value);
     case "model":
       return parseModel(value);
     case "effort":
@@ -293,10 +302,10 @@ export function resolveRepoConfig(config: Config, repoPath: string): ResolvedRep
 export function modelDefaults(
   config: Pick<Config, "runner" | "agent" | "model" | "effort">,
   runner: RunnerName,
-  provider?: string | null,
+  agent?: string | null,
 ): { model?: string; effort?: string } {
   const otherAgent =
-    runner === "rex" && provider && config.agent !== undefined && provider !== config.agent;
+    runner === "rex" && agent && config.agent !== undefined && agent !== config.agent;
 
   return runner !== config.runner || otherAgent
     ? {}
@@ -340,11 +349,17 @@ const promptsSchema = {
 
 const overridableProperties = {
   runner: { enum: RUNNERS, description: "Where new jobs run." },
-  agent: { enum: AGENTS, description: "Default agent for Rex jobs." },
+  agent: {
+    ...nonEmptyString,
+    examples: AGENTS,
+    description:
+      "Default agent for new jobs. Rex takes only the listed names. T3 Code also takes a provider instance ID, and only uses the agent for jobs with a model.",
+  },
   model: { ...nonEmptyString, description: "Default model for new jobs." },
   effort: {
     ...nonEmptyString,
-    description: "Default effort for new jobs. T3 Code only uses it for jobs with a provider.",
+    description:
+      "Default effort for new jobs. T3 Code only uses it for jobs with an agent and a model.",
   },
   concurrency: { ...positiveInteger, description: "Jobs that can run at once." },
   trusted_bots: {

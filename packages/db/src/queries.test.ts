@@ -104,7 +104,7 @@ test("round-trips jobs with defaults and JSON columns", () => {
 
 test("round-trips runs with thread ids, dates, and JSON", () => {
   const job = addJob("a");
-  const run = insertRun(db, { jobKey: job.key, provider: "codex", effort: "high" });
+  const run = insertRun(db, { jobKey: job.key, agent: "codex", effort: "high" });
 
   expect(run.kind).toBe("feature");
   expect(run.threadId).toBeNull();
@@ -120,7 +120,7 @@ test("round-trips runs with thread ids, dates, and JSON", () => {
   });
 
   expect(getRun(db, run.id)).toMatchObject({
-    provider: "codex",
+    agent: "codex",
     threadId: "thread-1",
     runnerRunId: "run-1",
     endedAt,
@@ -149,7 +149,7 @@ test("replaces dependencies and cascades deletes", () => {
 test("deletes jobs with their runs, dependencies, and observations", () => {
   const a = addJob("a");
   const b = addJob("b");
-  const run = insertRun(db, { jobKey: a.key, provider: "codex", effort: "high" });
+  const run = insertRun(db, { jobKey: a.key, agent: "codex", effort: "high" });
 
   setDependencies(db, b.key, [a.key]);
   saveObservation(db, {

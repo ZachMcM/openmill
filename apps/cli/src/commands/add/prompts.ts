@@ -1,14 +1,11 @@
 import { resolve } from "node:path";
 import * as p from "@clack/prompts";
 import {
-  AGENT_LABELS,
   EFFORTS,
   RUNNER_LABELS,
   modelDefaults,
   parseEffort,
-  parseProvider,
   validateJobId,
-  type AgentName,
   type IdSource,
   type JobSummary,
   type ResolvedRepoConfig,
@@ -18,7 +15,10 @@ import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import {
   AGENT_OPTIONS,
+  OTHER,
+  agentLabel,
   configValidator,
+  promptT3Agent,
   selectValue,
   type ResetOption,
   type SelectOption,
@@ -34,15 +34,13 @@ export interface AddOptions {
   repo?: string;
   base?: string;
   runner?: RunnerName;
-  provider?: string;
+  agent?: string;
   model?: string;
   effort?: string;
   force: boolean;
 }
 
 type TargetKind = "target" | "prompt" | "session";
-
-const OTHER = "other";
 
 const T3_DEFAULT: ResetOption = {
   label: "T3 Code default",
@@ -54,20 +52,13 @@ const MODEL_DEFAULT: ResetOption = {
   hint: "use the model's default effort",
 };
 
-const PROVIDERS: SelectOption[] = [
-  { value: "claudeAgent", label: "Claude" },
-  { value: "codex", label: "Codex" },
-  { value: "antigravity", label: "Antigravity" },
-  { value: OTHER, label: "Other", hint: "type a provider instance id" },
-];
-
 const EFFORT_OPTIONS: SelectOption[] = [
   ...EFFORTS.map((value) => ({ value })),
-  { value: OTHER, label: "Other", hint: "type a provider-specific effort" },
+  { value: OTHER, label: "Other", hint: "type an agent-specific effort" },
 ];
 
 const MODEL_REQUIRED =
-  "t3 thread start only passes the provider and effort along with a model, so a provider needs a model.";
+  "t3 thread start only passes the agent and effort along with a model, so an agent needs a model.";
 
 function targetError(value: string): string | undefined {
   try {
@@ -137,39 +128,20 @@ async function promptBase(): Promise<string | undefined> {
   return base === "" ? undefined : base;
 }
 
-function promptRexAgent(fallback?: AgentName): Promise<string | undefined> {
+function promptRexAgent(fallback?: string): Promise<string | undefined> {
   return selectValue(
     "Agent",
     AGENT_OPTIONS,
     undefined,
-    fallback === undefined ? undefined : { label: `Default (${AGENT_LABELS[fallback]})` },
+    fallback === undefined ? undefined : { label: `Default (${agentLabel(fallback)})` },
   );
-}
-
-async function promptT3Provider(): Promise<string | undefined> {
-  const provider = await selectValue("T3 Code provider", PROVIDERS, undefined, T3_DEFAULT);
-
-  if (provider !== OTHER) {
-    return provider;
-  }
-
-  return answer(
-    await p.text({
-      message: "Provider instance id",
-      validate: (input = "") => {
-        const parsed = parseProvider(input);
-
-        return parsed.ok ? undefined : parsed.error;
-      },
-    }),
-  ).trim();
 }
 
 async function promptModel(blank: string, required = false): Promise<string | undefined> {
   const model = answer(
     await p.text({
       message: "Model",
-      placeholder: required ? "required with a provider" : `blank uses ${blank}`,
+      placeholder: required ? "required with an agent" : `blank uses ${blank}`,
       validate: (input = "") => (required && input.trim() === "" ? MODEL_REQUIRED : undefined),
     }),
   ).trim();
@@ -206,28 +178,34 @@ async function promptRunnerOverrides(
   config: ResolvedRepoConfig,
 ): Promise<Partial<AddOptions>> {
   if (runner === "rex") {
-    const provider = await promptRexAgent(config.agent);
-    const defaults = modelDefaults(config, runner, provider);
+    const agent = await promptRexAgent(config.agent);
+    const defaults = modelDefaults(config, runner, agent);
 
     return {
-      provider,
+      agent,
       model: await promptModel(defaults.model ?? "the agent's default"),
       effort: await promptEffort(defaults.effort),
     };
   }
 
   const defaults = modelDefaults(config, runner);
-  const provider = await promptT3Provider();
+  const agent = await promptT3Agent(
+    "Agent",
+    undefined,
+    config.agent === undefined
+      ? T3_DEFAULT
+      : { label: `Default (${agentLabel(config.agent)})`, hint: "only used with a model" },
+  );
   const model = await promptModel(
     defaults.model ?? "the T3 Code project default",
-    provider !== undefined && defaults.model === undefined,
+    agent !== undefined && defaults.model === undefined,
   );
   const effort =
-    provider !== undefined && (model ?? defaults.model) !== undefined
+    (agent ?? config.agent) !== undefined && (model ?? defaults.model) !== undefined
       ? await promptEffort(defaults.effort)
       : undefined;
 
-  return { provider, model, effort };
+  return { agent, model, effort };
 }
 
 async function promptOverrides(
@@ -237,7 +215,7 @@ async function promptOverrides(
 ): Promise<Partial<AddOptions>> {
   const override = answer(
     await p.confirm({
-      message: `Override base branch, ${runner === "rex" ? "agent" : "provider"}, model, or effort?`,
+      message: "Override base branch, agent, model, or effort?",
       initialValue: false,
     }),
   );
@@ -307,7 +285,7 @@ export async function promptAdd(
   const id = options.id ?? (await promptId(suggested));
   const idSource: IdSource = id === suggested ? "derived" : "explicit";
   const deps = options.deps.length > 0 ? options.deps : await promptDeps(jobs, id);
-  const hasOverride = [options.base, options.provider, options.model, options.effort].some(
+  const hasOverride = [options.base, options.agent, options.model, options.effort].some(
     (value) => value !== undefined,
   );
   const merged: AddOptions = {
@@ -319,8 +297,8 @@ export async function promptAdd(
     interactive,
   };
 
-  if (runner === "rex" && !merged.provider && !config.agent) {
-    merged.provider = await promptRexAgent();
+  if (runner === "rex" && !merged.agent && !config.agent) {
+    merged.agent = await promptRexAgent();
   }
 
   return {

@@ -6,6 +6,7 @@ import {
   AGENTS,
   RUNNER_LABELS,
   RUNNERS,
+  isAgent,
   isRepoConfigKey,
   parseConfigValue,
   parseRepoConfigValue,
@@ -31,6 +32,13 @@ export type Scope = { scope: "global" } | { scope: "repo"; repo: string };
 
 export const RUNNER_OPTIONS = RUNNERS.map((value) => ({ value, label: RUNNER_LABELS[value] }));
 export const AGENT_OPTIONS = AGENTS.map((value) => ({ value, label: AGENT_LABELS[value] }));
+
+export const OTHER = "other";
+
+const T3_AGENT_OPTIONS: SelectOption[] = [
+  ...AGENT_OPTIONS.filter(({ value }) => ["claude", "codex", "agy"].includes(value)),
+  { value: OTHER, label: "Other", hint: "type a T3 Code provider instance ID" },
+];
 
 const RESET = "";
 
@@ -66,6 +74,32 @@ export async function selectValue(
   );
 
   return value === RESET ? undefined : value;
+}
+
+export function agentLabel(agent: string): string {
+  return isAgent(agent) ? AGENT_LABELS[agent] : agent;
+}
+
+export async function promptT3Agent(
+  message: string,
+  current: string | undefined,
+  reset: ResetOption | undefined,
+): Promise<string | undefined> {
+  const listed = T3_AGENT_OPTIONS.some(({ value }) => value === current);
+  const initial = current === undefined || listed ? current : OTHER;
+  const agent = await selectValue(message, T3_AGENT_OPTIONS, initial, reset);
+
+  if (agent !== OTHER) {
+    return agent;
+  }
+
+  return answer(
+    await p.text({
+      message: "Provider instance ID",
+      initialValue: initial === OTHER ? current : "",
+      validate: configValidator("agent"),
+    }),
+  ).trim();
 }
 
 function tildify(path: string): string {

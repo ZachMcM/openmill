@@ -22,15 +22,35 @@ const listed = {
 };
 
 describe("startArgs", () => {
-  it("drops options T3 can't take without both a provider and a model", () => {
+  it("drops options T3 can't take without both an agent and a model", () => {
     const modelOnly = startArgs({ ...input, model: "opus", effort: "high" });
-    const providerOnly = startArgs({ ...input, provider: "codex", effort: "high" });
+    const agentOnly = startArgs({ ...input, agent: "codex", effort: "high" });
 
     expect(modelOnly).toContain("--model");
     expect(modelOnly).not.toContain("--option");
-    expect(providerOnly).not.toContain("--provider");
-    expect(providerOnly).not.toContain("--option");
+    expect(agentOnly).not.toContain("--provider");
+    expect(agentOnly).not.toContain("--option");
     expect(startArgs(input)).not.toContain("--wait");
+  });
+
+  it.each([
+    ["claude", "claudeAgent", "effort"],
+    ["codex", "codex", "reasoningEffort"],
+    ["agy", "antigravity", "thought_level"],
+    ["claudeAgent", "claudeAgent", "effort"],
+    ["antigravity", "antigravity", "thought_level"],
+    ["my-claude", "my-claude", "effort"],
+  ])("passes the agent %s as the provider %s", (agent, provider, effortKey) => {
+    const args = startArgs({ ...input, agent, model: "vendor/model", effort: "high" });
+
+    expect(args.slice(args.indexOf("--provider"))).toEqual([
+      "--provider",
+      provider,
+      "--model",
+      "vendor/model",
+      "--option",
+      `${effortKey}=high`,
+    ]);
   });
 });
 

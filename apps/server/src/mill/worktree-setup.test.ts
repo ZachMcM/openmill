@@ -82,7 +82,7 @@ beforeEach(() => {
     branchName: BRANCH,
     worktreePath: worktree,
     runner: "rex",
-    provider: "claude",
+    agent: "claude",
     state: "queued",
   });
 });

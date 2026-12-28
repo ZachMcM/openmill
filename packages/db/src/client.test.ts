@@ -12,6 +12,7 @@ import {
   insertJob,
   insertRun,
   latestRun,
+  listDependencies,
   listJobs,
   listRuns,
   setPrTitle,
@@ -131,7 +132,7 @@ test("migrates a v1 database to latest and keeps its jobs and runs", () => {
   expect(userVersion(db)).toBe(migrations.length);
   expect(columns("jobs")).toEqual(
     expect.arrayContaining([
-      "provider",
+      "agent",
       "threadId",
       "threadLink",
       "targetKind",
@@ -139,21 +140,21 @@ test("migrates a v1 database to latest and keeps its jobs and runs", () => {
       "interactive",
     ]),
   );
-  expect(columns("jobs")).not.toEqual(expect.arrayContaining(["agent"]));
-  expect(columns("runs")).toEqual(expect.arrayContaining(["provider", "threadId", "runnerRunId"]));
+  expect(columns("jobs")).not.toEqual(expect.arrayContaining(["provider"]));
+  expect(columns("runs")).toEqual(expect.arrayContaining(["agent", "threadId", "runnerRunId"]));
   expect(columns("runs")).not.toEqual(expect.arrayContaining(["blockId"]));
   expect(getJob(db, 1)).toMatchObject({
     id: "a",
     targetKind: "file",
     targetRef: "a.md",
     interactive: false,
-    provider: null,
+    agent: null,
     threadId: null,
   });
 
-  updateJob(db, 1, { provider: "codex", threadId: "t-1", threadLink: "https://t3/t-1" });
+  updateJob(db, 1, { agent: "codex", threadId: "t-1", threadLink: "https://t3/t-1" });
   expect(getJob(db, 1)).toMatchObject({
-    provider: "codex",
+    agent: "codex",
     threadId: "t-1",
     threadLink: "https://t3/t-1",
   });
@@ -236,7 +237,7 @@ test("migrates a v4 database so runs.effort is nullable and preserves existing r
 
   expect(userVersion(db)).toBe(migrations.length);
   expect(latestRun(db, 1)).toMatchObject({
-    provider: "codex",
+    agent: "codex",
     model: "gpt-5",
     effort: "high",
     threadId: "t-1",
@@ -245,7 +246,7 @@ test("migrates a v4 database so runs.effort is nullable and preserves existing r
 
   const next = insertRun(db, { jobKey: 1 });
 
-  expect(next).toMatchObject({ provider: null, model: null, effort: null });
+  expect(next).toMatchObject({ agent: null, model: null, effort: null });
 });
 
 test("migrates a v5 database so existing jobs run on T3 Code and keep their runs", () => {
@@ -272,7 +273,7 @@ test("migrates a v5 database so existing jobs run on T3 Code and keep their runs
     id: "auth",
     state: "running",
     runner: "t3",
-    provider: "codex",
+    agent: "codex",
     threadId: "t-1",
     threadLink: "https://t3/t-1",
     agentSessionId: null,
@@ -362,4 +363,54 @@ test("migrates a v8 PR observation with no thread comments or requested changes"
     threadComments: {},
     changesRequestedReviewId: null,
   });
+});
+
+test("migrates v9 jobs and runs from provider to agent without losing what a resume needs", () => {
+  const path = join(dir, "openmill.db");
+  const v9 = new DatabaseSync(path);
+
+  for (const migration of migrations.slice(0, 9)) {
+    v9.exec(migration);
+  }
+
+  v9.exec(`
+    PRAGMA user_version = 9;
+    INSERT INTO jobs (id, repoPath, branchName, worktreePath, state, runner, provider, model, effort, threadId, agentSessionId, rexSessionId, nextRun)
+      VALUES
+        ('t3-job', '/repo', 'openmill/t3-job', '/worktrees/t3-job', 'done', 't3', 'claudeAgent', 'anthropic/opus', 'high', 't-1', NULL, NULL, NULL),
+        ('rex-job', '/repo', 'openmill/rex-job', '/worktrees/rex-job', 'queued', 'rex', 'agy', NULL, NULL, 'block-1', 'agent-1', 'session-1',
+          '{"kind":"followup","trigger":null,"gate":null,"startSha":"abc","resume":true}'),
+        ('default-job', '/repo', 'openmill/default-job', '/worktrees/default-job', 'queued', 't3', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    INSERT INTO job_dependencies (jobKey, dependsOnKey) VALUES (2, 1);
+    INSERT INTO runs (jobKey, provider, model, effort, threadId, runnerRunId, startedAt, endedAt, result)
+      VALUES
+        (1, 'codex', 'gpt-5', 'low', 't-0', 'r-0', 1000, 2000, '{"status":"done"}'),
+        (1, 'my-claude', 'anthropic/opus', 'high', 't-1', 'r-1', 3000, NULL, NULL);
+  `);
+  v9.close();
+
+  db = openDb(path);
+
+  expect(userVersion(db)).toBe(migrations.length);
+  expect(getJob(db, 1)).toMatchObject({
+    runner: "t3",
+    agent: "claudeAgent",
+    model: "anthropic/opus",
+    effort: "high",
+    threadId: "t-1",
+  });
+  expect(getJob(db, 2)).toMatchObject({
+    runner: "rex",
+    agent: "agy",
+    threadId: "block-1",
+    agentSessionId: "agent-1",
+    rexSessionId: "session-1",
+    nextRun: { kind: "followup", startSha: "abc", resume: true },
+  });
+  expect(getJob(db, 3)).toMatchObject({ agent: null, threadId: null });
+  expect(listDependencies(db)).toEqual([[2, 1]]);
+  expect(listRuns(db, 1)).toMatchObject([
+    { agent: "codex", model: "gpt-5", runnerRunId: "r-0", result: { status: "done" } },
+    { agent: "my-claude", model: "anthropic/opus", runnerRunId: "r-1", endedAt: null },
+  ]);
 });

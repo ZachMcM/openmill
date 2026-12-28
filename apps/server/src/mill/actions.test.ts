@@ -84,7 +84,7 @@ it("shows every run of a job, oldest first", () => {
   const job = addJob("a", "running");
   const other = addJob("b", "running");
   const trigger = { reviewId: "r1", threads: ["t1"], checks: ["lint"], headSha: "abc" };
-  const agent = { provider: "claude", model: "opus", effort: "high" };
+  const agent = { agent: "claude", model: "opus", effort: "high" };
 
   const first = insertRun(db, {
     jobKey: job.key,
@@ -110,7 +110,7 @@ it("shows every run of a job, oldest first", () => {
     {
       id: first.id,
       kind: "feature",
-      provider: null,
+      agent: null,
       model: null,
       effort: null,
       gate: null,

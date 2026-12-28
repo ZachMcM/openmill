@@ -21,6 +21,7 @@ import {
   RUNNER_OPTIONS,
   configValidator,
   pickScope,
+  promptT3Agent,
   scopeRepo,
   selectValue,
   type Scope,
@@ -46,7 +47,7 @@ const DESCRIPTIONS: Record<Key, string> = {
   base: "base branch for jobs with no dependency",
   rex_worktree_setup: "shell command that sets up each new Rex worktree",
   runner: "where new jobs run",
-  agent: "default agent for Rex jobs",
+  agent: "default agent for new jobs",
   model: "default model for new jobs",
   effort: "default effort for new jobs",
   concurrency: "maximum jobs running at once",
@@ -158,12 +159,18 @@ async function promptValue(snapshot: Snapshot, key: Key): Promise<string | undef
     case "runner":
       return selectValue(DESCRIPTIONS[key], RUNNER_OPTIONS, text(value), reset);
     case "agent":
-      return selectValue(
-        DESCRIPTIONS[key],
-        AGENT_OPTIONS,
-        text(value),
-        inRepo ? reset : { label: "None", hint: "pass --provider for each job" },
-      );
+      return (snapshot.repo?.resolved ?? snapshot.config).runner === "rex"
+        ? selectValue(
+            DESCRIPTIONS[key],
+            AGENT_OPTIONS,
+            text(value),
+            inRepo ? reset : { label: "None", hint: "pass --agent for each job" },
+          )
+        : promptT3Agent(
+            DESCRIPTIONS[key],
+            text(value),
+            inRepo ? reset : { label: "None", hint: "use the T3 Code project default" },
+          );
     case "model":
     case "effort":
       return promptText(key, explicit, {

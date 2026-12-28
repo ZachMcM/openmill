@@ -59,7 +59,8 @@ Review `skills/openmill/SKILL.md` when queueing, dependency, or lifecycle comman
   30-second backup check.
 - **Runners.** A job stores its runner when it is added, and everything after that uses the job's
   runner, never the config setting. Runner-specific behavior belongs behind the `Runner` interface.
-  For a Rex job, `threadId` is the block ID and `provider` is the agent.
+  For a Rex job, `threadId` is the block ID. T3 Code calls an agent a provider, and
+  `runner/t3.ts` translates openmill's agent names to its instance IDs.
 - **Server factories.** Pass static daemon objects (`db`, `runners`, `github`, the config store)
   directly. Use function parameters for outbound events, named `on<Event>`, and for narrow policy or
   projection hooks that cross a domain boundary, such as `recheckAt` and `targets`.

@@ -1,8 +1,7 @@
 import { basename } from "node:path";
-import type { AgentName } from "@openmill/core";
+import { isAgent, type AgentName } from "@openmill/core";
 import { z } from "zod";
 import type { ThreadState } from "../types.ts";
-import { isAgent } from "./agents.ts";
 
 // The exit code a shell uses for a command it can't find.
 const NOT_FOUND_EXIT_CODE = 127;
