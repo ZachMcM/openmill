@@ -22,6 +22,9 @@ Each job stores its runner when you add it and never changes it, unless you re-a
 own child process, so running jobs survive an openmill server restart. When the server comes back
 up, it reads their status from the runner and picks up where it left off.
 
+When concurrency slots are limited, queued follow-ups and restacks start ahead of new feature jobs,
+though a repo with two or more free slots keeps one for a new job that's ready to start.
+
 ### T3 Code
 
 openmill launches a T3 Code thread, which creates the worktree:

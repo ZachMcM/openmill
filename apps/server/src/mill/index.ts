@@ -1,6 +1,7 @@
 import { iconPath } from "@openmill/assets";
 import {
   jobsToStart,
+  prioritize,
   resolveRepoConfig,
   waitingUpdates,
   type AddBatchRequest,
@@ -212,8 +213,7 @@ export class Mill {
     const byKey = new Map(jobs.map((job) => [job.key, job]));
     const repos = Map.groupBy(jobs, (job) => job.repoPath);
     const edges = listDependencies(db);
-    const starts: number[] = [];
-    let slots = config.concurrency - countRunning(jobs);
+    const candidates: Job[] = [];
 
     for (const [repoPath, repoJobs] of repos) {
       const repoSlots = resolveRepoConfig(config, repoPath).concurrency - countRunning(repoJobs);
@@ -236,14 +236,13 @@ export class Mill {
         states.set(id, { ...(states.get(id) as SchedulableJob), ...update });
       }
 
-      for (const id of jobsToStart(graph, states, Math.max(0, Math.min(slots, repoSlots)))) {
-        starts.push((byId.get(id) as Job).key);
-        slots -= 1;
+      for (const id of jobsToStart(graph, states, repoSlots)) {
+        candidates.push(byId.get(id) as Job);
       }
     }
 
-    for (const key of starts) {
-      launch(this.ctx, key, config, () => this.threads.wake());
+    for (const job of prioritize(candidates, config.concurrency - countRunning(jobs))) {
+      launch(this.ctx, job.key, config, () => this.threads.wake());
     }
 
     this.followups.run();

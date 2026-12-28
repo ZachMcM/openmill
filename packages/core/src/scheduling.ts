@@ -111,22 +111,31 @@ function dependenciesSatisfied(
   );
 }
 
+/**
+ * Picks which jobs get the free slots. Jobs that already have a PR go first, but when there are at
+ * least two slots, one is kept for new work so follow-ups can't take them all.
+ */
+export function prioritize<T extends Pick<SchedulableJob, "prUrl">>(
+  jobs: readonly T[],
+  slots: number,
+): T[] {
+  const limit = Math.max(0, slots);
+  const prWork = jobs.filter((job) => job.prUrl !== null);
+  const newWork = jobs.filter((job) => job.prUrl === null);
+  const reserved = limit >= 2 && newWork.length > 0 ? 1 : 0;
+  const first = prWork.slice(0, limit - reserved);
+
+  return [...first, ...newWork, ...prWork.slice(first.length)].slice(0, limit);
+}
+
 export function jobsToStart(
   graph: DependencyGraph,
   jobs: ReadonlyMap<string, SchedulableJob>,
   slots: number,
 ): string[] {
-  const start: string[] = [];
+  const eligible = [...jobs.values()].filter(
+    (job) => job.state === "queued" && dependenciesSatisfied(graph, jobs, job.id),
+  );
 
-  for (const job of jobs.values()) {
-    if (start.length >= slots) {
-      break;
-    }
-
-    if (job.state === "queued" && dependenciesSatisfied(graph, jobs, job.id)) {
-      start.push(job.id);
-    }
-  }
-
-  return start;
+  return prioritize(eligible, slots).map((job) => job.id);
 }
