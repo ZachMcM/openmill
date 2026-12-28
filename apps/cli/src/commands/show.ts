@@ -3,14 +3,16 @@ import { Command } from "commander";
 import pc from "picocolors";
 import { resolveJob } from "../lib/job-picker.ts";
 import { branchLabel } from "../lib/jobs.ts";
-import { formatFields } from "../lib/output.ts";
+import { formatFields, formatRuns } from "../lib/output.ts";
 import { state } from "../lib/ui.ts";
 
 export function showCommand(): Command {
   return new Command("show")
     .description("show a job and its agent thread")
     .argument("[id]")
-    .action(async (id: string | undefined) => {
+    .option("--runs", "include the job's run history")
+    .option("--json", "print the job and its run history as JSON")
+    .action(async (id: string | undefined, flags: { runs?: boolean; json?: boolean }) => {
       const resolved = await resolveJob(id, "show");
 
       if (!resolved) {
@@ -19,6 +21,13 @@ export function showCommand(): Command {
 
       const { client, job: ref } = resolved;
       const job = await client.jobs.get(ref.id, ref.repo);
+
+      if (flags.json) {
+        console.log(JSON.stringify(job, null, 2));
+
+        return;
+      }
+
       const targetLabel =
         job.targetKind === "none" ? "interactive" : `${job.targetKind}: ${job.targetRef ?? ""}`;
       const mode: Array<[string, string]> = job.interactive ? [["mode", "interactive"]] : [];
@@ -46,5 +55,9 @@ export function showCommand(): Command {
       ];
 
       console.log(formatFields(fields));
+
+      if (flags.runs) {
+        console.log(`\n${formatRuns(job.runs, job.state)}`);
+      }
     });
 }

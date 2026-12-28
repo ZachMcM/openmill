@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AGENTS, RUNNERS, type RunnerName } from "./config.ts";
+import type { FollowupTrigger } from "./followups.ts";
 import { PROMPT_KINDS } from "./prompts.ts";
 import { FINISHED_STATES, JOB_STATES, type JobState } from "./states.ts";
 import { ID_SOURCES, type TargetKind } from "./targets.ts";
@@ -109,6 +110,20 @@ export interface JobsEvent {
   data: JobList;
 }
 
+export interface RunSummary {
+  id: number;
+  kind: string;
+  provider: string | null;
+  model: string | null;
+  effort: string | null;
+  gate: string | null;
+  trigger: FollowupTrigger | null;
+  startedAt: number;
+  deliveredAt: number | null;
+  endedAt: number | null;
+  result: { status: string; reason?: string } | null;
+}
+
 export interface JobDetail extends JobSummary {
   targetKind: TargetKind;
   targetRef: string | null;
@@ -120,6 +135,8 @@ export interface JobDetail extends JobSummary {
   model: string | null;
   effort: string | null;
   lastResult: unknown;
+  // Oldest first.
+  runs: RunSummary[];
 }
 
 export interface CancelResult {

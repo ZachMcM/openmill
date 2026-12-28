@@ -91,6 +91,7 @@ Use [`openmill show`](#openmill-show-id) for a job's thread ID, full PR title an
 | `--since <window>` | Keep jobs updated within a duration (`30m`, `2h`, `3d`, `1w`), date (`2026-11-01`), or timestamp |
 | `--state <states>` | Show only the listed states (comma-separated or repeated), including finished ones               |
 | `--repo <path>`    | Filter to jobs in the git repository containing `<path>`                                         |
+| `--json`           | Print `{ "jobs": [...], "hidden": <count> }` as JSON, with timestamps in Unix milliseconds       |
 
 ### `openmill watch`
 
@@ -120,6 +121,26 @@ actions.
 
 Print full details for a job, including its state, target, worktree path, branch, base branch,
 dependencies, PR URL and title, runner, provider, model, and effort.
+
+| Flag     | Description                                                                              |
+| -------- | ---------------------------------------------------------------------------------------- |
+| `--runs` | Add the job's run history, oldest first                                                  |
+| `--json` | Print the job as JSON, always including its `runs`, with timestamps in Unix milliseconds |
+
+`--runs` lists each `feature`, `followup`, and `restack` run with how long it took, its push gate,
+and its result. What triggered a follow-up and why a run stopped go on their own lines:
+
+```text
+RUN  KIND      TIME     GATE    RESULT
+3    feature   1h 5m    -       done
+5    followup  4m       open    failed
+  trigger: failing checks lint, test; review; 2 threads
+  reason: the agent exited
+12   followup  running  closed  -
+  trigger: failing checks lint
+```
+
+If the latest run hasn't ended, `TIME` shows the job's state, such as `running` or `awaiting_push`.
 
 ### `openmill open <id>`
 
