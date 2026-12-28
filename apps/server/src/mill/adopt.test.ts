@@ -304,6 +304,8 @@ describe("adoptJob", () => {
       unresolvedThreads: [],
       heldThreads: [],
       latestReviewId: null,
+      threadComments: {},
+      changesRequestedReviewId: null,
     });
 
     expect(getJob(db, childRow!.key)?.restack).toEqual({ base: "main", cut: "deadbeef" });
@@ -499,6 +501,8 @@ describe("adoptJob", () => {
       unresolvedThreads: [],
       heldThreads: [],
       latestReviewId: null,
+      threadComments: {},
+      changesRequestedReviewId: null,
     });
 
     const followups = createFollowupRunner(ctx, { get: () => DEFAULT_CONFIG });

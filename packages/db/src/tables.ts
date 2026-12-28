@@ -75,6 +75,8 @@ export const prObservations: Table<PrObservationRow> = {
     unresolvedThreads: "json",
     heldThreads: "json",
     latestReviewId: "text",
+    threadComments: "json",
+    changesRequestedReviewId: "text",
     readyNotifiedSha: "text",
     mergeable: "boolean",
   },

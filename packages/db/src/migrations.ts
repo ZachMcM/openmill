@@ -146,4 +146,8 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE jobs ADD COLUMN prTitle text;
   `,
+  `
+  ALTER TABLE pr_observations ADD COLUMN threadComments text NOT NULL DEFAULT '{}';
+  ALTER TABLE pr_observations ADD COLUMN changesRequestedReviewId text;
+  `,
 ];

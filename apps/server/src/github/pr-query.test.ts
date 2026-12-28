@@ -40,14 +40,25 @@ describe("parseWatchResponse", () => {
             isResolved: false,
             author: { login: "ZachMcM", association: "OWNER" },
             latestAuthor: { login: "drive-by", association: "NONE" },
+            latestCommentId: "PRRC_kwDOC1b",
+            latestByViewer: false,
           },
           {
             id: "PRRT_kwDOQ2",
             isResolved: false,
             author: { login: "copilot-pull-request-reviewer[bot]", association: "NONE" },
             latestAuthor: { login: "copilot-pull-request-reviewer[bot]", association: "NONE" },
+            latestCommentId: "PRRC_kwDOC2",
+            latestByViewer: false,
           },
-          { id: "PRRT_kwDOQ3", isResolved: true, author: null, latestAuthor: null },
+          {
+            id: "PRRT_kwDOQ3",
+            isResolved: true,
+            author: null,
+            latestAuthor: null,
+            latestCommentId: "PRRC_kwDOC3",
+            latestByViewer: false,
+          },
         ],
         reviews: [
           {
@@ -55,16 +66,32 @@ describe("parseWatchResponse", () => {
             state: "COMMENTED",
             submittedAt: "2026-11-17T21:04:11Z",
             author: { login: "ZachMcM", association: "OWNER" },
+            body: "",
           },
           {
             id: "PRR_kwDOR2",
             state: "PENDING",
             submittedAt: null,
             author: { login: "drive-by", association: "NONE" },
+            body: "Still drafting",
           },
         ],
       },
       more: [{ connection: "reviewThreads", after: "Y3Vyc29yOnYyOpHOThreads" }],
+    });
+  });
+
+  it("drops the comment ID of an unsubmitted draft", () => {
+    const json = structuredClone(fixture);
+    const draft = json.data.repository.pr2.reviewThreads.nodes[1]?.latest.nodes[0];
+
+    if (draft) {
+      draft.state = "PENDING";
+    }
+
+    expect(parseWatchResponse(json).prs.get(2)?.snapshot.threads[1]).toMatchObject({
+      id: "PRRT_kwDOQ2",
+      latestCommentId: null,
     });
   });
 
@@ -84,7 +111,13 @@ describe("parseWatchResponse", () => {
 
   it("appends later pages and reports whether more remain", () => {
     const snapshot = parseWatchResponse(fixture).prs.get(2)?.snapshot;
-    const dev = { author: { type: "User", login: "dev" }, authorAssociation: "MEMBER" };
+    const dev = {
+      id: "PRRC_kwDOC4",
+      state: "SUBMITTED",
+      viewerDidAuthor: true,
+      author: { type: "User", login: "dev" },
+      authorAssociation: "MEMBER",
+    };
     const page = {
       data: {
         repository: {
@@ -112,5 +145,9 @@ describe("parseWatchResponse", () => {
       "PRRT_kwDOQ3",
       "PRRT_kwDOQ4",
     ]);
+    expect(snapshot?.threads.at(-1)).toMatchObject({
+      latestCommentId: "PRRC_kwDOC4",
+      latestByViewer: true,
+    });
   });
 });

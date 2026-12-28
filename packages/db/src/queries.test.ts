@@ -181,6 +181,8 @@ test("upserts PR observations", () => {
     headSha: "abc",
     checks: { state: null, checks: [] },
     unresolvedThreads: ["t1"],
+    threadComments: { t1: "c1" },
+    changesRequestedReviewId: "r1",
   };
 
   saveObservation(db, observation);

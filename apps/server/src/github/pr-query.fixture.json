@@ -120,6 +120,9 @@
               "starter": {
                 "nodes": [
                   {
+                    "id": "PRRC_kwDOC1",
+                    "state": "SUBMITTED",
+                    "viewerDidAuthor": true,
                     "author": {
                       "type": "User",
                       "login": "ZachMcM"
@@ -131,6 +134,9 @@
               "latest": {
                 "nodes": [
                   {
+                    "id": "PRRC_kwDOC1b",
+                    "state": "SUBMITTED",
+                    "viewerDidAuthor": false,
                     "author": {
                       "type": "User",
                       "login": "drive-by"
@@ -146,6 +152,9 @@
               "starter": {
                 "nodes": [
                   {
+                    "id": "PRRC_kwDOC2",
+                    "state": "SUBMITTED",
+                    "viewerDidAuthor": false,
                     "author": {
                       "type": "Bot",
                       "login": "copilot-pull-request-reviewer"
@@ -157,6 +166,9 @@
               "latest": {
                 "nodes": [
                   {
+                    "id": "PRRC_kwDOC2",
+                    "state": "SUBMITTED",
+                    "viewerDidAuthor": false,
                     "author": {
                       "type": "Bot",
                       "login": "copilot-pull-request-reviewer"
@@ -172,6 +184,9 @@
               "starter": {
                 "nodes": [
                   {
+                    "id": "PRRC_kwDOC3",
+                    "state": "SUBMITTED",
+                    "viewerDidAuthor": false,
                     "author": null,
                     "authorAssociation": "NONE"
                   }
@@ -180,6 +195,9 @@
               "latest": {
                 "nodes": [
                   {
+                    "id": "PRRC_kwDOC3",
+                    "state": "SUBMITTED",
+                    "viewerDidAuthor": false,
                     "author": null,
                     "authorAssociation": "NONE"
                   }
@@ -202,7 +220,8 @@
                 "type": "User",
                 "login": "ZachMcM"
               },
-              "authorAssociation": "OWNER"
+              "authorAssociation": "OWNER",
+              "body": ""
             },
             {
               "id": "PRR_kwDOR2",
@@ -212,7 +231,8 @@
                 "type": "User",
                 "login": "drive-by"
               },
-              "authorAssociation": "NONE"
+              "authorAssociation": "NONE",
+              "body": "Still drafting"
             }
           ]
         }

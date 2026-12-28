@@ -12,7 +12,13 @@ import {
 import { runnerLabel, type ThreadState } from "../runner/types.ts";
 import { branchState, samePath } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
-import { adoptBranchPr, finishRun, waitForInput, type RefreshPr } from "./finish-run.ts";
+import {
+  adoptBranchPr,
+  finishRun,
+  refreshAfterRun,
+  waitForInput,
+  type RefreshPr,
+} from "./finish-run.ts";
 import { completeFollowup } from "./followups.ts";
 import {
   endRun,
@@ -105,7 +111,7 @@ export async function applyGoneSession(
       return;
     case "awaiting_push":
       if (run) {
-        await completeIfPushed(ctx, job, run);
+        await completeIfPushed(ctx, job, run, refreshPr);
       }
 
       return;
@@ -210,7 +216,7 @@ async function onAwaitingPush(
     }
 
     if (!hasNewerTurn(run, thread)) {
-      await completeIfPushed(ctx, job, run, thread);
+      await completeIfPushed(ctx, job, run, refreshPr, thread);
 
       return;
     }
@@ -230,6 +236,7 @@ async function completeIfPushed(
   ctx: MillDeps,
   job: Job,
   run: Run,
+  refreshPr: RefreshPr,
   thread?: ThreadState,
 ): Promise<void> {
   const branch = await branchState(job.worktreePath, job.branchName, run.startSha).catch(
@@ -243,6 +250,8 @@ async function completeIfPushed(
   if (!branch || branch.unpushed || branch.dirty) {
     return;
   }
+
+  await refreshAfterRun(ctx, job, run, refreshPr);
 
   if (
     getJob(ctx.db, job.key)?.state !== "awaiting_push" ||
