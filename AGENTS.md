@@ -58,6 +58,9 @@ Use `pnpm` across the workspace.
 - **Runners.** A job stores its runner when it is added, and everything after that uses the job's
   runner, never the config setting. Runner-specific behavior belongs behind the `Runner` interface.
   For a Rex job, `threadId` is the block ID and `provider` is the agent.
+- **Server factories.** Pass static daemon objects (`db`, `runners`, `github`, the config store)
+  directly. Use function parameters for outbound events, named `on<Event>`, and for narrow policy or
+  projection hooks that cross a domain boundary, such as `recheckAt` and `targets`.
 - **Packaging.** Workspace packages export TypeScript source directly. Only `apps/cli` is bundled
   with `tsdown` into a standalone `dist/bin/openmill.mjs` for GitHub Releases (`install.sh`);
   static assets loaded via `import.meta.url` are copied in `apps/cli/tsdown.config.ts`.

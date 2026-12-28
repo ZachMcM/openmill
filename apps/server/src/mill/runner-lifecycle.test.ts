@@ -23,7 +23,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DiscoveredPr } from "../github/discover.ts";
 import type { Runner, ThreadLookup, ThreadState } from "../runner/types.ts";
-import { ThreadWatcher, isTracked } from "../runner/thread-watcher.ts";
+import { ThreadWatcher } from "../runner/thread-watcher.ts";
 import { cancelJob, openJob } from "./actions.ts";
 import { addBatch, addJob } from "./add.ts";
 import type { MillContext } from "./context.ts";
@@ -239,8 +239,8 @@ describe("timed statuses", () => {
       show: async () => makeThread({ status: "idle", statusUpdatedAt: new Date(updatedAt) }),
     });
     const watcher = new ThreadWatcher({
-      runnerFor: () => runner,
-      jobs: () => [getJob(db, 1) as Job].filter(isTracked),
+      db,
+      runners: { rex: runner },
       onThread: async (_job, thread) => {
         seen.push(thread);
       },

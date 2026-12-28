@@ -1,6 +1,12 @@
 import type { JobState, RunnerName } from "@openmill/core";
-import type { Job } from "@openmill/db";
-import { justWentIdle, type Runner, type ThreadLookup, type ThreadState } from "./types.ts";
+import { listJobs, type Db, type Job } from "@openmill/db";
+import {
+  justWentIdle,
+  type Runner,
+  type Runners,
+  type ThreadLookup,
+  type ThreadState,
+} from "./types.ts";
 
 const THREAD_POLL_MS = 2_500;
 const IDLE_POLL_MS = 15_000;
@@ -24,8 +30,8 @@ const SHOWN_STATES: readonly JobState[] = ["running", "needs_input"];
 export type TrackedJob = Job & { threadId: string };
 
 export interface ThreadWatcherOptions {
-  runnerFor: (job: TrackedJob) => Runner;
-  jobs: () => TrackedJob[];
+  db: Db;
+  runners: Runners;
   onThread: (job: TrackedJob, thread: ThreadState | "gone") => Promise<void>;
   // When to check an unchanged thread again because a time limit passes. Must be after now.
   recheckAt: (job: TrackedJob, thread: ThreadState, now: number) => number | undefined;
@@ -101,6 +107,14 @@ export class ThreadWatcher {
     await this.polling;
   }
 
+  private trackedJobs(): TrackedJob[] {
+    const { db, runners } = this.options;
+
+    return listJobs(db)
+      .filter(isTracked)
+      .filter((job) => runners[job.runner] !== undefined);
+  }
+
   private run(): Promise<void> {
     if (this.closed) {
       return Promise.resolve();
@@ -120,7 +134,7 @@ export class ThreadWatcher {
       return;
     }
 
-    const tracked = this.options.jobs();
+    const tracked = this.trackedJobs();
 
     this.syncWatches(tracked);
     clearTimeout(this.timer);
@@ -138,24 +152,24 @@ export class ThreadWatcher {
   }
 
   private syncWatches(tracked: TrackedJob[]): void {
-    const jobs = new Map(tracked.map((job) => [job.runner, job]));
+    const names = new Set(tracked.map((job) => job.runner));
 
     for (const [name, stop] of this.watches) {
-      if (!jobs.has(name)) {
+      if (!names.has(name)) {
         stop();
         this.watches.delete(name);
         this.connected.delete(name);
       }
     }
 
-    for (const [name, job] of jobs) {
+    for (const name of names) {
       if (this.watches.has(name)) {
         continue;
       }
 
-      const stop = this.options.runnerFor(job).watch?.({
+      const stop = this.options.runners[name]?.watch?.({
         isTracked: (threadId) =>
-          this.options.jobs().some((other) => other.runner === name && other.threadId === threadId),
+          this.trackedJobs().some((other) => other.runner === name && other.threadId === threadId),
         onChange: () => this.wake(name),
         onConnection: (connected) => {
           if (connected) {
@@ -200,7 +214,7 @@ export class ThreadWatcher {
     this.woken = false;
     this.changed.clear();
 
-    const tracked = this.options.jobs();
+    const tracked = this.trackedJobs();
     const groups = Map.groupBy(tracked, pollKey);
     const checked = new Map<string, GroupCheck>();
 
@@ -236,10 +250,10 @@ export class ThreadWatcher {
   }
 
   private async checkGroup(group: [TrackedJob, ...TrackedJob[]]): Promise<GroupCheck> {
-    const { runnerFor, onThread, log } = this.options;
+    const { runners, onThread, log } = this.options;
     const [first] = group;
     const { repoPath } = first;
-    const runner = runnerFor(first);
+    const runner = runners[first.runner] as Runner;
     const startedAt = Date.now();
     let failed = false;
     let recheckAt = Infinity;
