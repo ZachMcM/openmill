@@ -35,8 +35,8 @@ describe("config", () => {
       resolveConfig({
         concurrency: 3,
         provider: "codex",
-        model: "sonnet",
-        effort: "high",
+        model: " ",
+        effort: "",
         extra: 1,
         trusted_bots: ["a[bot]", "b[bot]"],
       }),
@@ -76,16 +76,18 @@ describe("config", () => {
     });
   });
 
-  it("reads the runner and agent from the root only and drops invalid values", () => {
-    expect(resolveConfig({ runner: "rex", agent: "codex" })).toMatchObject({
-      runner: "rex",
-      agent: "codex",
+  it("reads runner, agent, model, and effort globally and per repo and drops invalid values", () => {
+    const settings = { runner: "rex", agent: "codex", model: "gpt", effort: "high" };
+
+    expect(resolveConfig({ ...settings, repos: { "/work/app": settings } })).toMatchObject({
+      ...settings,
+      repos: { "/work/app": settings },
     });
 
     const invalid = resolveConfig({
       runner: "tmux",
       agent: "gemini",
-      repos: { "/work/app": { runner: "rex", agent: "claude" } },
+      repos: { "/work/app": { runner: "tmux", agent: "gemini", model: " " } },
     });
 
     expect(invalid.runner).toBe("t3");
@@ -110,6 +112,22 @@ describe("config", () => {
     });
     expect(resolveRepoConfig(config, "/work/other")).toMatchObject({ concurrency: 4 });
     expect(resolveRepoConfig(config, "/work/other")).not.toHaveProperty("base");
+  });
+
+  it("merges a repo's runner, agent, model, and effort over the global ones", () => {
+    const global = { runner: "rex", agent: "claude", model: "opus", effort: "high" };
+    const config = resolveConfig({
+      ...global,
+      repos: { "/work/app": { agent: "codex", model: "gpt" }, "/work/t3": { runner: "t3" } },
+    });
+
+    expect(resolveRepoConfig(config, "/work/app")).toMatchObject({
+      ...global,
+      agent: "codex",
+      model: "gpt",
+    });
+    expect(resolveRepoConfig(config, "/work/t3")).toMatchObject({ ...global, runner: "t3" });
+    expect(resolveRepoConfig(config, "/work/other")).toMatchObject(global);
   });
 
   it("resolves a prompt from the repo, then global config, then the default", () => {
@@ -143,8 +161,6 @@ describe("config", () => {
     expect(Object.keys(repoProperties)).toEqual(
       expect.arrayContaining([...REPO_CONFIG_KEYS, "prompts"]),
     );
-    expect(repoProperties).not.toHaveProperty("runner");
-    expect(repoProperties).not.toHaveProperty("agent");
     expect(Object.keys(properties.prompts.properties)).toEqual([...PROMPT_KINDS]);
   });
 });

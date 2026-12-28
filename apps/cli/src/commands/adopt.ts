@@ -5,9 +5,11 @@ import {
   parseEffort,
   parseModel,
   parseProvider,
+  RUNNERS,
   validateJobId,
+  type RunnerName,
 } from "@openmill/core";
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import pc from "picocolors";
 import { warnUnusableAgents } from "../lib/agent-warnings.ts";
 import { connect } from "../lib/connect.ts";
@@ -19,6 +21,7 @@ interface AdoptOptions {
   deps: string[];
   repo?: string;
   base?: string;
+  runner?: RunnerName;
   provider?: string;
   model?: string;
   effort?: string;
@@ -37,6 +40,12 @@ export function adoptCommand(): Command {
     )
     .option("--repo <path>", "target repo (default: the git root of the current directory)")
     .option("--base <branch>", "base branch when adopting a branch with no open PR and no --deps")
+    .addOption(
+      new Option(
+        "--runner <name>",
+        "where follow-ups and restacks run (default: the repo's or global runner)",
+      ).choices(RUNNERS),
+    )
     .option(
       "--provider <name>",
       `agent for follow-ups and restacks: ${AGENTS.join(", ")} on Rex, a provider on T3 Code (needs --model there)`,
@@ -80,6 +89,7 @@ export function adoptCommand(): Command {
           id,
           dependsOn,
           base: options.base,
+          runner: options.runner,
           provider: options.provider,
           model: options.model,
           effort: options.effort,
@@ -94,6 +104,6 @@ export function adoptCommand(): Command {
       console.log(
         `${pc.green("adopted")} ${pc.bold(job.id)} ${state(job.state)} ${pc.dim(`(${details.join(", ")})`)}`,
       );
-      await warnUnusableAgents([{ runner: job.runner, agent: options.provider }]);
+      await warnUnusableAgents([{ runner: job.runner, agent: job.provider }]);
     });
 }

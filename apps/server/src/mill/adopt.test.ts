@@ -191,6 +191,7 @@ describe("adoptJob", () => {
       id: "feat-oauth",
       state: "done",
       runner: "t3",
+      provider: null,
       branch: "feat/oauth",
       prBaseBranch: "main",
       prUrl: pr.url,
@@ -235,6 +236,47 @@ describe("adoptJob", () => {
     ]);
   });
 
+  it("picks the runner from the request, then the repo's config", async () => {
+    const { repo } = createRepo("https://github.com/org/repo.git");
+    const lookups: Array<string | undefined> = [];
+    const ctx = makeDeps({
+      viewPr: async (_repo, ref) =>
+        makePr({
+          number: Number(ref),
+          url: `https://github.com/org/repo/pull/${ref}`,
+          headRefName: `feat/${ref}`,
+        }),
+    });
+
+    ctx.runners.rex = makeRunner({
+      callerSessionId: async (block) => {
+        lookups.push(block);
+
+        return "session-1";
+      },
+    });
+
+    const request = { repo, dependsOn: [], rexBlock: "block-1" };
+    const t3Default: Config = { ...DEFAULT_CONFIG, agent: "claude" };
+    const rexRepo: Config = {
+      ...DEFAULT_CONFIG,
+      repos: { [repo]: { runner: "rex", agent: "codex", model: "gpt" } },
+    };
+
+    await adoptJob(ctx, { ...request, target: "1", runner: "t3" }, rexRepo);
+    expect(lookups).toEqual([]);
+
+    await adoptJob(ctx, { ...request, target: "2", runner: "rex" }, t3Default);
+    await adoptJob(ctx, { ...request, target: "3" }, rexRepo);
+    expect(lookups).toEqual(["block-1", "block-1"]);
+
+    expect(listJobs(db).toSorted((a, b) => a.id.localeCompare(b.id))).toMatchObject([
+      { id: "feat-1", runner: "t3", provider: null, model: null, rexSessionId: null },
+      { id: "feat-2", runner: "rex", provider: "claude", model: null, rexSessionId: "session-1" },
+      { id: "feat-3", runner: "rex", provider: "codex", model: "gpt", rexSessionId: "session-1" },
+    ]);
+  });
+
   it("auto-infers dependency edges from the PR base branch and lets children stack and restack", async () => {
     const { repo } = createRepo();
     const ctx = makeDeps({
@@ -274,7 +316,7 @@ describe("adoptJob", () => {
       DEFAULT_CONFIG,
     );
 
-    expect(grandchild).toEqual({ id: "grandchild", action: "added", runner: "t3" });
+    expect(grandchild).toEqual({ id: "grandchild", action: "added", runner: "t3", provider: null });
 
     const jobs = listJobs(db);
     const graph = graphFor(jobs, new Map(jobs.map((job) => [job.key, job])), listDependencies(db));
@@ -356,6 +398,7 @@ describe("adoptJob", () => {
       id: "feat-wip",
       state: "needs_input",
       runner: "t3",
+      provider: null,
       branch: "feat/wip",
       prBaseBranch: "main",
       prUrl: null,
@@ -384,7 +427,7 @@ describe("adoptJob", () => {
       DEFAULT_CONFIG,
     );
 
-    expect(stacked).toEqual({ id: "child", action: "added", runner: "t3" });
+    expect(stacked).toEqual({ id: "child", action: "added", runner: "t3", provider: null });
     expect((await listJobsView(ctx.db, { repo })).jobs.map((job) => job.id)).toEqual([
       "feat-wip",
       "child",

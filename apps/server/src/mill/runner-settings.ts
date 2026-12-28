@@ -1,4 +1,10 @@
-import { AGENTS, type Config, type ParsedValue, type RunnerName } from "@openmill/core";
+import {
+  AGENTS,
+  modelDefaults,
+  type ParsedValue,
+  type ResolvedRepoConfig,
+  type RunnerName,
+} from "@openmill/core";
 import { isAgent, unsupportedAgent } from "../runner/rex/agents.ts";
 
 export interface RunnerSettings {
@@ -8,14 +14,28 @@ export interface RunnerSettings {
   effort: string | null;
 }
 
+// Fills in what the job leaves out from its repo's config.
 export function resolveRunnerSettings(
-  config: Config,
+  config: ResolvedRepoConfig,
   settings: RunnerSettings,
 ): ParsedValue<RunnerSettings> {
-  if (settings.runner === "t3") {
-    const error = modelOverrideError(settings.provider, settings.model, settings.effort);
+  const { runner } = settings;
 
-    return error ? { ok: false, error } : { ok: true, value: settings };
+  if (runner === "t3") {
+    const { provider } = settings;
+    const defaults = modelDefaults(config, runner);
+    const model = settings.model ?? defaults.model ?? null;
+    const error = modelOverrideError(provider, model, settings.effort);
+
+    if (error) {
+      return { ok: false, error };
+    }
+
+    // T3 Code can't set an effort without a provider and model.
+    const effort =
+      settings.effort ?? (provider !== null && model !== null ? defaults.effort : null) ?? null;
+
+    return { ok: true, value: { runner, provider, model, effort } };
   }
 
   const provider = settings.provider ?? config.agent;
@@ -27,9 +47,21 @@ export function resolveRunnerSettings(
     };
   }
 
-  return isAgent(provider)
-    ? { ok: true, value: { ...settings, provider } }
-    : { ok: false, error: unsupportedAgent(provider) };
+  if (!isAgent(provider)) {
+    return { ok: false, error: unsupportedAgent(provider) };
+  }
+
+  const defaults = modelDefaults(config, runner, provider);
+
+  return {
+    ok: true,
+    value: {
+      runner,
+      provider,
+      model: settings.model ?? defaults.model ?? null,
+      effort: settings.effort ?? defaults.effort ?? null,
+    },
+  };
 }
 
 function modelOverrideError(

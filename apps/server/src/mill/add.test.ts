@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ApiError } from "../http/validate.ts";
 import { addBatch, addJob } from "./add.ts";
 import { resolveRunnerSettings } from "./runner-settings.ts";
-import { makeMillDeps } from "./test-helpers.ts";
+import { makeMillDeps, makeRunner } from "./test-helpers.ts";
 
 let db: Db;
 const tempDirs: string[] = [];
@@ -108,6 +108,31 @@ describe("resolveRunnerSettings", () => {
       resolveRunnerSettings(config, { runner: "rex", ...none, provider: "claudeAgent" }),
     ).toEqual({ ok: false, error: expect.stringMatching(/"claudeAgent".*claude, codex/) });
   });
+
+  const rexOpus = { ...config, runner: "rex" as const, model: "opus", effort: "high" };
+  const t3Opus = { ...rexOpus, runner: "t3" as const };
+
+  it.each([
+    ["the default agent", rexOpus, { runner: "rex" }, ["claude", "opus", "high"]],
+    ["an explicit model", rexOpus, { runner: "rex", model: "haiku" }, ["claude", "haiku", "high"]],
+    ["another agent", rexOpus, { runner: "rex", provider: "codex" }, ["codex", null, null]],
+    ["Rex on a T3 Code default", t3Opus, { runner: "rex" }, ["claude", null, null]],
+    ["T3 Code on a Rex default", rexOpus, { runner: "t3" }, [null, null, null]],
+    ["T3 Code without a provider", t3Opus, { runner: "t3" }, [null, "opus", null]],
+    [
+      "T3 Code with a provider",
+      t3Opus,
+      { runner: "t3", provider: "claudeAgent" },
+      ["claudeAgent", "opus", "high"],
+    ],
+  ] as const)("applies the configured model and effort to %s", (_name, defaults, job, expected) => {
+    const [provider, model, effort] = expected;
+
+    expect(resolveRunnerSettings(defaults, { ...none, ...job })).toEqual({
+      ok: true,
+      value: { runner: job.runner, provider, model, effort },
+    });
+  });
 });
 
 describe("addBatch", () => {
@@ -134,9 +159,9 @@ describe("addBatch", () => {
     );
 
     expect(result.jobs).toEqual([
-      { id: "ui", action: "added", runner: "t3", dependsOn: ["api"] },
-      { id: "api", action: "added", runner: "t3", dependsOn: ["schema"] },
-      { id: "schema", action: "added", runner: "t3", dependsOn: [] },
+      { id: "ui", action: "added", runner: "t3", provider: null, dependsOn: ["api"] },
+      { id: "api", action: "added", runner: "t3", provider: null, dependsOn: ["schema"] },
+      { id: "schema", action: "added", runner: "t3", provider: null, dependsOn: [] },
     ]);
     expect(schedules).toBe(1);
     expect(depEdgesById()).toEqual([
@@ -186,12 +211,19 @@ describe("addBatch", () => {
     );
 
     expect(result.jobs).toEqual([
-      { id: "eng-140", action: "added", runner: "t3", dependsOn: [] },
-      { id: "add-tests-login-api", action: "added", runner: "t3", dependsOn: ["eng-140"] },
+      { id: "eng-140", action: "added", runner: "t3", provider: null, dependsOn: [] },
+      {
+        id: "add-tests-login-api",
+        action: "added",
+        runner: "t3",
+        provider: null,
+        dependsOn: ["eng-140"],
+      },
       {
         id: "add-tests-login-api-2",
         action: "added",
         runner: "t3",
+        provider: null,
         dependsOn: ["add-tests-login-api"],
       },
     ]);
@@ -223,9 +255,9 @@ describe("addBatch", () => {
     );
 
     expect(result.jobs).toEqual([
-      { id: "b", action: "updated", runner: "t3", dependsOn: [] },
-      { id: "c", action: "updated", runner: "t3", dependsOn: ["b"] },
-      { id: "d", action: "added", runner: "t3", dependsOn: ["c"] },
+      { id: "b", action: "updated", runner: "t3", provider: null, dependsOn: [] },
+      { id: "c", action: "updated", runner: "t3", provider: null, dependsOn: ["b"] },
+      { id: "d", action: "added", runner: "t3", provider: null, dependsOn: ["c"] },
     ]);
     expect(depEdgesById()).toEqual([
       ["c", "b"],
@@ -389,8 +421,14 @@ describe("addBatch", () => {
     );
 
     expect(forced.jobs).toEqual([
-      { id: "running-1", action: "requeued", runner: "t3", dependsOn: [] },
-      { id: "running-2", action: "requeued", runner: "t3", dependsOn: ["running-1"] },
+      { id: "running-1", action: "requeued", runner: "t3", provider: null, dependsOn: [] },
+      {
+        id: "running-2",
+        action: "requeued",
+        runner: "t3",
+        provider: null,
+        dependsOn: ["running-1"],
+      },
     ]);
     expect(latestRun(db, running.key)?.endedAt).not.toBeNull();
     expect(listJobs(db).find((job) => job.key === started2.key)?.state).toBe("queued");
@@ -506,9 +544,9 @@ describe("addBatch", () => {
     );
 
     expect(result.jobs).toEqual([
-      { id: "shared-id", action: "added", runner: "t3", dependsOn: [] },
-      { id: "shared-id", action: "added", runner: "t3", dependsOn: [] },
-      { id: "child", action: "added", runner: "t3", dependsOn: ["shared-id"] },
+      { id: "shared-id", action: "added", runner: "t3", provider: null, dependsOn: [] },
+      { id: "shared-id", action: "added", runner: "t3", provider: null, dependsOn: [] },
+      { id: "child", action: "added", runner: "t3", provider: null, dependsOn: ["shared-id"] },
     ]);
     expect(listJobs(db)).toHaveLength(3);
   });
@@ -552,6 +590,88 @@ describe("addBatch", () => {
       effort: null,
       threadId: null,
       agentSessionId: null,
+    });
+  });
+
+  it("picks the runner from the job, then the repo's config, then the global config", async () => {
+    const [app, other] = [createRepo(), createRepo()];
+    const lookups: Array<string | undefined> = [];
+    const ctx = makeMillDeps({
+      db,
+      runners: {
+        t3: makeRunner(),
+        rex: makeRunner({
+          callerSessionId: async (block) => {
+            lookups.push(block);
+
+            return "session-1";
+          },
+        }),
+      },
+    });
+    const config: Config = {
+      ...DEFAULT_CONFIG,
+      repos: { [app]: { runner: "rex", agent: "claude", model: "opus", effort: "high" } },
+    };
+
+    await addBatch(
+      ctx,
+      {
+        rexBlock: "block-1",
+        jobs: [promptReq(app, { id: "flag", runner: "t3" }), promptReq(other, { id: "global" })],
+      },
+      config,
+    );
+    expect(lookups).toEqual([]);
+
+    const result = await addJob(
+      ctx,
+      { ...promptReq(app, { id: "repo" }), rexBlock: "block-1" },
+      config,
+    );
+
+    expect(result).toEqual({ id: "repo", action: "added", runner: "rex", provider: "claude" });
+    expect(lookups).toEqual(["block-1"]);
+
+    const none = { provider: null, model: null, effort: null, rexSessionId: null };
+
+    expect(new Map(listJobs(db).map((job) => [job.id, job]))).toMatchObject(
+      new Map([
+        ["flag", expect.objectContaining({ runner: "t3", ...none })],
+        ["global", expect.objectContaining({ runner: "t3", ...none })],
+        [
+          "repo",
+          expect.objectContaining({
+            runner: "rex",
+            provider: "claude",
+            model: "opus",
+            effort: "high",
+            rexSessionId: "session-1",
+          }),
+        ],
+      ]),
+    );
+  });
+
+  it("drops saved settings that belong to the runner or agent a queued job leaves", async () => {
+    const repo = createRepo();
+    const ctx = makeMillDeps({ db });
+    const stored = () => listJobs(db)[0];
+    const add = (overrides: Partial<AddRequest>) =>
+      addJob(ctx, promptReq(repo, { id: "job", ...overrides }), DEFAULT_CONFIG);
+
+    await add({ runner: "rex", provider: "claude", model: "opus", effort: "high" });
+    await add({ provider: "codex" });
+    expect(stored()).toMatchObject({ runner: "rex", provider: "codex", model: null, effort: null });
+
+    const freshWorktree = stored()?.worktreePath;
+
+    updateJob(db, stored()?.key as number, { worktreePath: join(repo, "old") });
+    await add({ runner: "t3" });
+    expect(stored()).toMatchObject({
+      runner: "t3",
+      provider: null,
+      worktreePath: freshWorktree,
     });
   });
 });

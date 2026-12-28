@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isRecord, type ParsedValue } from "./config.ts";
+import { isRecord, RUNNERS, type ParsedValue, type RunnerName } from "./config.ts";
 import { ancestors, findCycle, stackParent } from "./graph.ts";
 import { parseTarget, validateJobId, type IdSource, type JobTarget } from "./targets.ts";
 
@@ -11,6 +11,7 @@ const nonEmptyTrimmedString = z
 const batchDefaultsShape = {
   repo: nonEmptyTrimmedString.optional(),
   base: nonEmptyTrimmedString.optional(),
+  runner: z.enum(RUNNERS).optional(),
   provider: nonEmptyTrimmedString.optional(),
   model: nonEmptyTrimmedString.optional(),
   effort: nonEmptyTrimmedString.optional(),
@@ -41,6 +42,7 @@ type BatchJobInput = z.infer<typeof batchJobInputSchema>;
 export interface BatchDefaults {
   repo?: string;
   base?: string;
+  runner?: RunnerName;
   provider?: string;
   model?: string;
   effort?: string;
@@ -61,6 +63,7 @@ export interface ParsedBatchJob {
   interactive: boolean;
   repo: string | undefined;
   base: string | undefined;
+  runner: RunnerName | undefined;
   provider: string | undefined;
   model: string | undefined;
   effort: string | undefined;
@@ -236,6 +239,7 @@ export function parseBatchInput(
       interactive: job.interactive,
       repo,
       base: job.base ?? defaults?.base ?? topLevel.base,
+      runner: job.runner ?? defaults?.runner ?? topLevel.runner,
       provider: job.provider ?? defaults?.provider ?? topLevel.provider,
       model: job.model ?? defaults?.model ?? topLevel.model,
       effort: job.effort ?? defaults?.effort ?? topLevel.effort,

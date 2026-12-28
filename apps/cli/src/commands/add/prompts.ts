@@ -1,15 +1,18 @@
+import { resolve } from "node:path";
 import * as p from "@clack/prompts";
 import {
   AGENT_LABELS,
   EFFORTS,
   RUNNER_LABELS,
+  modelDefaults,
   parseEffort,
   parseProvider,
   validateJobId,
   type AgentName,
-  type Config,
   type IdSource,
   type JobSummary,
+  type ResolvedRepoConfig,
+  type RunnerName,
 } from "@openmill/core";
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
@@ -30,6 +33,7 @@ export interface AddOptions {
   interactive: boolean;
   repo?: string;
   base?: string;
+  runner?: RunnerName;
   provider?: string;
   model?: string;
   effort?: string;
@@ -173,8 +177,13 @@ async function promptModel(blank: string, required = false): Promise<string | un
   return model === "" ? undefined : model;
 }
 
-async function promptEffort(): Promise<string | undefined> {
-  const effort = await selectValue("Effort", EFFORT_OPTIONS, undefined, MODEL_DEFAULT);
+async function promptEffort(fallback?: string): Promise<string | undefined> {
+  const effort = await selectValue(
+    "Effort",
+    EFFORT_OPTIONS,
+    undefined,
+    fallback === undefined ? MODEL_DEFAULT : { label: `Default (${fallback})` },
+  );
 
   if (effort !== OTHER) {
     return effort;
@@ -192,26 +201,43 @@ async function promptEffort(): Promise<string | undefined> {
   ).trim();
 }
 
-async function promptRunnerOverrides({ runner, agent }: Config): Promise<Partial<AddOptions>> {
+async function promptRunnerOverrides(
+  runner: RunnerName,
+  config: ResolvedRepoConfig,
+): Promise<Partial<AddOptions>> {
   if (runner === "rex") {
+    const provider = await promptRexAgent(config.agent);
+    const defaults = modelDefaults(config, runner, provider);
+
     return {
-      provider: await promptRexAgent(agent),
-      model: await promptModel("the agent's default"),
-      effort: await promptEffort(),
+      provider,
+      model: await promptModel(defaults.model ?? "the agent's default"),
+      effort: await promptEffort(defaults.effort),
     };
   }
 
+  const defaults = modelDefaults(config, runner);
   const provider = await promptT3Provider();
-  const model = await promptModel("the T3 Code project default", provider !== undefined);
-  const effort = provider !== undefined && model !== undefined ? await promptEffort() : undefined;
+  const model = await promptModel(
+    defaults.model ?? "the T3 Code project default",
+    provider !== undefined && defaults.model === undefined,
+  );
+  const effort =
+    provider !== undefined && (model ?? defaults.model) !== undefined
+      ? await promptEffort(defaults.effort)
+      : undefined;
 
   return { provider, model, effort };
 }
 
-async function promptOverrides(config: Config, stacked: boolean): Promise<Partial<AddOptions>> {
+async function promptOverrides(
+  runner: RunnerName,
+  config: ResolvedRepoConfig,
+  stacked: boolean,
+): Promise<Partial<AddOptions>> {
   const override = answer(
     await p.confirm({
-      message: `Override base branch, ${config.runner === "rex" ? "agent" : "provider"}, model, or effort?`,
+      message: `Override base branch, ${runner === "rex" ? "agent" : "provider"}, model, or effort?`,
       initialValue: false,
     }),
   );
@@ -222,7 +248,7 @@ async function promptOverrides(config: Config, stacked: boolean): Promise<Partia
 
   const base = stacked ? undefined : await promptBase();
 
-  return { base, ...(await promptRunnerOverrides(config)) };
+  return { base, ...(await promptRunnerOverrides(runner, config)) };
 }
 
 export async function promptAdd(
@@ -230,7 +256,9 @@ export async function promptAdd(
   options: AddOptions,
   jobs: JobSummary[],
 ): Promise<{ resolved: ResolvedTargetInput; options: AddOptions }> {
-  const { config } = await client.config.get();
+  const { config: global, repo } = await client.config.get(resolve(options.repo ?? process.cwd()));
+  const config = repo?.resolved ?? global;
+  const runner = options.runner ?? config.runner;
   const kind = answer(
     await p.select<TargetKind>({
       message: "What do you want to queue?",
@@ -244,7 +272,7 @@ export async function promptAdd(
         {
           value: "session",
           label: "Interactive session",
-          hint: `worktree + ${RUNNER_LABELS[config.runner]} thread, no autonomous PR loop`,
+          hint: `worktree + ${RUNNER_LABELS[runner]} thread, no autonomous PR loop`,
         },
       ],
     }),
@@ -284,14 +312,14 @@ export async function promptAdd(
   );
   const merged: AddOptions = {
     ...options,
-    ...(hasOverride ? {} : await promptOverrides(config, deps.length > 0)),
+    ...(hasOverride ? {} : await promptOverrides(runner, config, deps.length > 0)),
     id,
     deps,
     prompt,
     interactive,
   };
 
-  if (config.runner === "rex" && !merged.provider && !config.agent) {
+  if (runner === "rex" && !merged.provider && !config.agent) {
     merged.provider = await promptRexAgent();
   }
 

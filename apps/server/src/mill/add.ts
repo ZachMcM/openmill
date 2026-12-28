@@ -5,6 +5,7 @@ import {
   canTransition,
   checkGraph,
   formatBatchJobError,
+  resolveRepoConfig,
   validateJobId,
   worktreePath,
   type AddAction,
@@ -15,6 +16,7 @@ import {
   type AddResult,
   type Config,
   type JobState,
+  type ResolvedRepoConfig,
 } from "@openmill/core";
 import {
   insertJob,
@@ -82,7 +84,9 @@ export async function addJob(
     throw new Error("addJobs returned no result");
   }
 
-  return { id: result.id, action: result.action, runner: result.runner };
+  const { id, action, runner, provider } = result;
+
+  return { id, action, runner, provider };
 }
 
 export async function addBatch(
@@ -119,7 +123,7 @@ async function addJobs(
         items,
         branchIdsByRepo.get(repoPath) ?? [],
         formatError,
-        config,
+        resolveRepoConfig(config, repoPath),
       ),
     );
   const initial = planAll(db);
@@ -148,6 +152,9 @@ async function addJobs(
           ...jobFields(plan.request),
           ...plan.settings,
           rexSessionId: plan.settings.runner === "rex" ? (rexSessionId ?? null) : null,
+          ...(plan.job && plan.job.runner !== plan.settings.runner
+            ? { worktreePath: worktreePath(paths, repoPath, plan.id), agentSessionId: null }
+            : {}),
         };
         let jobKey: number;
 
@@ -176,9 +183,6 @@ async function addJobs(
 
           updateJob(tx, plan.job.key, {
             ...fields,
-            ...(plan.job.runner === plan.settings.runner
-              ? {}
-              : { worktreePath: worktreePath(paths, repoPath, plan.id) }),
             state: "queued",
             baseBranch: null,
             prBaseBranch: null,
@@ -220,6 +224,7 @@ async function addJobs(
         id,
         action,
         runner: settings.runner,
+        provider: settings.provider,
         dependsOn,
       }));
   });
@@ -229,11 +234,12 @@ async function addJobs(
   return results;
 }
 
+// An unstarted job that switches runners may still hold a worktree from a launch that failed.
 function requeues(batches: readonly RepoBatchPlan[], formatError: JobErrorFormatter): Requeue[] {
   return batches
     .flatMap(({ plans }) => plans)
     .flatMap(({ index, id, action, job, settings }) =>
-      job && action === "requeued"
+      job && (action === "requeued" || job.runner !== settings.runner)
         ? {
             job,
             runner: settings.runner,
@@ -328,7 +334,7 @@ function planRepoBatch(
   items: readonly NormalizedRequest[],
   branchIds: readonly string[],
   formatError: JobErrorFormatter,
-  config: Config,
+  config: ResolvedRepoConfig,
 ): RepoBatchPlan {
   const existing = jobsById(tx, repoPath);
   const explicitIds = new Set<string>();
@@ -414,12 +420,7 @@ function planRepoBatch(
     }
 
     const kept = action === "updated" ? job : undefined;
-    const settings = resolveRunnerSettings(config, {
-      runner: kept?.runner ?? config.runner,
-      provider: item.request.provider ?? kept?.provider ?? null,
-      model: item.request.model ?? kept?.model ?? null,
-      effort: item.request.effort ?? kept?.effort ?? null,
-    });
+    const settings = resolveRunnerSettings(config, requestedSettings(item.request, kept, config));
 
     if (!settings.ok) {
       throw new ApiError(400, formatError(item.index, id, settings.error));
@@ -449,6 +450,26 @@ function planRepoBatch(
   }
 
   return { repoPath, existing, plans };
+}
+
+// A saved provider only carries over to the same runner, and a saved model and effort only to the
+// same provider.
+function requestedSettings(
+  request: AddRequest,
+  kept: Job | undefined,
+  config: ResolvedRepoConfig,
+): RunnerSettings {
+  const runner = request.runner ?? kept?.runner ?? config.runner;
+  const saved = kept?.runner === runner ? kept : undefined;
+  const provider = request.provider ?? saved?.provider ?? null;
+  const sameProvider = !saved?.provider || saved.provider === provider;
+
+  return {
+    runner,
+    provider,
+    model: request.model ?? (sameProvider ? saved?.model : null) ?? null,
+    effort: request.effort ?? (sameProvider ? saved?.effort : null) ?? null,
+  };
 }
 
 function jobFields(request: AddRequest) {

@@ -14,9 +14,10 @@ import {
 } from "@openmill/core";
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
-import { warnUnusableAgents } from "../../lib/agent-warnings.ts";
+import { warnConfiguredAgent } from "../../lib/agent-warnings.ts";
 import {
   AGENT_OPTIONS,
+  RUNNER_OPTIONS,
   configValidator,
   pickScope,
   scopeRepo,
@@ -42,7 +43,10 @@ export const NOT_SET = "(not set)";
 
 const DESCRIPTIONS: Record<Key, string> = {
   base: "base branch for jobs with no dependency",
+  runner: "where new jobs run",
   agent: "default agent for Rex jobs",
+  model: "default model for new jobs",
+  effort: "default effort for new jobs",
   concurrency: "maximum jobs running at once",
   notify_desktop: "native desktop notifications",
   trusted_bots: "bot logins whose reviews trigger follow-ups",
@@ -147,10 +151,19 @@ async function promptValue(snapshot: Snapshot, key: Key): Promise<string | undef
   const reset = inRepo && overridden ? { label: `Reset to global (${globalLabel})` } : undefined;
 
   switch (key) {
+    case "runner":
+      return selectValue(DESCRIPTIONS[key], RUNNER_OPTIONS, text(value), reset);
     case "agent":
-      return selectValue(DESCRIPTIONS[key], AGENT_OPTIONS, text(value), {
-        label: "None",
-        hint: "pass --provider for each job",
+      return selectValue(
+        DESCRIPTIONS[key],
+        AGENT_OPTIONS,
+        text(value),
+        inRepo ? reset : { label: "None", hint: "pass --provider for each job" },
+      );
+    case "model":
+    case "effort":
+      return promptText(key, explicit, {
+        blank: inRepo ? `inherits global (${globalLabel})` : "uses the runner's or agent's default",
       });
     case "review_push":
     case "ci_push":
@@ -203,8 +216,8 @@ async function saveKey(
 
   p.log.success(`${key}: ${currentValue(snapshot, key)}`);
 
-  if (key === "agent") {
-    await warnUnusableAgents([{ runner: snapshot.config.runner, agent: value }]);
+  if (key === "agent" || key === "runner") {
+    await warnConfiguredAgent(snapshot);
   }
 
   return snapshot;

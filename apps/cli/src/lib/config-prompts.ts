@@ -4,6 +4,8 @@ import * as p from "@clack/prompts";
 import {
   AGENT_LABELS,
   AGENTS,
+  RUNNER_LABELS,
+  RUNNERS,
   isRepoConfigKey,
   parseConfigValue,
   parseRepoConfigValue,
@@ -27,6 +29,7 @@ export interface ResetOption {
 
 export type Scope = { scope: "global" } | { scope: "repo"; repo: string };
 
+export const RUNNER_OPTIONS = RUNNERS.map((value) => ({ value, label: RUNNER_LABELS[value] }));
 export const AGENT_OPTIONS = AGENTS.map((value) => ({ value, label: AGENT_LABELS[value] }));
 
 const RESET = "";

@@ -17,10 +17,10 @@ The first CLI command that needs the daemon starts it in the background. State l
 
 ## Running jobs
 
-Each job stores its runner when you add it and never changes it, unless you re-add it with
-`--force`. Every job gets its own git worktree and branch. openmill doesn't keep the agent as its
-own child process, so running jobs survive an openmill server restart. When the server comes back
-up, it reads their status from the runner and picks up where it left off.
+Each job stores its runner when you add it and keeps it, unless you re-add it with `--force`, or
+with `--runner` before it starts. Every job gets its own git worktree and branch. openmill doesn't
+keep the agent as its own child process, so running jobs survive an openmill server restart. When
+the server comes back up, it reads their status from the runner and picks up where it left off.
 
 If the server is killed while a job is starting, the runner may have created a session that openmill
 never saved. On the next start, openmill looks for it: a T3 Code thread on the job's branch, or a
@@ -212,8 +212,8 @@ These apply to Rex jobs unless noted:
 - If you delete a job's Antigravity conversation, its next follow-up starts a new one without the
   original prompt, because Antigravity doesn't report that the old one is missing.
 - openmill's Grok Build support hasn't been tested with a signed-in account.
-- `openmill doctor` checks only the default agent. One you pick with `--provider` is checked when its
-  job starts, and the job fails if the agent is missing or too old.
+- `openmill doctor` checks only the global default agent. One from `--provider` or a repo's config
+  is checked when its job starts, and the job fails if the agent is missing or too old.
 - If you cancel a job at the moment openmill sends it a message, the agent may keep running.
 - Re-adding a job with `--force` can briefly show it as `failed` and send a notification before it is
   queued again.

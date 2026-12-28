@@ -107,6 +107,7 @@ describe("parseBatchJson and parseBatchInput", () => {
       {
         repo: "/top-repo",
         base: "develop",
+        runner: "t3",
         provider: "codex",
         model: "gpt-5",
         effort: "medium",
@@ -118,6 +119,7 @@ describe("parseBatchJson and parseBatchInput", () => {
             prompt: "Use per-job override",
             repo: "/job-repo",
             base: "release",
+            runner: "t3",
             model: "claude-opus-4-6",
             effort: "high",
             force: false,
@@ -128,6 +130,7 @@ describe("parseBatchJson and parseBatchInput", () => {
         defaults: {
           repo: "/cli-repo",
           base: "main",
+          runner: "rex",
           provider: "claudeAgent",
           model: "claude-sonnet-4-6",
           force: true,
@@ -144,6 +147,7 @@ describe("parseBatchJson and parseBatchInput", () => {
     expect(parsed.value[0]).toMatchObject({
       repo: "/cli-repo",
       base: "main",
+      runner: "rex",
       provider: "claudeAgent",
       model: "claude-sonnet-4-6",
       effort: "medium",
@@ -152,6 +156,7 @@ describe("parseBatchJson and parseBatchInput", () => {
     expect(parsed.value[1]).toMatchObject({
       repo: "/job-repo",
       base: "release",
+      runner: "t3",
       provider: "claudeAgent",
       model: "claude-opus-4-6",
       effort: "high",
