@@ -99,15 +99,25 @@ export function hasNewerTurn(run: Run, thread: ThreadState, now = Date.now()): b
   );
 }
 
+// Whether a needs_input job's turn has ended. T3 Code keeps the same run ID after a question is
+// answered, so a turn that ends before it's seen working again never looks newer.
+export function answeredTurnEnded(run: Run, thread: ThreadState): boolean {
+  return (
+    hasNewerTurn(run, thread) ||
+    (thread.statusUpdatedAt === undefined && run.result?.midTurn === true)
+  );
+}
+
 // The status time to store on a run when openmill acts on what the thread reports.
 export function statusFields(thread: ThreadState): Pick<NewRun, "statusAt"> {
   return thread.statusUpdatedAt ? { statusAt: thread.statusUpdatedAt } : {};
 }
 
 export function syncRun(db: Db, run: Run, thread: ThreadState): Run {
+  const runnerRunId = thread.activeRunId ?? thread.latestRunId;
   const fields = {
     ...statusFields(thread),
-    ...(thread.latestRunId === null ? {} : { runnerRunId: thread.latestRunId }),
+    ...(runnerRunId === null ? {} : { runnerRunId }),
   };
 
   updateRun(db, run.id, fields);

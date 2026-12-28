@@ -402,40 +402,143 @@ function addAwaitingPushJob(worktreePath: string, startSha: string) {
   return job;
 }
 
+function manualTurn(worktreePath: string, overrides: Partial<ThreadState> = {}): ThreadState {
+  return makeThread({ ...idleThread, latestRunId: "run:2", worktreePath, ...overrides });
+}
+
 describe("awaiting_push approval", () => {
-  it("stays awaiting_push with a closed gate when a user sends a message in T3 Code", async () => {
+  it("runs a turn the user starts, then returns to awaiting_push if nothing was pushed", async () => {
+    const { worktreePath, startSha } = createRepoWithUnpushedCommit();
+    const job = addAwaitingPushJob(worktreePath, startSha);
+    const notified: NotificationPayload[] = [];
+    const ctx = makeDeps(undefined, notified);
+
+    await applyThread(ctx, job.key, manualTurn(worktreePath, { status: "running" }));
+
+    expect(getJob(db, job.key)?.state).toBe("running");
+    expect(latestRun(db, job.key)).toMatchObject({
+      gate: "closed",
+      endedAt: null,
+      runnerRunId: "run:2",
+    });
+    expect(notified).toEqual([]);
+
+    await applyThread(ctx, job.key, manualTurn(worktreePath));
+
+    expect(getJob(db, job.key)?.state).toBe("awaiting_push");
+    expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null });
+    expect(listRuns(db, job.key)).toHaveLength(1);
+    expect(notified.map((payload) => payload.event)).toEqual(["followup_ready"]);
+
+    await applyThread(ctx, job.key, manualTurn(worktreePath));
+
+    expect(getJob(db, job.key)?.state).toBe("awaiting_push");
+    expect(notified).toHaveLength(1);
+  });
+
+  it("finishes the follow-up when the user's turn pushes", async () => {
+    const { worktreePath, startSha } = createRepoWithUnpushedCommit();
+    const job = addAwaitingPushJob(worktreePath, startSha);
+
+    await applyThread(makeDeps(), job.key, manualTurn(worktreePath, { status: "running" }));
+    expect(getJob(db, job.key)?.state).toBe("running");
+
+    execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
+    await applyThread(makeDeps(), job.key, manualTurn(worktreePath));
+
+    expect(getJob(db, job.key)?.state).toBe("done");
+    expect(latestRun(db, job.key)?.result).toEqual({ status: "done" });
+    expect(latestRun(db, job.key)?.endedAt).not.toBeNull();
+  });
+
+  it.each(["running", "waiting"])(
+    "asks for input when the user's turn is blocked and the thread reports %s",
+    async (status) => {
+      const { worktreePath, startSha } = createRepoWithUnpushedCommit();
+      const job = addAwaitingPushJob(worktreePath, startSha);
+
+      await applyThread(
+        makeDeps(),
+        job.key,
+        manualTurn(worktreePath, {
+          status,
+          pendingRequestCount: 1,
+          pendingRequestReason: "Allow git push?",
+        }),
+      );
+
+      expect(getJob(db, job.key)?.state).toBe("needs_input");
+      expect(latestRun(db, job.key)).toMatchObject({
+        gate: "closed",
+        endedAt: null,
+        result: { status: "needs_input", reason: "Allow git push?" },
+      });
+
+      await applyThread(makeDeps(), job.key, manualTurn(worktreePath, { status: "running" }));
+      expect(getJob(db, job.key)?.state).toBe("running");
+
+      await applyThread(makeDeps(), job.key, manualTurn(worktreePath));
+      expect(getJob(db, job.key)?.state).toBe("awaiting_push");
+      expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null, result: null });
+    },
+  );
+
+  it.each([
+    [true, "done"],
+    [false, "awaiting_push"],
+  ])(
+    "settles a blocked turn that ends before it's seen working again (pushed: %s)",
+    async (pushed, state) => {
+      const { worktreePath, startSha } = createRepoWithUnpushedCommit();
+      const job = addAwaitingPushJob(worktreePath, startSha);
+
+      await applyThread(
+        makeDeps(),
+        job.key,
+        manualTurn(worktreePath, { status: "waiting", pendingRequestCount: 1 }),
+      );
+      expect(getJob(db, job.key)?.state).toBe("needs_input");
+
+      if (pushed) {
+        execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
+      }
+
+      await applyThread(makeDeps(), job.key, manualTurn(worktreePath));
+
+      expect(getJob(db, job.key)?.state).toBe(state);
+      expect(latestRun(db, job.key)?.gate).toBe("closed");
+    },
+  );
+
+  it("fails when the user's turn errors between polls", async () => {
     const { worktreePath, startSha } = createRepoWithUnpushedCommit();
     const job = addAwaitingPushJob(worktreePath, startSha);
 
     await applyThread(
       makeDeps(),
       job.key,
-      makeThread({
-        status: "running",
-        activeRunId: "run:2",
-        latestRunId: "run:2",
-        worktreePath,
-        error: null,
-      }),
+      manualTurn(worktreePath, { status: "failed", error: "rate limited" }),
     );
 
-    expect(getJob(db, job.key)?.state).toBe("awaiting_push");
+    expect(getJob(db, job.key)?.state).toBe("failed");
+    expect(latestRun(db, job.key)?.result).toEqual({ status: "failed", reason: "rate limited" });
+  });
+
+  it("asks for input when the user's turn leaves uncommitted changes", async () => {
+    const { worktreePath, startSha } = createRepoWithUnpushedCommit();
+    const job = addAwaitingPushJob(worktreePath, startSha);
+
+    writeFileSync(join(worktreePath, "file.txt"), "uncommitted\n");
+    await applyThread(makeDeps(), job.key, manualTurn(worktreePath));
+
+    expect(getJob(db, job.key)?.state).toBe("needs_input");
     expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null });
 
-    await applyThread(
-      makeDeps(),
-      job.key,
-      makeThread({
-        status: "completed",
-        activeRunId: null,
-        latestRunId: "run:2",
-        worktreePath,
-        error: null,
-      }),
-    );
+    const notified: NotificationPayload[] = [];
 
-    expect(getJob(db, job.key)?.state).toBe("awaiting_push");
-    expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null });
+    await applyThread(makeDeps(undefined, notified), job.key, manualTurn(worktreePath));
+    expect(getJob(db, job.key)?.state).toBe("needs_input");
+    expect(notified).toEqual([]);
   });
 
   it("stays awaiting_push when commits are pushed but the worktree is still dirty", async () => {
