@@ -143,7 +143,13 @@ function onSameSession(ctx: MillDeps, job: Job): boolean {
   return getJob(ctx.db, job.key)?.threadId === job.threadId;
 }
 
-function pauseForInput(ctx: MillDeps, job: Job, run: Run | undefined, reason: string): boolean {
+function pauseForInput(
+  ctx: MillDeps,
+  job: Job,
+  run: Run | undefined,
+  reason: string,
+  midTurn = false,
+): boolean {
   if (
     !transition(ctx, job.key, {
       from: ["running"],
@@ -155,14 +161,22 @@ function pauseForInput(ctx: MillDeps, job: Job, run: Run | undefined, reason: st
   }
 
   if (run && !run.endedAt) {
-    updateRun(ctx.db, run.id, { result: { status: "needs_input", reason } });
+    updateRun(ctx.db, run.id, {
+      result: { status: "needs_input", reason, ...(midTurn ? { midTurn } : {}) },
+    });
   }
 
   return true;
 }
 
-export function waitForInput(ctx: MillDeps, job: Job, run: Run | undefined, reason: string): void {
-  if (pauseForInput(ctx, job, run, reason)) {
+export function waitForInput(
+  ctx: MillDeps,
+  job: Job,
+  run: Run | undefined,
+  reason: string,
+  midTurn = false,
+): void {
+  if (pauseForInput(ctx, job, run, reason, midTurn)) {
     notify(ctx, job.key, "running", "needs_input", reason);
   }
 }

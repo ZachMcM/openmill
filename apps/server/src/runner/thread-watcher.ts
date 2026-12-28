@@ -25,7 +25,7 @@ const THREAD_STATES: readonly JobState[] = [
 const ACTIVE_STATES: readonly JobState[] = ["running", "needs_input", "awaiting_push", "failed"];
 
 // thread list leaves out pendingRequestCount and activeRunId, so these states read the full thread.
-const SHOWN_STATES: readonly JobState[] = ["running", "needs_input"];
+const SHOWN_STATES: readonly JobState[] = ["running", "needs_input", "awaiting_push"];
 
 export type TrackedJob = Job & { threadId: string };
 
@@ -311,7 +311,8 @@ export class ThreadWatcher {
         `${runner.displayName} thread show ${job.threadId} failed: ${String(error)}`,
       );
 
-      return listed;
+      // The listed thread would make a turn that's waiting for an answer look finished.
+      return undefined;
     });
   }
 }

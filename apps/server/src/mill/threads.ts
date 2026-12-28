@@ -22,7 +22,14 @@ import {
   threadBusy,
   transition,
 } from "./lifecycle.ts";
-import { busy, hasNewerTurn, statusFields, syncRun, turnStatus } from "./turns.ts";
+import {
+  answeredTurnEnded,
+  busy,
+  hasNewerTurn,
+  statusFields,
+  syncRun,
+  turnStatus,
+} from "./turns.ts";
 
 const NEVER_STARTED_REASON = "the agent never started working on its prompt";
 
@@ -54,7 +61,7 @@ export async function applyThread(
       return;
     case "awaiting_push":
       if (run) {
-        await onAwaitingPush(ctx, job, run, thread);
+        await onAwaitingPush(ctx, job, run, thread, refreshPr);
       }
 
       return;
@@ -181,6 +188,7 @@ async function onRunning(
         job,
         run,
         thread.pendingRequestReason ?? `waiting for input in ${runnerLabel(ctx.runners, job)}`,
+        true,
       );
 
       return;
@@ -194,12 +202,28 @@ async function onAwaitingPush(
   job: Job,
   run: Run,
   thread: ThreadState,
+  refreshPr: RefreshPr,
 ): Promise<void> {
-  if (busy(thread) || thread.pendingBackgroundTasks > 0) {
+  if (!busy(thread) && thread.pendingRequestCount === 0) {
+    if (thread.pendingBackgroundTasks > 0) {
+      return;
+    }
+
+    if (!hasNewerTurn(run, thread)) {
+      await completeIfPushed(ctx, job, run, thread);
+
+      return;
+    }
+  }
+
+  if (!transition(ctx, job.key, { from: ["awaiting_push"], to: "running" })) {
     return;
   }
 
-  await completeIfPushed(ctx, job, run, thread);
+  // The run stays open with its gate closed, so a turn that doesn't push returns to awaiting_push.
+  const updated = syncRun(ctx.db, run, thread);
+
+  await onRunning(ctx, { ...job, state: "running" }, updated, thread, refreshPr);
 }
 
 async function completeIfPushed(
@@ -338,7 +362,7 @@ async function onNeedsInput(
     return;
   }
 
-  if (run && hasNewerTurn(run, thread) && thread.pendingBackgroundTasks === 0) {
+  if (run && answeredTurnEnded(run, thread) && thread.pendingBackgroundTasks === 0) {
     const fields: Partial<NewRun> = {
       ...statusFields(thread),
       ...(!inEditTurn(job, run) ? { result: null } : {}),

@@ -123,6 +123,10 @@ Whether a follow-up pushes automatically depends on [`review_push` and `ci_push`
   - Run `openmill requeue <id>` to let the agent push and post its replies.
   - Push the branch yourself, or reply in the T3 Code thread or Rex tab and have the agent push it.
     Once the agent is idle and the branch is pushed with a clean worktree, the job moves to `done`.
+
+  If you reply in the thread or tab, the job shows `running` during that turn. If the turn ends
+  without a push and the worktree is clean, the job returns to `awaiting_push` and notifies you again.
+
 - **`auto` (default for `ci_push`).** The agent pushes as soon as checks pass.
 
 If [`followup_attempts`](./configuration.md) runs in a row (3 by default) fail to resolve the same

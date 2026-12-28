@@ -129,6 +129,10 @@ function forced(id = "job-1"): AddRequest {
 
 const followup = { state: "running", prUrl: PR_URL } as const;
 
+function secondsAgo(seconds: number): Date {
+  return new Date(Date.now() - seconds * 1_000);
+}
+
 describe("timed statuses", () => {
   it("finishes a follow-up on its own done, not the previous turn's", async () => {
     const deliveredAt = new Date(Date.now() - 10_000);
@@ -179,6 +183,38 @@ describe("timed statuses", () => {
     expect(latestRun(db, job.key)?.statusAt).toEqual(answered);
   });
 
+  it("tracks a turn the user starts while the job is awaiting_push", async () => {
+    const startSha = git(worktree, "rev-parse", "HEAD");
+    const settledAt = secondsAgo(60);
+    const job = addStarted(
+      { state: "awaiting_push", prUrl: PR_URL },
+      {
+        kind: "followup",
+        gate: "closed",
+        startSha,
+        deliveredAt: secondsAgo(90),
+        statusAt: settledAt,
+      },
+    );
+    const ctx = makeDeps({});
+    const apply = async (status: string, statusUpdatedAt: Date) => {
+      await applyThread(ctx, job.key, makeThread({ status, statusUpdatedAt }));
+
+      return getJob(db, job.key)?.state;
+    };
+
+    git(worktree, "commit", "-q", "--allow-empty", "-m", "fix");
+
+    expect(await apply("done", settledAt)).toBe("awaiting_push");
+    expect(await apply("running", secondsAgo(40))).toBe("running");
+    expect(await apply("idle", secondsAgo(5))).toBe("running");
+    expect(await apply("done", secondsAgo(4))).toBe("awaiting_push");
+    expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null });
+
+    git(worktree, "push", "-q", "origin", BRANCH);
+    expect(await apply("done", secondsAgo(2))).toBe("done");
+  });
+
   it("asks for input when the agent never starts", async () => {
     const job = addStarted({}, { deliveredAt: new Date(Date.now() - 121_000) });
 
@@ -186,6 +222,31 @@ describe("timed statuses", () => {
 
     expect(getJob(db, job.key)?.state).toBe("needs_input");
     expect(latestRun(db, job.key)?.result?.reason).toMatch(/never started/);
+  });
+
+  it("reads the full thread of an awaiting_push job, since the list hides its questions", async () => {
+    addStarted({ state: "awaiting_push" });
+
+    const seen: ThreadLookup[] = [];
+    const watcher = new ThreadWatcher({
+      db,
+      runners: {
+        rex: makeRunner({
+          list: async () => [makeThread()],
+          show: async () => makeThread({ pendingRequestCount: 1 }),
+        }),
+      },
+      onThread: async (_job, thread) => {
+        seen.push(thread);
+      },
+      recheckAt: () => undefined,
+      log: () => {},
+    });
+
+    await watcher.poll();
+    await watcher.close();
+
+    expect(seen).toMatchObject([{ pendingRequestCount: 1 }]);
   });
 
   it("looks again at an unchanged idle session once 15 seconds have passed", async () => {

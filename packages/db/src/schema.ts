@@ -47,6 +47,8 @@ export interface RestackRecord {
 export interface RunResultRecord {
   status: "done" | "needs_input" | "failed" | "cancelled";
   reason?: string;
+  // Set when the agent stopped to ask something partway through a turn.
+  midTurn?: boolean;
 }
 
 export interface Job {
