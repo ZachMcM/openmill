@@ -30,7 +30,7 @@ import {
 import { ApiError } from "../http/validate.ts";
 import { liveThread, runnerFor, runnerLabel } from "../runner/types.ts";
 import { gitRoot } from "../sys/git.ts";
-import { sessionRef, trackLaunch, type MillContext } from "./context.ts";
+import { sessionRef, type MillContext } from "./context.ts";
 import { endRun, findPr, sessionGone, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
 import { APPROVED_MESSAGE, graphFor, saveReplacement } from "./session.ts";
@@ -150,7 +150,7 @@ export async function openJob(ctx: MillContext, requested: Job): Promise<OpenRes
 
   requireThread(ctx, requested);
 
-  return trackLaunch(ctx, key, async () => {
+  return ctx.launches.track(key, async () => {
     const job = getJob(ctx.db, key) ?? requested;
     const threadId = requireThread(ctx, job);
 

@@ -43,7 +43,8 @@ import { addBatch, addJob } from "./add.ts";
 import { suggestJobId } from "./job-id.ts";
 import { adoptJob } from "./adopt.ts";
 import type { MillContext } from "./context.ts";
-import { followUp } from "./followups.ts";
+import { createFollowupRunner, type FollowupRunner } from "./followups.ts";
+import { createLaunchTracker } from "./launches.ts";
 import { fail } from "./lifecycle.ts";
 import { applyMergeable, applyPrEvents } from "./pr-events.ts";
 import { savePrTitle } from "./pr-title.ts";
@@ -67,6 +68,7 @@ export interface MillOptions {
 export class Mill {
   private readonly ctx: MillContext;
   private readonly config: ConfigReader;
+  private readonly followups: FollowupRunner;
   private readonly watcher: PrWatcher;
   private readonly threads: ThreadWatcher;
   private readonly events: EventBus;
@@ -83,15 +85,13 @@ export class Mill {
       log,
       debug,
       notifier: createNotify({ config, log, notifierApp: options.paths.notifierApp, iconPath }),
-      preparing: new Set(),
-      launches: new Set(),
-      followups: new Set(),
-      staleHeads: new Map(),
+      launches: createLaunchTracker(),
       schedule: () => this.schedule(),
       emitChange: () => this.events.emit(),
       refresh: (job) => this.watcher.refresh(job),
       wakeThreads: () => this.threads.wake(),
     };
+    this.followups = createFollowupRunner(this.ctx, config);
     this.threads = new ThreadWatcher({
       db: options.db,
       runners: options.runners,
@@ -178,7 +178,7 @@ export class Mill {
       before: before === undefined ? undefined : new Date(before),
       repo: repo === undefined ? undefined : await repoRoot(repo),
     };
-    const result = await pruneJobs(this.ctx, filter, dryRun);
+    const result = await pruneJobs(this.ctx, this.followups, filter, dryRun);
 
     this.schedule();
 
@@ -249,7 +249,7 @@ export class Mill {
       launch(this.ctx, key, config);
     }
 
-    followUp(this.ctx, config);
+    this.followups.run();
     this.watcher.wake();
     this.scheduleHandOffCheck(jobs);
     this.events.emit();
@@ -347,8 +347,8 @@ export class Mill {
       this.watcher.close(),
       this.threads.close(),
       this.handOffCheck,
-      Promise.allSettled(this.ctx.launches),
-      Promise.allSettled(this.ctx.followups),
+      this.ctx.launches.drain(),
+      this.followups.close(),
     ]);
   }
 }

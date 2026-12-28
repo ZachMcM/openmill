@@ -11,7 +11,7 @@ import {
 } from "@openmill/db";
 import { runnerLabel, type ThreadState } from "../runner/types.ts";
 import { branchState, samePath } from "../sys/git.ts";
-import { isLaunching, type MillContext } from "./context.ts";
+import type { MillContext } from "./context.ts";
 import { adoptBranchPr, finishRun, waitForInput } from "./finish-run.ts";
 import { completeFollowup } from "./followups.ts";
 import {
@@ -83,7 +83,7 @@ export async function applyGoneSession(
 ): Promise<void> {
   const job = getJob(ctx.db, key);
 
-  if (!job || job.threadId !== threadId || isLaunching(ctx, key)) {
+  if (!job || job.threadId !== threadId || ctx.launches.isLaunching(key)) {
     return;
   }
 
@@ -154,7 +154,7 @@ async function onRunning(
   run: Run | undefined,
   thread: ThreadState,
 ): Promise<void> {
-  if (thread.statusUpdatedAt !== undefined && isLaunching(ctx, job.key)) {
+  if (thread.statusUpdatedAt !== undefined && ctx.launches.isLaunching(job.key)) {
     return;
   }
 

@@ -24,7 +24,7 @@ export function savePrTitle(ctx: MillContext, before: Job, title: string): void 
 
 async function renameSession(ctx: MillContext, key: number): Promise<void> {
   // A launch that was already running may be opening a session under the old name.
-  await Promise.allSettled([...ctx.launches].filter((launch) => launch.jobKey === key));
+  await ctx.launches.waitFor(key);
 
   const job = getJob(ctx.db, key);
   const label = job && prLabel(job);

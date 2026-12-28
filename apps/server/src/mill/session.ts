@@ -26,7 +26,7 @@ import {
 } from "@openmill/db";
 import { fetchDefaultBranch, git, remoteBranchExists, samePath, withRepoLock } from "../sys/git.ts";
 import { runnerFor, runnerLabel, type SessionReplacement } from "../runner/types.ts";
-import { sessionRef, trackLaunch, type MillContext } from "./context.ts";
+import { sessionRef, type MillContext } from "./context.ts";
 import { fail, send, transition } from "./lifecycle.ts";
 import { interactiveReadyReason } from "./finish-run.ts";
 
@@ -63,7 +63,7 @@ export function launch(ctx: MillContext, key: number, config: Config): void {
   const resumed = job.threadId !== null && (next === null || next.resume);
   const message = next?.message ?? (resumed ? RESUMED_MESSAGE : undefined);
 
-  void trackLaunch(ctx, key, async () => {
+  void ctx.launches.track(key, async () => {
     try {
       // An open that was already running may have replaced the job's session.
       await startRun(ctx, getJob(ctx.db, key) ?? job, run, message, config);
