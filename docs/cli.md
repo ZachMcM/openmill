@@ -103,15 +103,15 @@ place. Accepts the same filter flags as [`openmill ls`](#openmill-ls) (`-a, --al
 
 In an interactive terminal, select a job and run single-key actions without leaving watch:
 
-| Key                | Action                                                                     |
-| ------------------ | -------------------------------------------------------------------------- |
-| `↑` / `↓`, `j`/`k` | Move selection up or down                                                  |
-| `i`, `enter`       | Show or hide the selected job's details                                    |
-| `o`                | Open the selected job's T3 Code thread or Rex tab                          |
-| `p`                | Open the selected job's pull request in your browser                       |
-| `r`                | Requeue a `failed` or `needs_input` job, or approve an `awaiting_push` job |
-| `c`                | Cancel the selected job (prompts `[y/N]` to confirm)                       |
-| `q`, `Ctrl-C`      | Exit                                                                       |
+| Key                | Action                                                         |
+| ------------------ | -------------------------------------------------------------- |
+| `↑` / `↓`, `j`/`k` | Move selection up or down                                      |
+| `i`, `enter`       | Show or hide the selected job's details                        |
+| `o`                | Open the selected job's T3 Code thread or Rex tab              |
+| `p`                | Open the selected job's pull request in your browser           |
+| `r`                | Requeue a `failed` job, or a `needs_input` job with an open PR |
+| `c`                | Cancel the selected job (prompts `[y/N]` to confirm)           |
+| `q`, `Ctrl-C`      | Exit                                                           |
 
 The details panel shows the branch, base branch, PR URL and title, runner, provider, model,
 effort, dependencies, thread, and worktree. It follows the selection as you move, and `esc` also closes it.
@@ -160,8 +160,9 @@ picker asks for confirmation when a job is running. `openmill cancel <id>` doesn
 
 ### `openmill requeue <id>`
 
-Requeue a `failed`, `needs_input`, or `awaiting_push` job. On an `awaiting_push` job, `requeue`
-approves pushing the committed follow-up changes.
+Requeue a `failed` job, or return a `needs_input` job with an open PR to `done`. It returns an error for an `awaiting_push` job. Push the branch yourself or ask the agent
+to push it, and openmill detects the push. See
+[Follow-ups and push gates](./how-it-works.md#follow-ups-and-push-gates).
 
 ### `openmill prune`
 

@@ -133,7 +133,11 @@ openmill prompt reset feature --repo .
 
 Prompt overrides only change the workflow instructions section. openmill always generates the
 context preamble itself, including target-specific read instructions for local files and tickets,
-the branch and base branch, and PR review or CI details.
+the branch and base branch, PR review or CI details, and whether to push.
+
+The default `followup` prompt only changes code. It tells the agent not to comment on GitHub, reply
+to review threads, or resolve them. If you want the agent to reply, say so in your own `followup`
+prompt.
 
 See [CLI reference](./cli.md), [Usage](./usage.md), [Installation](./installation.md), and
 [How it works](./how-it-works.md).

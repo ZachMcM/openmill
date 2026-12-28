@@ -255,7 +255,6 @@ describe("unavailableReason", () => {
 
   it("distinguishes requeueable states including needs_input with and without a PR", () => {
     expect(unavailableReason(makeJob({ state: "failed" }), "requeue")).toBeNull();
-    expect(unavailableReason(makeJob({ state: "awaiting_push" }), "requeue")).toBeNull();
     expect(
       unavailableReason(makeJob({ state: "needs_input", prUrl: "https://gh/1" }), "requeue"),
     ).toBeNull();
@@ -265,6 +264,16 @@ describe("unavailableReason", () => {
     expect(unavailableReason(makeJob({ state: "running" }), "requeue")).toContain(
       "can't be requeued",
     );
+  });
+
+  it("points an awaiting_push job at git or its session instead of requeueing", () => {
+    const job = makeJob({ state: "awaiting_push", prUrl: "https://gh/1" });
+
+    expect(unavailableReason(job, "requeue")).toContain(
+      "push the branch from git or open the session with o",
+    );
+    expect(unavailableReason(job, "open-thread")).toBeNull();
+    expect(unavailableReason(job, "open-pr")).toBeNull();
   });
 
   it("disallows cancelling terminal states", () => {

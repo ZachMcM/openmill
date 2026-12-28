@@ -178,6 +178,30 @@ describe("buildFollowupPrompt", () => {
     expect(promptTarget).not.toMatch(/\bspecs?\b|design docs|\bMCP\b/i);
   });
 
+  it.each([
+    [true, "- Push mode: commit and push your changes after the checks pass."],
+    [
+      false,
+      "- Push mode: commit your changes locally, then stop and say the changes are ready for review. Do not push.",
+    ],
+  ])("never asks for replies (push: %s)", (push, pushMode) => {
+    const common = {
+      prUrl: "https://github.com/acme/repo/pull/42",
+      branch: base.branch,
+      threads: ["t1"],
+      checks: [],
+      push,
+    };
+
+    const prompt = buildFollowupPrompt(common);
+
+    expect(prompt).toContain(pushMode);
+    expect(prompt).toContain("Do not post GitHub comments, reply to review threads,");
+    expect(buildFollowupPrompt({ ...common, instructions: "Custom." })).not.toMatch(
+      /reply|replies/i,
+    );
+  });
+
   it("points at the review body only when a review requested changes", () => {
     const common = {
       prUrl: "https://github.com/acme/repo/pull/42",

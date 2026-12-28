@@ -407,7 +407,7 @@ function manualTurn(worktreePath: string, overrides: Partial<ThreadState> = {}):
   return makeThread({ ...idleThread, latestRunId: "run:2", worktreePath, ...overrides });
 }
 
-describe("awaiting_push approval", () => {
+describe("awaiting_push", () => {
   it("runs a turn the user starts, then returns to awaiting_push if nothing was pushed", async () => {
     const { worktreePath, startSha } = createRepoWithUnpushedCommit();
     const job = addAwaitingPushJob(worktreePath, startSha);
@@ -578,6 +578,52 @@ describe("awaiting_push approval", () => {
     await applyThread(makeDeps(undefined, notified), job.key, manualTurn(worktreePath));
     expect(getJob(db, job.key)?.state).toBe("needs_input");
     expect(notified).toEqual([]);
+  });
+
+  it.each([
+    ["at", "where the run started"],
+    ["past", "a commit someone else pushed"],
+    ["behind", "before local commits the run started from"],
+  ])("never lands a discarded restack when origin is %s startSha: %s", async (origin) => {
+    const { worktreePath, startSha: pushedSha } = createRepoWithUnpushedCommit();
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: worktreePath, encoding: "utf8", stdio: "pipe" }).trim();
+    const commitTree = (parent: string, message: string) =>
+      git("commit-tree", `${parent}^{tree}`, "-p", parent, "-m", message);
+    const startSha = origin === "behind" ? git("rev-parse", "HEAD") : pushedSha;
+    const job = addAwaitingPushJob(worktreePath, startSha);
+    // A new base that the branch never contains.
+    const restack = { base: "main", cut: startSha, targetSha: commitTree(pushedSha, "new base") };
+    const retargets: string[] = [];
+    const reason = "local changes were discarded without pushing";
+    const ctx = makeMillDeps({
+      db,
+      github: {
+        editPrBase: async (_repo, _pr, base) => {
+          retargets.push(base);
+        },
+      },
+    });
+
+    updateJob(db, job.key, { prBaseBranch: "parent", restack });
+    updateRun(db, latestRun(db, job.key)!.id, { kind: "restack", restack });
+
+    if (origin === "past") {
+      git("push", "origin", `${commitTree(pushedSha, "suggestion")}:refs/heads/openmill/job-1`);
+    }
+
+    git("reset", "--hard", "origin/openmill/job-1");
+    await applyThread(ctx, job.key, makeThread({ ...idleThread, worktreePath }));
+
+    expect(getJob(db, job.key)).toMatchObject({
+      state: "needs_input",
+      blockedReason: reason,
+      prBaseBranch: "parent",
+      restack,
+    });
+    expect(latestRun(db, job.key)?.result).toEqual({ status: "needs_input", reason });
+    expect(latestRun(db, job.key)?.endedAt).not.toBeNull();
+    expect(retargets).toEqual([]);
   });
 
   it("stays awaiting_push when commits are pushed but the worktree is still dirty", async () => {

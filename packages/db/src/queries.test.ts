@@ -88,7 +88,7 @@ test("round-trips jobs with defaults and JSON columns", () => {
   const nextRun = {
     kind: "followup" as const,
     trigger: { reviewId: null, threads: ["t1"], checks: [], headSha: "abc" },
-    gate: "open" as const,
+    gate: "closed" as const,
     startSha: null,
     resume: true,
   };

@@ -400,7 +400,8 @@ function planRepoBatch(
     ) {
       action = "updated";
     } else if (item.request.force) {
-      if (!canTransition(job.state as JobState, "queued")) {
+      // awaiting_push can't be requeued, but starting the job over from scratch is still allowed.
+      if (job.state !== "awaiting_push" && !canTransition(job.state as JobState, "queued")) {
         throw new ApiError(
           409,
           formatError(item.index, id, `${id} is ${job.state} and can't be re-queued`),

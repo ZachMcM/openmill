@@ -31,6 +31,7 @@ import { addBatch, addJob } from "./add.ts";
 import type { MillDeps } from "./context.ts";
 import { Mill } from "./index.ts";
 import { SESSION_OPEN_REASON, removeWorktreeIfSafe } from "./lifecycle.ts";
+import { applyPrEvents } from "./pr-events.ts";
 import { recoverLaunch } from "./recover.ts";
 import { launch } from "./session.ts";
 import { makeMillDeps, makeRunner } from "./test-helpers.ts";
@@ -217,6 +218,49 @@ describe("timed statuses", () => {
 
     git(worktree, "push", "-q", "origin", BRANCH);
     expect(await apply("done", secondsAgo(2))).toBe("done");
+  });
+
+  it("completes an awaiting_push job pushed from another clone once GitHub reports it", async () => {
+    const startSha = git(worktree, "rev-parse", "HEAD");
+    const job = addStarted(
+      { state: "awaiting_push", prUrl: PR_URL },
+      { kind: "followup", gate: "closed", startSha, statusAt: new Date() },
+    );
+    const thread = makeThread({ statusUpdatedAt: secondsAgo(60) });
+    const fetched = Promise.withResolvers<void>();
+    const ctx = makeMillDeps({ db, onSchedule: fetched.resolve });
+    const watcher = new ThreadWatcher({
+      db,
+      runners: { rex: makeRunner({ show: async () => thread }) },
+      onThread: async ({ key }, seen) => applyThread(ctx, key, seen as ThreadState),
+      recheckAt: () => undefined,
+      log: () => {},
+    });
+
+    git(worktree, "commit", "-q", "--allow-empty", "-m", "fix");
+    git(dir, "clone", "-q", "origin.git", "clone");
+    git(join(dir, "clone"), "fetch", "-q", worktree, BRANCH);
+    git(join(dir, "clone"), "push", "-q", "origin", `FETCH_HEAD:refs/heads/${BRANCH}`);
+
+    await watcher.poll();
+    expect(getJob(db, job.key)?.state).toBe("awaiting_push");
+
+    applyPrEvents(ctx, job.key, ["head_moved"], {
+      state: "OPEN",
+      headSha: git(worktree, "rev-parse", "HEAD"),
+      checks: { state: null, checks: [] },
+      unresolvedThreads: [],
+      heldThreads: [],
+      latestReviewId: null,
+      threadComments: {},
+      changesRequestedReviewId: null,
+    });
+    await fetched.promise;
+    await watcher.poll();
+    await watcher.close();
+
+    expect(getJob(db, job.key)?.state).toBe("done");
+    expect(latestRun(db, job.key)?.result).toEqual({ status: "done" });
   });
 
   it("asks for input when the agent never starts", async () => {

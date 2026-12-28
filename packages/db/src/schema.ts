@@ -19,7 +19,8 @@ export type TargetKindRecord =
 
 export type RunnerRecord = "t3" | "rex";
 
-export type GateRecord = "closed" | "open";
+// Databases written by older versions can also hold "open", which counts as no gate.
+export type GateRecord = "closed";
 
 export interface TriggerRecord {
   reviewId: string | null;
@@ -37,7 +38,6 @@ export interface NextRunRecord {
   gate: GateRecord | null;
   startSha: string | null;
   resume: boolean;
-  message?: string;
   restack?: RestackRecord;
 }
 

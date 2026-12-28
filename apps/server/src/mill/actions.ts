@@ -35,7 +35,7 @@ import { gitRoot } from "../sys/git.ts";
 import { sessionRef, type MillDeps } from "./context.ts";
 import { endRun, findPr, sessionGone, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
-import { APPROVED_MESSAGE, graphFor, saveReplacement } from "./session.ts";
+import { graphFor, saveReplacement } from "./session.ts";
 import { busy } from "./turns.ts";
 
 export async function listJobsView(
@@ -265,10 +265,17 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
   const state = current?.state as JobState | undefined;
   const run = latestRun(db, job.key);
 
+  if (current && state === "awaiting_push") {
+    throw new ApiError(
+      409,
+      `${job.id} is waiting for a push, and openmill detects it automatically; push ${current.branchName} yourself, or ask the agent to push (openmill open ${job.id})`,
+    );
+  }
+
   if (!current || !state || !REQUEUEABLE_STATES.includes(state)) {
     throw new ApiError(
       409,
-      `${job.id} is ${state}; only failed, awaiting_push, and needs_input jobs can be requeued`,
+      `${job.id} is ${state}; only failed and needs_input jobs can be requeued`,
     );
   }
 
@@ -292,14 +299,10 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
     return "done";
   }
 
-  const resume = run && run.kind !== "feature" ? resumeOf(run) : null;
-  const nextRun =
-    state === "awaiting_push" && resume
-      ? { ...resume, gate: "open" as const, message: APPROVED_MESSAGE }
-      : resume;
+  const nextRun = run && run.kind !== "feature" ? resumeOf(run) : null;
 
   transition(ctx, job.key, {
-    from: REQUEUEABLE_STATES,
+    from: ["failed"],
     to: "queued",
     fields: { blockedReason: null, nextRun },
   });

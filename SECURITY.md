@@ -39,8 +39,8 @@ openmill guards against this in two ways:
 - It only acts on reviews and threads from repo owners, members, and collaborators, plus the bot
   logins you add to `trusted_bots`. Everyone else is ignored.
 - `review_push` defaults to `wait`. The follow-up prompt tells the agent to commit without pushing,
-  and the job waits in `awaiting_push` until you run `openmill requeue <id>` or push the branch
-  yourself. That's an instruction to the agent, not a hard block, so an agent that ignores it can
+  and the job waits in `awaiting_push` until you push the branch yourself or ask the agent to push
+  it. That's an instruction to the agent, not a hard block, so an agent that ignores it can
   still push.
 
 On public repos:
@@ -50,4 +50,4 @@ On public repos:
   commenter openmill will act on.
 - `ci_push` defaults to `auto`. Consider `openmill config set ci_push wait --repo .` for public
   repos where contributors can influence CI output.
-- Read each follow-up diff before running `openmill requeue <id>` to approve a push.
+- Read each follow-up diff before you push it.

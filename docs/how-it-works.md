@@ -130,6 +130,8 @@ openmill queues a follow-up turn in the job's worktree when:
 
 Draft review comments wait until you submit the review. Top-level PR comments never start a follow-up.
 
+The default follow-up prompt tells the agent not to comment on GitHub, reply to review threads, or
+resolve them. You can ask for replies in a [custom `followup` prompt](./configuration.md#editing-prompts).
 Replies the agent posts during a follow-up don't start another one. The agent uses your `gh` login,
 so a reply you post yourself on one of those threads before the follow-up finishes counts as the
 agent's.
@@ -138,13 +140,15 @@ Whether a follow-up pushes automatically depends on [`review_push` and `ci_push`
 
 - **`wait` (default for `review_push`).** The agent commits its fix and stops. The job moves to
   `awaiting_push` and notifies you. The follow-up prompt tells the agent not to push. Inspect the
-  diff in the worktree, then approve in one of two ways:
-  - Run `openmill requeue <id>` to let the agent push and post its replies.
-  - Push the branch yourself, or reply in the T3 Code thread or Rex tab and have the agent push it.
-    Once the agent is idle and the branch is pushed with a clean worktree, the job moves to `done`.
+  diff in the worktree, then push the branch yourself, or reply in the T3 Code thread or Rex tab and
+  have the agent push it. openmill never pushes these changes for you. It notices the push, and once
+  the agent is idle and the worktree is clean, the job moves to `done`.
 
   If you reply in the thread or tab, the job shows `running` during that turn. If the turn ends
   without a push and the worktree is clean, the job returns to `awaiting_push` and notifies you again.
+
+  If you discard the commits instead, such as with `git reset --hard origin/<branch>`, the job moves
+  to `needs_input`. Run `openmill requeue <id>` to return it to `done`.
 
 - **`auto` (default for `ci_push`).** The agent pushes as soon as checks pass.
 
@@ -187,7 +191,7 @@ thread. Rex tabs have no link, so a Rex job's banner opens its PR if it has one.
 | `blocked`       | A dependency is `failed`, `needs_input`, `cancelled`, or `closed`                                     |
 | `running`       | The agent is running a turn                                                                           |
 | `needs_input`   | The agent needs an answer, stopped without finishing, never started, or ran out of follow-up attempts |
-| `awaiting_push` | A gated follow-up committed changes and is waiting for your approval to push                          |
+| `awaiting_push` | A gated follow-up committed changes and is waiting for you to push them                               |
 | `done`          | The draft PR is open and the server is watching it                                                    |
 | `failed`        | The run hit an error; run `openmill requeue <id>` to retry                                            |
 | `merged`        | The PR merged; openmill removes the worktree unless it holds unpushed work                            |
@@ -199,7 +203,6 @@ thread. Rex tabs have no link, so a Rex job's banner opens its PR if it has one.
 These apply to Rex jobs unless noted:
 
 - openmill's Rex runner has only been tested on macOS.
-- If you push an `awaiting_push` job's branch by hand, openmill can take up to 30 seconds to notice.
 - After Rex restarts, a `needs_input` job can switch to `running` and back, which can repeat its
   notification.
 - After Rex restarts, a job whose agent didn't come back can take about a minute to fail.

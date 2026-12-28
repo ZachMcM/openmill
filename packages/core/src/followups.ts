@@ -44,7 +44,7 @@ function problem(trigger: FollowupTrigger): string {
   ]);
 }
 
-// Resuming a run, after a restart or an approval, copies its trigger, so it isn't a new attempt.
+// Resuming a run copies its trigger, so it isn't a new attempt.
 export function followupAttempts(runs: readonly PastRun[], trigger: FollowupTrigger): number {
   const attempts = new Set<string>();
 

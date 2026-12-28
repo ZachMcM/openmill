@@ -1,6 +1,15 @@
-import { insertJob, insertRun, openDb, setDependencies, updateJob, type Db } from "@openmill/db";
+import {
+  getJob,
+  insertJob,
+  insertRun,
+  openDb,
+  setDependencies,
+  updateJob,
+  type Db,
+} from "@openmill/db";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { listJobsView, showJob } from "./actions.ts";
+import { listJobsView, requeueJob, showJob } from "./actions.ts";
+import { makeMillDeps } from "./test-helpers.ts";
 
 let db: Db;
 
@@ -123,4 +132,29 @@ it("shows every run of a job, oldest first", () => {
       result: null,
     },
   ]);
+});
+
+it("requeues failed and needs_input jobs but leaves the push of an awaiting_push job to the user", async () => {
+  const ctx = makeMillDeps({ db });
+  const add = (id: string, state: string) => {
+    const { key } = addJob(id, state);
+
+    updateJob(db, key, { prUrl: `https://github.com/org/repo/pull/${id}` });
+    insertRun(db, { jobKey: key, kind: "followup", gate: "closed", startSha: "abc" });
+
+    return getJob(db, key)!;
+  };
+  const failed = add("failed", "failed");
+  const waiting = add("waiting", "needs_input");
+  const unpushed = add("unpushed", "awaiting_push");
+
+  expect(await requeueJob(ctx, failed)).toBe("queued");
+  expect(getJob(db, failed.key)?.nextRun).toMatchObject({ gate: "closed", resume: true });
+  expect(await requeueJob(ctx, waiting)).toBe("done");
+
+  await expect(requeueJob(ctx, unpushed)).rejects.toMatchObject({
+    status: 409,
+    message: expect.stringMatching(/detects it automatically.*openmill open unpushed/),
+  });
+  expect(getJob(db, unpushed.key)).toMatchObject({ state: "awaiting_push", nextRun: null });
 });

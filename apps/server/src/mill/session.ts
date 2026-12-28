@@ -35,9 +35,6 @@ import { sessionRef, type MillDeps } from "./context.ts";
 import { fail, send, transition } from "./lifecycle.ts";
 import { interactiveReadyReason } from "./finish-run.ts";
 
-export const APPROVED_MESSAGE =
-  "The human approved these changes. Push and post your thread replies, then stop.";
-
 export const RESUMED_MESSAGE =
   "openmill restarted this job. Check where you left off and continue until the work is done.";
 
@@ -71,7 +68,7 @@ export function launch(
     threadId: job.threadId,
   });
   const resumed = job.threadId !== null && (next === null || next.resume);
-  const message = next?.message ?? (resumed ? RESUMED_MESSAGE : undefined);
+  const message = resumed ? RESUMED_MESSAGE : undefined;
 
   void ctx.launches.track(key, async () => {
     try {
@@ -290,7 +287,7 @@ function buildPrompt(
   config: Config,
 ): string | null {
   const target = promptTarget(job);
-  const push = run.gate === null;
+  const push = run.gate !== "closed";
   const branch = job.branchName;
   const restack = run.restack ?? job.restack;
   const { renameNote } = runnerFor(ctx.runners, job);
