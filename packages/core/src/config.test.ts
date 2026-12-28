@@ -152,27 +152,30 @@ describe("config", () => {
     });
   });
 
-  it("reads worktree_setup per repo only", () => {
+  it("reads rex_worktree_setup per repo only", () => {
     const command = "pnpm install --frozen-lockfile";
 
-    expect(parseRepoConfigValue("worktree_setup", ` ${command} `)).toEqual({
+    expect(parseRepoConfigValue("rex_worktree_setup", ` ${command} `)).toEqual({
       ok: true,
       value: command,
     });
-    expect(parseRepoConfigValue("worktree_setup", " ").ok).toBe(false);
+    expect(parseRepoConfigValue("rex_worktree_setup", " ").ok).toBe(false);
 
     const config = resolveConfig({
-      worktree_setup: "global",
-      repos: { "/work/app": { worktree_setup: command }, "/work/blank": { worktree_setup: " " } },
+      rex_worktree_setup: "global",
+      repos: {
+        "/work/app": { rex_worktree_setup: command },
+        "/work/blank": { rex_worktree_setup: " " },
+      },
     });
 
-    expect(config).not.toHaveProperty("worktree_setup");
-    expect(resolveRepoConfig(config, "/work/app").worktree_setup).toBe(command);
-    expect(resolveRepoConfig(config, "/work/blank")).not.toHaveProperty("worktree_setup");
-    expect(resolveRepoConfig(config, "/work/other")).not.toHaveProperty("worktree_setup");
+    expect(config).not.toHaveProperty("rex_worktree_setup");
+    expect(resolveRepoConfig(config, "/work/app").rex_worktree_setup).toBe(command);
+    expect(resolveRepoConfig(config, "/work/blank")).not.toHaveProperty("rex_worktree_setup");
+    expect(resolveRepoConfig(config, "/work/other")).not.toHaveProperty("rex_worktree_setup");
 
-    expect(CONFIG_JSON_SCHEMA.properties).not.toHaveProperty("worktree_setup");
-    expect(unknownConfigKey("worktree_setup")).toMatch(/--repo/);
+    expect(CONFIG_JSON_SCHEMA.properties).not.toHaveProperty("rex_worktree_setup");
+    expect(unknownConfigKey("rex_worktree_setup")).toMatch(/--repo/);
   });
 
   it("documents every key in the JSON schema", () => {

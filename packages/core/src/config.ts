@@ -29,7 +29,7 @@ export interface RepoConfig {
   model?: string;
   effort?: string;
   base?: string;
-  worktree_setup?: string;
+  rex_worktree_setup?: string;
   concurrency?: number;
   trusted_bots?: string[];
   review_push?: PushMode;
@@ -74,7 +74,7 @@ export const REPO_CONFIG_KEYS = [
   "model",
   "effort",
   "base",
-  "worktree_setup",
+  "rex_worktree_setup",
   "concurrency",
   "trusted_bots",
   "review_push",
@@ -85,7 +85,7 @@ export const REPO_CONFIG_KEYS = [
 export type RepoConfigKey = (typeof REPO_CONFIG_KEYS)[number];
 
 // Keys with no global value to fall back to.
-export const REPO_ONLY_KEYS = ["base", "worktree_setup"] as const;
+export const REPO_ONLY_KEYS = ["base", "rex_worktree_setup"] as const;
 
 export type RepoOnlyKey = (typeof REPO_ONLY_KEYS)[number];
 
@@ -185,7 +185,7 @@ export function parseRepoConfigValue(
 ): ParsedValue<RepoConfig[RepoConfigKey]> {
   switch (key) {
     case "base":
-    case "worktree_setup":
+    case "rex_worktree_setup":
       return parseNonEmpty(key)(value);
     case "runner":
       return parseOneOf(key, RUNNERS)(value);
@@ -381,7 +381,7 @@ export const CONFIG_JSON_SCHEMA = {
         type: "object",
         properties: {
           base: { ...nonEmptyString, description: "Base branch for jobs with no dependency." },
-          worktree_setup: {
+          rex_worktree_setup: {
             ...nonEmptyString,
             description:
               "Shell command that sets up each new Rex worktree before the agent starts.",

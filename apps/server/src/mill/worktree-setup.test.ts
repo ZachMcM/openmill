@@ -97,7 +97,7 @@ async function run(command: string): Promise<Job | undefined> {
   const config: Config = {
     ...DEFAULT_CONFIG,
     runner: "rex",
-    repos: { [repo]: { base: "origin/main", worktree_setup: command } },
+    repos: { [repo]: { base: "origin/main", rex_worktree_setup: command } },
   };
 
   updateJob(db, job.key, { state: "queued" });
@@ -113,7 +113,7 @@ function tabs(): string[] {
   return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
 }
 
-describe("worktree_setup", () => {
+describe("rex_worktree_setup", () => {
   it("runs in the new worktree before the agent tab opens", async () => {
     const started = await run(
       'printf "%s\\n" "$PWD" "$OPENMILL_REPO_PATH" "$OPENMILL_WORKTREE_PATH" "$OPENMILL_BRANCH" "$OPENMILL_JOB_ID" > setup',

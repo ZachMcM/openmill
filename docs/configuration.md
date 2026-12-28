@@ -32,7 +32,7 @@ Schema give autocomplete and inline validation automatically.
       "model": "gpt-5",
       "effort": "high",
       "base": "main",
-      "worktree_setup": "pnpm install --frozen-lockfile",
+      "rex_worktree_setup": "pnpm install --frozen-lockfile",
       "concurrency": 2,
       "trusted_bots": ["coderabbitai[bot]"],
       "review_push": "auto",
@@ -89,7 +89,7 @@ defaults. A repo entry can override:
 
 - `runner`, `agent`, `model`, and `effort`
 - `base` (per repo only)
-- `worktree_setup` (per repo only, see [Worktree setup](#worktree-setup))
+- `rex_worktree_setup` (per repo only, see [Rex worktree setup](#rex-worktree-setup))
 - `concurrency`
 - `trusted_bots`
 - `review_push`
@@ -100,16 +100,16 @@ defaults. A repo entry can override:
 Set a repo's runner with `openmill config set runner <t3|rex> --repo <path>`. The global runner is
 still changed with `openmill runner`.
 
-## Worktree setup
+## Rex worktree setup
 
 A new Rex worktree has only the files in git, so it has no `node_modules` or local `.env`. Set
-`worktree_setup` to a shell command that adds what your agents need:
+`rex_worktree_setup` to a shell command that adds what your agents need:
 
 ```sh
-openmill config set worktree_setup "pnpm install --frozen-lockfile" --repo .
-openmill config set worktree_setup \
+openmill config set rex_worktree_setup "pnpm install --frozen-lockfile" --repo .
+openmill config set rex_worktree_setup \
   'cp "$OPENMILL_REPO_PATH/.env" .env && pnpm install --frozen-lockfile' --repo .
-openmill config unset worktree_setup --repo .
+openmill config unset rex_worktree_setup --repo .
 ```
 
 Use single quotes when the command has variables, so your shell doesn't expand them first.

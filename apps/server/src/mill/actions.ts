@@ -167,7 +167,7 @@ export async function openJob(ctx: MillDeps, requested: Job, config: Config): Pr
 
     const { hint, ...replacement } = await runnerFor(ctx.runners, job).open({
       ...sessionRef(job, threadId, latestRun(ctx.db, key)),
-      worktreeSetup: resolveRepoConfig(config, job.repoPath).worktree_setup,
+      worktreeSetup: resolveRepoConfig(config, job.repoPath).rex_worktree_setup,
       isCurrent: () => ownsSession(ctx, job),
     });
 

@@ -127,7 +127,7 @@ export function configCommand(): Command {
         ["KEY", "VALUE", "FROM"],
         REPO_CONFIG_KEYS.map((key) => [
           key,
-          display(repo.resolved[key], key === "worktree_setup" ? NOT_SET : "(default)"),
+          display(repo.resolved[key], key === "rex_worktree_setup" ? NOT_SET : "(default)"),
           key in repo.overrides ? "repo" : pc.dim(isRepoOnlyKey(key) ? "" : "global"),
         ]),
       ),

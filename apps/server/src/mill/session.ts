@@ -143,7 +143,7 @@ async function startRun(
 
   const markDelivered = () => updateRun(ctx.db, run.id, { deliveredAt: new Date() });
   const setup = {
-    worktreeSetup: resolveRepoConfig(config, job.repoPath).worktree_setup,
+    worktreeSetup: resolveRepoConfig(config, job.repoPath).rex_worktree_setup,
     // Otherwise a long setup would use up the time the agent has to start.
     onWorktreeSetup: markDelivered,
   };

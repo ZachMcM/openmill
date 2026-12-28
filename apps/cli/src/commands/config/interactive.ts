@@ -44,7 +44,7 @@ export const NOT_SET = "(not set)";
 
 const DESCRIPTIONS: Record<Key, string> = {
   base: "base branch for jobs with no dependency",
-  worktree_setup: "shell command that sets up each new Rex worktree",
+  rex_worktree_setup: "shell command that sets up each new Rex worktree",
   runner: "where new jobs run",
   agent: "default agent for Rex jobs",
   model: "default model for new jobs",
@@ -191,7 +191,7 @@ async function promptValue(snapshot: Snapshot, key: Key): Promise<string | undef
       return promptText(key, explicit, inRepo ? { blank: `inherits global (${globalLabel})` } : {});
     case "base":
       return promptText(key, explicit, { blank: "uses the repo's default branch" });
-    case "worktree_setup":
+    case "rex_worktree_setup":
       return promptText(key, explicit, { blank: "runs nothing" });
     case "trusted_bots":
       return answer(

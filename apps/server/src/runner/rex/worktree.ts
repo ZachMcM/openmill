@@ -144,10 +144,12 @@ async function runSetup(
 
     const detail = output.trim();
 
-    log(`worktree_setup of ${jobId} ${problem} in ${worktreePath}:\n${detail || "(no output)"}`);
+    log(
+      `rex_worktree_setup of ${jobId} ${problem} in ${worktreePath}:\n${detail || "(no output)"}`,
+    );
 
     throw new Error(
-      `worktree_setup ${problem}${detail ? `: ${detail.slice(-REPORTED_OUTPUT_LENGTH)}` : ""}\nTo change the command, run openmill config set worktree_setup --repo ${repoPath}. Then retry ${jobId}. ~/.openmill/server.log has more of the output`,
+      `rex_worktree_setup ${problem}${detail ? `: ${detail.slice(-REPORTED_OUTPUT_LENGTH)}` : ""}\nTo change the command, run openmill config set rex_worktree_setup --repo ${repoPath}. Then retry ${jobId}. ~/.openmill/server.log has more of the output`,
     );
   } finally {
     clearTimeout(timeout);
