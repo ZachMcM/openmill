@@ -5,9 +5,7 @@ import { state } from "../lib/ui.ts";
 
 export function requeueCommand(): Command {
   return new Command("requeue")
-    .description(
-      "resume a failed job's thread, approve an awaiting_push job's changes, or retry a needs_input job's follow-ups",
-    )
+    .description("resume a failed job's thread, or retry a needs_input job's follow-ups")
     .argument("[id]")
     .action(async (id: string | undefined) => {
       const resolved = await resolveJob(id, "requeue");

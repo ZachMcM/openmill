@@ -333,6 +333,10 @@ export function unavailableReason(job: JobSummary, action: WatchAction): string 
         return `${job.id} is waiting for an answer; open its ${RUNNER_LABELS[job.runner]} thread (o)`;
       }
 
+      if (job.state === "awaiting_push") {
+        return `${job.id} is waiting for a push; push the branch from git or open the session with o`;
+      }
+
       return `${job.id} is ${job.state} and can't be requeued`;
     case "cancel":
       return isCancellableJob(job) ? null : `${job.id} is ${job.state} and can't be cancelled`;
@@ -392,15 +396,13 @@ export function formatWatchFooter({
   }
 
   if (selected) {
-    const requeueLabel = selected.state === "awaiting_push" ? "approve" : "requeue";
-
     lines.push(
       [
         hint("↑/↓ j/k", "move"),
         hint("i/enter", "details"),
         hint("o", "thread", isOpenableJob(selected)),
         hint("p", "pr", selected.prUrl !== null),
-        hint("r", requeueLabel, isRequeueableJob(selected)),
+        hint("r", "requeue", isRequeueableJob(selected)),
         hint("c", "cancel", isCancellableJob(selected)),
         hint("q", "quit"),
       ].join("  "),

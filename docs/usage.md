@@ -249,7 +249,7 @@ openmill show eng-142 --runs            # also list every run, its trigger, and 
 openmill show eng-142 --json            # job details and run history as JSON
 openmill open eng-142                   # open the job's T3 Code thread or Rex tab
 openmill cancel eng-142                 # cancel the job, and interrupt its turn on Rex
-openmill requeue eng-142                # retry a failed job or approve an awaiting_push job
+openmill requeue eng-142                # retry a failed job, or a needs_input job with an open PR
 openmill prune --dry-run                # list the finished jobs prune would delete
 openmill prune --older-than 1w          # delete finished jobs untouched for a week
 ```
@@ -263,7 +263,7 @@ Plain `openmill ls` hides `merged`, `cancelled`, and `closed` jobs and reports h
 stream (`GET /events`) on the Unix socket, updates in place as jobs transition, and reconnects if
 the server restarts. In a terminal, move through jobs with `↑`/`↓` or `j`/`k`, then press `i` or
 `enter` to show the job's details, `o` to open the T3 Code thread or Rex tab, `p` to open the PR, `r`
-to requeue or approve a push, `c` to cancel (with confirmation), or `q` to exit.
+to requeue, `c` to cancel (with confirmation), or `q` to exit.
 
 `openmill cancel <id>` interrupts the turn of a Rex job. It can't interrupt a T3 Code turn, so if one is
 still running, it prints the thread link and you stop it in T3 Code.

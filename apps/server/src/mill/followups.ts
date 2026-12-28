@@ -114,11 +114,19 @@ export async function completeFollowup(ctx: MillDeps, key: number, run: Run): Pr
 
   if (job && run.kind === "restack" && run.startSha && restack) {
     try {
-      await landRestack(ctx, key, restack, {
-        before: run.startSha,
-        after: await git(job.worktreePath, ["rev-parse", "HEAD"]),
-        rebasedOnto: await agentRebasedOnto(job, restack),
-      });
+      const rebasedOnto = await agentRebasedOnto(job, restack, run.startSha);
+
+      if (rebasedOnto) {
+        await landRestack(ctx, key, restack, {
+          before: run.startSha,
+          after: await git(job.worktreePath, ["rev-parse", "HEAD"]),
+          rebasedOnto,
+        });
+      } else {
+        ctx.log(
+          `${job.id} isn't on ${restack.base} after its restack, so its PR wasn't retargeted`,
+        );
+      }
     } catch (error) {
       ctx.log(`retargeting ${job.id} after its restack failed: ${String(error)}`);
     }
@@ -394,7 +402,12 @@ async function effectiveCut(cwd: string, cut: string, onto: string): Promise<str
 }
 
 // The agent rebases onto whatever origin/<base> was at the time, and it may have moved since.
-async function agentRebasedOnto(job: Job, restack: RestackRecord): Promise<string> {
+// Returns undefined when the branch was never rebased, such as after a discard.
+export async function agentRebasedOnto(
+  job: Job,
+  restack: RestackRecord,
+  startSha: string,
+): Promise<string | undefined> {
   const cwd = job.worktreePath;
 
   for (const ref of [`origin/${restack.base}`, job.restack?.targetSha, restack.targetSha]) {
@@ -403,7 +416,12 @@ async function agentRebasedOnto(job: Job, restack: RestackRecord): Promise<strin
     }
   }
 
-  return restack.cut;
+  // A rebase replaces startSha, so a branch still in line with it was only reset. Otherwise the
+  // agent used a base that has been rewritten since.
+  const rebased =
+    !(await isAncestor(cwd, startSha, "HEAD")) && !(await isAncestor(cwd, "HEAD", startSha));
+
+  return rebased ? restack.cut : undefined;
 }
 
 interface LandedRestack {

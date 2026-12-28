@@ -59,7 +59,7 @@ Keys (in a terminal):
   i, enter   show or hide the selected job's details
   o          open the selected job's agent thread
   p          open the selected job's PR in the browser
-  r          requeue a failed/needs_input job, or approve an awaiting_push job
+  r          requeue a failed/needs_input job
   c          cancel the selected job (asks to confirm)
   q, Ctrl-C  exit`;
 
@@ -281,9 +281,7 @@ async function watch(options: ListOptions): Promise<void> {
       return;
     }
 
-    const verb = job.state === "awaiting_push" ? "approving" : "requeueing";
-
-    runAction(`${verb} ${job.id}…`, async () => {
+    runAction(`requeueing ${job.id}…`, async () => {
       const result = await activeClient.jobs.requeue(job.id, job.repo);
 
       return { tone: "success", text: `${job.id} is ${result.state}` };

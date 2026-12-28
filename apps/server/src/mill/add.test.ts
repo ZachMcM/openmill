@@ -376,6 +376,9 @@ describe("addBatch", () => {
 
     expect(listJobs(db).map((job) => job.id)).toEqual(["running-1", "running-2"]);
 
+    // --force also starts over a job that is waiting for a push.
+    updateJob(db, started2.key, { state: "awaiting_push" });
+
     // With force: true on both, running-1's active run is ended and all jobs succeed.
     const forced = await addBatch(
       ctx,

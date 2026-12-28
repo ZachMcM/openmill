@@ -12,6 +12,7 @@ import {
 import { getJob, latestRun, listJobs, updateJob, type Job, type RestackRecord } from "@openmill/db";
 import type { DiscoveredPr } from "../github/discover.ts";
 import { runnerLabel } from "../runner/types.ts";
+import { git, withRepoLock } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
 import { endRun, finish, removeWorktreeIfSafe, sessionGone, transition } from "./lifecycle.ts";
 import { savePrTitle } from "./pr-title.ts";
@@ -44,6 +45,21 @@ export function applyPrEvents(
 
   if (next && transition(ctx, key, { to: next, fields: { nextRun: null } }) && next !== "done") {
     void prEnded(ctx, job, next, observation.headSha);
+  }
+
+  if (!next && events.includes("head_moved") && job.state === "awaiting_push") {
+    void fetchPushed(ctx, job);
+  }
+}
+
+// Only the thread watcher completes awaiting_push jobs, one check at a time, so a push can't
+// complete the same run twice. A push from another clone needs this fetch before it can see it.
+async function fetchPushed(ctx: MillDeps, job: Job): Promise<void> {
+  try {
+    await withRepoLock(job.repoPath, () => git(job.repoPath, ["fetch", "origin", job.branchName]));
+    ctx.onSchedule();
+  } catch (error) {
+    ctx.log(`fetching ${job.branchName} failed: ${String(error)}`);
   }
 }
 

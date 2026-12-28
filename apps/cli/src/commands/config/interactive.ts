@@ -52,7 +52,7 @@ const DESCRIPTIONS: Record<Key, string> = {
 };
 
 const PUSH_MODE_HINTS: Record<PushMode, string> = {
-  wait: "commit the fix and wait for openmill requeue",
+  wait: "commit the fix and wait for you to push",
   auto: "push once checks and verify pass",
 };
 

@@ -6,6 +6,7 @@ import { DEFAULT_CONFIG } from "@openmill/core";
 import {
   getJob,
   insertJob,
+  insertRun,
   openDb,
   updateJob,
   type Db,
@@ -18,6 +19,7 @@ import type { MillDeps } from "./context.ts";
 import { completeFollowup, createFollowupRunner } from "./followups.ts";
 import { markDependents } from "./pr-events.ts";
 import { makeMillDeps } from "./test-helpers.ts";
+import { applyGoneSession } from "./threads.ts";
 
 let db: Db;
 let root: string;
@@ -192,6 +194,75 @@ describe("restacking a child", () => {
     expect(jobOf(child.key)).toMatchObject({
       state: "queued",
       nextRun: { kind: "restack", restack: { base: "parent", cut: fork, targetSha: cut } },
+    });
+  });
+});
+
+describe("a gated restack the user pushes", () => {
+  it("retries a failed retarget without rebasing or running the agent again", async () => {
+    const cut = remoteHead("parent");
+    const startSha = remoteHead("child");
+    const restack = { base: "main", cut };
+    const target = commit(repo, "main.txt", "main\n", "main");
+    const { editPrBase } = ctx.github;
+
+    run(repo, "push", "-q", "origin", "main");
+    updateJob(db, child.key, { state: "awaiting_push", threadId: "t-1", restack });
+    insertRun(db, { jobKey: child.key, kind: "restack", gate: "closed", startSha, restack });
+    run(child.worktreePath, "rebase", "-q", "--onto", target, cut);
+    run(child.worktreePath, "push", "-q", "--force", "origin", "child");
+
+    const pushed = remoteHead("child");
+
+    ctx.github.editPrBase = async () => {
+      throw new Error("HTTP 502");
+    };
+    await applyGoneSession(ctx, child.key, "t-1");
+    expect(jobOf(child.key)).toMatchObject({ state: "done", prBaseBranch: "parent", restack });
+
+    ctx.github.editPrBase = editPrBase;
+    updateJob(db, child.key, { threadId: null });
+    await tick();
+
+    expect(jobOf(child.key)).toMatchObject({
+      state: "done",
+      prBaseBranch: "main",
+      restack: null,
+      nextRun: null,
+    });
+    expect(retargets).toEqual(["main"]);
+    expect(remoteHead("child")).toBe(pushed);
+  });
+
+  it("lands when the parent was rewritten both before the rebase and before the push", async () => {
+    const grandchild = addStackedJob("grandchild", "child");
+    const cut = remoteHead("parent");
+    const startSha = remoteHead("child");
+    const restack = { base: "parent", cut, targetSha: rewriteParent("second\n") };
+    const rebasedOnto = rewriteParent("third\n");
+
+    run(child.worktreePath, "rebase", "-q", "--onto", rebasedOnto, cut);
+
+    const targetSha = rewriteParent("fourth\n");
+
+    pushParent();
+    updateJob(db, child.key, {
+      state: "awaiting_push",
+      threadId: "t-1",
+      restack: { ...restack, targetSha },
+    });
+    insertRun(db, { jobKey: child.key, kind: "restack", gate: "closed", startSha, restack });
+    run(child.worktreePath, "push", "-q", "--force", "origin", "child");
+    await applyGoneSession(ctx, child.key, "t-1");
+
+    expect(jobOf(child.key)).toMatchObject({
+      state: "done",
+      restack: { base: "parent", targetSha },
+    });
+    expect(jobOf(grandchild.key).restack).toEqual({
+      base: "child",
+      cut: startSha,
+      targetSha: remoteHead("child"),
     });
   });
 });

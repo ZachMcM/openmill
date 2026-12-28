@@ -10,7 +10,7 @@ import {
   type Run,
 } from "@openmill/db";
 import { runnerLabel, type ThreadState } from "../runner/types.ts";
-import { branchState, samePath } from "../sys/git.ts";
+import { branchState, isAncestor, samePath } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
 import {
   adoptBranchPr,
@@ -19,12 +19,13 @@ import {
   waitForInput,
   type RefreshPr,
 } from "./finish-run.ts";
-import { completeFollowup } from "./followups.ts";
+import { agentRebasedOnto, completeFollowup } from "./followups.ts";
 import {
   endRun,
   inEditTurn,
   inSession,
   isSessionOpenReason,
+  notify,
   threadBusy,
   transition,
 } from "./lifecycle.ts";
@@ -38,6 +39,7 @@ import {
 } from "./turns.ts";
 
 const NEVER_STARTED_REASON = "the agent never started working on its prompt";
+const DISCARDED_REASON = "local changes were discarded without pushing";
 
 export async function applyThread(
   ctx: MillDeps,
@@ -232,6 +234,26 @@ async function onAwaitingPush(
   await onRunning(ctx, { ...job, state: "running" }, updated, thread, refreshPr);
 }
 
+// A clean branch with nothing left to push can also mean the user threw the run's commits away.
+async function wasDiscarded(job: Job, run: Run): Promise<boolean> {
+  if (!run.startSha) {
+    return false;
+  }
+
+  if (await isAncestor(job.worktreePath, "HEAD", run.startSha)) {
+    return true;
+  }
+
+  // The remote can move during the run, so a reset can also land on a commit past startSha.
+  const restack = run.restack ?? job.restack;
+
+  return (
+    run.kind === "restack" &&
+    restack !== null &&
+    (await agentRebasedOnto(job, restack, run.startSha)) === undefined
+  );
+}
+
 async function completeIfPushed(
   ctx: MillDeps,
   job: Job,
@@ -251,6 +273,8 @@ async function completeIfPushed(
     return;
   }
 
+  const discarded = await wasDiscarded(job, run);
+
   await refreshAfterRun(ctx, job, run, refreshPr);
 
   if (
@@ -261,6 +285,18 @@ async function completeIfPushed(
   }
 
   const updated = thread ? syncRun(ctx.db, run, thread) : run;
+
+  if (discarded) {
+    endRun(ctx, updated, { status: "needs_input", reason: DISCARDED_REASON });
+    transition(ctx, job.key, {
+      from: ["awaiting_push"],
+      to: "needs_input",
+      fields: { blockedReason: DISCARDED_REASON },
+    });
+    notify(ctx, job.key, "awaiting_push", "needs_input", DISCARDED_REASON);
+
+    return;
+  }
 
   endRun(ctx, updated, { status: "done" });
   await completeFollowup(ctx, job.key, updated);
