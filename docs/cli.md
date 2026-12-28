@@ -22,6 +22,7 @@ shared `openmill` session. See [Rex jobs](./usage.md#rex-jobs).
 | `--interactive`       | Create a stacked worktree and start the agent without the automatic PR workflow                                        |
 | `--repo <path>`       | Target repo (defaults to the git root of the current directory)                                                        |
 | `--base <branch>`     | Override the base branch for this job                                                                                  |
+| `--runner <t3\|rex>`  | Where this job runs. Defaults to the repo's runner, then the global one                                                |
 | `--provider <name>`   | Agent for this job: `claude`, `codex`, `pi`, `grok`, or `agy` on Rex, a provider on T3 Code (requires `--model` there) |
 | `--model <name>`      | Override the model for this job                                                                                        |
 | `--effort <level>`    | Override the effort level for this job (requires `--provider` and `--model` on T3 Code)                                |
@@ -29,14 +30,14 @@ shared `openmill` session. See [Rex jobs](./usage.md#rex-jobs).
 | `--batch <path>`      | Queue multiple jobs and their `deps` from a JSON file, or `-` to read stdin                                            |
 
 `--batch` accepts either a JSON array of job objects or an object with a `jobs` array and optional
-defaults (`repo`, `base`, `provider`, `model`, `effort`, `force`). Each job object supports
-`target`, `prompt`, `id`, `deps`, `interactive`, `repo`, `base`, `provider`, `model`, `effort`, and
-`force`. CLI flags (`--repo`, `--base`, `--provider`, `--model`, `--effort`, `--force`) act as
-defaults for the batch; per-job JSON fields override them, except `--force`, which applies to every
-job in the batch. `--batch` cannot be combined with `[target]`, `--id`, `--deps`, `--prompt`, or
-`--interactive`. openmill validates the JSON schema, targets, conflicts, and dependency DAG up front
-and writes nothing if any check fails. See [Usage](./usage.md#batch-and-stack-queueing) for
-examples.
+defaults (`repo`, `base`, `runner`, `provider`, `model`, `effort`, `force`). Each job object
+supports `target`, `prompt`, `id`, `deps`, `interactive`, `repo`, `base`, `runner`, `provider`,
+`model`, `effort`, and `force`. CLI flags (`--repo`, `--base`, `--runner`, `--provider`, `--model`,
+`--effort`, `--force`) act as defaults for the batch; per-job JSON fields override them, except
+`--force`, which applies to every job in the batch. `--batch` cannot be combined with `[target]`,
+`--id`, `--deps`, `--prompt`, or `--interactive`. openmill validates the JSON schema, targets,
+conflicts, and dependency DAG up front and writes nothing if any check fails. See
+[Usage](./usage.md#batch-and-stack-queueing) for examples.
 
 ### `openmill adopt [target]`
 
@@ -51,15 +52,16 @@ an existing thread if it's on the PR's branch. Otherwise, and always on Rex, ope
 agent on `origin/<branch>` when a follow-up or conflicting restack needs one. Rex jobs remember
 the session where you run `adopt`, just as they do for `add`.
 
-| Flag                | Description                                                                                                                           |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `--id <id>`         | Job ID (auto-derived from the branch or PR if omitted)                                                                                |
-| `--deps <id...>`    | Dependency job IDs to stack on top of (comma-separated or repeated)                                                                   |
-| `--repo <path>`     | Target repo (defaults to the git root of the current directory)                                                                       |
-| `--base <branch>`   | Base branch when adopting a branch with no open PR and no `--deps`                                                                    |
-| `--provider <name>` | Agent for follow-ups and restacks: `claude`, `codex`, `pi`, `grok`, or `agy` on Rex, a provider on T3 Code (requires `--model` there) |
-| `--model <name>`    | Override the model for follow-ups and restacks                                                                                        |
-| `--effort <level>`  | Override the effort level for follow-ups and restacks (requires `--provider` and `--model` on T3 Code)                                |
+| Flag                 | Description                                                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `--id <id>`          | Job ID (auto-derived from the branch or PR if omitted)                                                                                |
+| `--deps <id...>`     | Dependency job IDs to stack on top of (comma-separated or repeated)                                                                   |
+| `--repo <path>`      | Target repo (defaults to the git root of the current directory)                                                                       |
+| `--base <branch>`    | Base branch when adopting a branch with no open PR and no `--deps`                                                                    |
+| `--runner <t3\|rex>` | Where follow-ups and restacks run. Defaults to the repo's runner, then the global one                                                 |
+| `--provider <name>`  | Agent for follow-ups and restacks: `claude`, `codex`, `pi`, `grok`, or `agy` on Rex, a provider on T3 Code (requires `--model` there) |
+| `--model <name>`     | Override the model for follow-ups and restacks                                                                                        |
+| `--effort <level>`   | Override the effort level for follow-ups and restacks (requires `--provider` and `--model` on T3 Code)                                |
 
 ### `openmill ls`
 
@@ -223,7 +225,9 @@ built-in default, a global override, or a repo override. `openmill prompt set` a
 
 ### `openmill runner [t3|rex]`
 
-Show or change where new jobs run. With no argument, it prints the current runner and default agent.
+Show or change where new jobs run by default. With no argument, it prints the global runner and
+default agent. Repos with their own `runner` or `agent` keep them. Change those with
+`openmill config set runner <t3|rex> --repo <path>`.
 
 | Flag             | Description                                                                                                  |
 | ---------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -268,8 +272,9 @@ Check prerequisites and setup: Node version, `git`, the current repo's `origin` 
 `gh auth status`, the runner, `config.json`, `Openmill.app` on macOS, and whether the server is
 running. Prints the socket and log paths. Exits with code 1 if any check fails.
 
-The runner check covers the configured runner. If the server is running, it also covers any other
-runner that unfinished jobs still use. For Rex, it checks the default agent and its version too.
+The runner check covers the global runner, not per-repo overrides. If the server is running, it also
+covers any other runner that unfinished jobs still use. For Rex, it checks the default agent and its
+version too.
 
 ### `openmill update`
 

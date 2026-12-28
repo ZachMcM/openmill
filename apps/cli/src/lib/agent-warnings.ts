@@ -1,10 +1,20 @@
-import { AGENTS, type RunnerName } from "@openmill/core";
+import { AGENTS, type Config, type RunnerName } from "@openmill/core";
 import { verifyAgent } from "./runners.ts";
 import { warn } from "./ui.ts";
 
 interface AgentUse {
   runner: RunnerName;
-  agent?: string;
+  agent?: string | null;
+}
+
+export async function warnConfiguredAgent({
+  config,
+  repo,
+}: {
+  config: Config;
+  repo?: { resolved: AgentUse };
+}): Promise<void> {
+  await warnUnusableAgents([repo?.resolved ?? config]);
 }
 
 export async function warnUnusableAgents(uses: readonly AgentUse[]): Promise<void> {

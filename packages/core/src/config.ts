@@ -24,6 +24,10 @@ export const AGENT_LABELS: Record<AgentName, string> = {
 export type PromptOverrides = Partial<Record<PromptKind, string>>;
 
 export interface RepoConfig {
+  runner?: RunnerName;
+  agent?: AgentName;
+  model?: string;
+  effort?: string;
   base?: string;
   concurrency?: number;
   trusted_bots?: string[];
@@ -37,6 +41,8 @@ export interface Config {
   setupComplete?: boolean;
   runner: RunnerName;
   agent?: AgentName;
+  model?: string;
+  effort?: string;
   concurrency: number;
   notify_desktop: boolean;
   trusted_bots: string[];
@@ -49,6 +55,8 @@ export interface Config {
 
 export const CONFIG_KEYS = [
   "agent",
+  "model",
+  "effort",
   "concurrency",
   "notify_desktop",
   "trusted_bots",
@@ -60,6 +68,10 @@ export const CONFIG_KEYS = [
 export type ConfigKey = (typeof CONFIG_KEYS)[number];
 
 export const REPO_CONFIG_KEYS = [
+  "runner",
+  "agent",
+  "model",
+  "effort",
   "base",
   "concurrency",
   "trusted_bots",
@@ -126,6 +138,10 @@ export function parseConfigValue(key: ConfigKey, value: string): ParsedValue<Con
   switch (key) {
     case "agent":
       return parseOneOf(key, AGENTS)(value);
+    case "model":
+      return parseModel(value);
+    case "effort":
+      return parseEffort(value);
     case "concurrency":
       return parsePositiveInteger(key, value);
     case "notify_desktop":
@@ -152,9 +168,14 @@ export function parseRepoConfigValue(
   key: RepoConfigKey,
   value: string,
 ): ParsedValue<RepoConfig[RepoConfigKey]> {
-  return key === "base"
-    ? parseNonEmpty("base")(value)
-    : (parseConfigValue(key, value) as ParsedValue<RepoConfig[RepoConfigKey]>);
+  switch (key) {
+    case "base":
+      return parseNonEmpty(key)(value);
+    case "runner":
+      return parseOneOf(key, RUNNERS)(value);
+    default:
+      return parseConfigValue(key, value) as ParsedValue<RepoConfig[RepoConfigKey]>;
+  }
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -251,6 +272,21 @@ export function resolveRepoConfig(config: Config, repoPath: string): ResolvedRep
   return { ...global, ...overrides, prompts: { ...global.prompts, ...prompts } };
 }
 
+// A configured model and effort are meant for the configured runner and agent, so a job that picks
+// another one doesn't get them.
+export function modelDefaults(
+  config: Pick<Config, "runner" | "agent" | "model" | "effort">,
+  runner: RunnerName,
+  provider?: string | null,
+): { model?: string; effort?: string } {
+  const otherAgent =
+    runner === "rex" && provider && config.agent !== undefined && provider !== config.agent;
+
+  return runner !== config.runner || otherAgent
+    ? {}
+    : { model: config.model, effort: config.effort };
+}
+
 export type PromptSource = "default" | "global" | "repo";
 
 export function resolvePrompt(
@@ -287,6 +323,13 @@ const promptsSchema = {
 } as const;
 
 const overridableProperties = {
+  runner: { enum: RUNNERS, description: "Where new jobs run." },
+  agent: { enum: AGENTS, description: "Default agent for Rex jobs." },
+  model: { ...nonEmptyString, description: "Default model for new jobs." },
+  effort: {
+    ...nonEmptyString,
+    description: "Default effort for new jobs. T3 Code only uses it for jobs with a provider.",
+  },
   concurrency: { ...positiveInteger, description: "Jobs that can run at once." },
   trusted_bots: {
     type: "array",
@@ -312,8 +355,6 @@ export const CONFIG_JSON_SCHEMA = {
   properties: {
     $schema: { type: "string" },
     setupComplete: { type: "boolean", description: "Whether openmill install finished." },
-    runner: { enum: RUNNERS, description: "Where new jobs run." },
-    agent: { enum: AGENTS, description: "Default agent for Rex jobs." },
     ...overridableProperties,
     notify_desktop: { type: "boolean", description: "Send desktop notifications." },
     repos: {

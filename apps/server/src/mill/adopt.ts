@@ -44,8 +44,10 @@ export async function adoptJob(
 ): Promise<AdoptResult> {
   const { db, paths } = ctx;
   const requestedId = validateOptionalId(request.id);
-  const settings = resolveRunnerSettings(config, {
-    runner: config.runner,
+  const repoPath = await resolveMainRepo(request.repo);
+  const repoConfig = resolveRepoConfig(config, repoPath);
+  const settings = resolveRunnerSettings(repoConfig, {
+    runner: request.runner ?? repoConfig.runner,
     provider: request.provider ?? null,
     model: request.model ?? null,
     effort: request.effort ?? null,
@@ -56,8 +58,8 @@ export async function adoptJob(
   }
 
   const runner = ctx.runners[settings.value.runner];
-  const rexSessionId = await runner?.callerSessionId?.(request.rexBlock);
-  const repoPath = await resolveMainRepo(request.repo);
+  const rexSessionId =
+    settings.value.runner === "rex" ? await runner?.callerSessionId?.(request.rexBlock) : null;
   const target = await resolveTarget(request.repo, request.target);
   const resolved = await resolveBranchOrPr(ctx, repoPath, target);
   const { branch, pr, defaultBranch } = resolved;
@@ -132,6 +134,7 @@ export async function adoptJob(
     id,
     state,
     runner: settings.value.runner,
+    provider: settings.value.provider,
     branch,
     prBaseBranch,
     prUrl: pr?.url ?? null,

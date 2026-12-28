@@ -48,6 +48,7 @@ async function loadBatchRequest(
     defaults: {
       repo: options.repo,
       base: options.base,
+      runner: options.runner,
       provider: options.provider,
       model: options.model,
       effort: options.effort,
@@ -81,6 +82,7 @@ async function loadBatchRequest(
       dependsOn: job.dependsOn,
       interactive: job.interactive,
       base: job.base,
+      runner: job.runner,
       provider: job.provider,
       model: job.model,
       effort: job.effort,
@@ -105,6 +107,6 @@ export async function addBatchFromInput(source: string, options: AddOptions): Pr
   }
 
   await warnUnusableAgents(
-    result.jobs.map(({ runner }, index) => ({ runner, agent: batch.jobs[index]?.provider })),
+    result.jobs.map(({ runner, provider }) => ({ runner, agent: provider })),
   );
 }

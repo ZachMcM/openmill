@@ -15,15 +15,16 @@ Everything runs on your machine. There's no hosted service, no repo-level config
 ## Runners
 
 openmill doesn't include an agent. It hands each job to a runner and handles the git, GitHub, and
-notification work around it. You pick one runner for new jobs:
+notification work around it. You pick a default runner for new jobs:
 
 - **T3 Code.** [T3 Code](https://t3.codes) is a desktop app and CLI (`t3`) for running coding agents
   in threads. Each job is a thread, and T3 Code's project settings pick the provider and model.
 - **Rex.** Rex is a terminal multiplexer. Each job is a tab running Claude Code, Codex, Pi,
   Grok Build, or Antigravity.
 
-Switch at any time with `openmill runner t3` or `openmill runner rex`. Jobs you already added stay
-on the runner they were added with. See [Choosing a runner](docs/usage.md#choosing-a-runner).
+Switch at any time with `openmill runner t3` or `openmill runner rex`, or use another runner for one
+repo or one job. Jobs you already added stay on the runner they were added with. See
+[Choosing a runner](docs/usage.md#choosing-a-runner).
 
 openmill never calls the GitHub, Linear, Jira, or Notion issue APIs itself. The agent reads GitHub
 issues with `gh` and reads Linear, Jira, and Notion links through MCP servers. Configure those in T3

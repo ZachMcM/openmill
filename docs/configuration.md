@@ -16,6 +16,7 @@ Schema give autocomplete and inline validation automatically.
   "setupComplete": true,
   "runner": "rex",
   "agent": "claude",
+  "model": "opus",
   "concurrency": 2,
   "notify_desktop": true,
   "trusted_bots": [],
@@ -27,6 +28,9 @@ Schema give autocomplete and inline validation automatically.
   },
   "repos": {
     "/Users/you/Projects/app": {
+      "agent": "codex",
+      "model": "gpt-5",
+      "effort": "high",
       "base": "main",
       "concurrency": 2,
       "trusted_bots": ["coderabbitai[bot]"],
@@ -48,6 +52,8 @@ Schema give autocomplete and inline validation automatically.
 | `setupComplete`     | `false` | Set to `true` after `openmill install` completes so future updates skip the wizard             |
 | `runner`            | `t3`    | Where new jobs run, `t3` or `rex`. Change it with `openmill runner`, not `openmill config set` |
 | `agent`             | unset   | Default agent for Rex jobs, `claude`, `codex`, `pi`, `grok`, or `agy`                          |
+| `model`             | unset   | Default model for new jobs                                                                     |
+| `effort`            | unset   | Default effort for new jobs. On T3 Code, only jobs with a `--provider` use it                  |
 | `concurrency`       | `2`     | Maximum jobs running at once. `needs_input` jobs don't count                                   |
 | `notify_desktop`    | `true`  | Enable native desktop notifications (`Openmill.app` on macOS, `notify-send` on Linux)          |
 | `trusted_bots`      | `[]`    | Bot GitHub logins whose reviews and comments trigger follow-ups                                |
@@ -57,15 +63,30 @@ Schema give autocomplete and inline validation automatically.
 | `prompts`           | `{}`    | Global instruction overrides for `feature` and `followup` runs                                 |
 | `repos`             | `{}`    | Per-repo overrides keyed by absolute git repository root path                                  |
 
-On T3 Code, provider, model, and effort defaults come from the project settings in T3 Code. On Rex,
-the provider defaults to `agent`, and the agent uses its own model and effort defaults. Override
-them for a single job with `--provider`, `--model`, and `--effort` on `openmill add`.
+## Runner, agent, model, and effort
+
+Each new job takes these settings from the first place that has them:
+
+1. The flags `--runner`, `--provider`, `--model`, and `--effort` on `openmill add` or
+   `openmill adopt`.
+2. The repo's entry under `repos`.
+3. The global keys.
+
+If none of them sets a provider or model, T3 Code jobs use the project settings in T3 Code, and Rex
+agents use their own model and effort defaults. A Rex job needs an agent from `--provider` or
+`agent`. T3 Code jobs never use `agent`.
+
+`model` and `effort` go with the configured runner and agent. A job that picks another runner with
+`--runner`, or another Rex agent with `--provider`, doesn't get them. A repo entry inherits every
+key it doesn't set, so if a repo changes `runner` or `agent` and you have a global `model` or
+`effort`, set those for the repo too.
 
 ## Per-repo overrides
 
 Each entry under `repos` is keyed by the repository's absolute path and merges over the global
 defaults. A repo entry can override:
 
+- `runner`, `agent`, `model`, and `effort`
 - `base`
 - `concurrency`
 - `trusted_bots`
@@ -74,7 +95,8 @@ defaults. A repo entry can override:
 - `followup_attempts`
 - `prompts` (`feature` and `followup`)
 
-`runner` and `agent` are global only.
+Set a repo's runner with `openmill config set runner <t3|rex> --repo <path>`. The global runner is
+still changed with `openmill runner`.
 
 ## Editing config from the CLI
 
@@ -86,6 +108,8 @@ openmill config get concurrency
 openmill config set concurrency 3
 openmill config unset concurrency
 openmill config set review_push auto --repo .
+openmill config set runner rex --repo .
+openmill config set model opus --repo .
 openmill config set trusted_bots "coderabbitai[bot],copilot-pull-request-reviewer[bot]" --repo .
 ```
 

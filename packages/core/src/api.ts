@@ -26,6 +26,7 @@ const addJobSchema = suggestIdSchema.extend({
   dependsOn: z.array(z.string().min(1)).default([]),
   interactive: z.boolean().default(false),
   base: z.string().min(1).optional(),
+  runner: z.enum(RUNNERS).optional(),
   provider: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
   effort: z.string().min(1).optional(),
@@ -49,6 +50,7 @@ export interface AddResult {
   id: string;
   action: AddAction;
   runner: RunnerName;
+  provider: string | null;
 }
 
 export interface AddBatchJobResult extends AddResult {
@@ -66,6 +68,7 @@ export const adoptRequestSchema = z.object({
   id: z.string().min(1).optional(),
   dependsOn: z.array(z.string().min(1)).default([]),
   base: z.string().min(1).optional(),
+  runner: z.enum(RUNNERS).optional(),
   provider: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
   effort: z.string().min(1).optional(),
@@ -77,6 +80,7 @@ export interface AdoptResult {
   id: string;
   state: JobState;
   runner: RunnerName;
+  provider: string | null;
   branch: string;
   prBaseBranch: string;
   prUrl: string | null;

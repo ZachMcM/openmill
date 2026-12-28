@@ -7,7 +7,7 @@ import {
 } from "@openmill/core";
 import { Command } from "commander";
 import pc from "picocolors";
-import { warnUnusableAgents } from "../../lib/agent-warnings.ts";
+import { warnConfiguredAgent } from "../../lib/agent-warnings.ts";
 import { repoPath, type RepoOption } from "../../lib/config-prompts.ts";
 import { connect } from "../../lib/connect.ts";
 import { table } from "../../lib/output.ts";
@@ -62,12 +62,13 @@ export function configCommand(): Command {
         const options = command.optsWithGlobals<RepoOption>();
 
         if (key !== undefined && value !== undefined) {
-          const { config: saved } = await (
-            await connect()
-          ).config.set(key, value, repoPath(options));
+          const client = await connect();
+          const repo = repoPath(options);
 
-          if (key === "agent") {
-            await warnUnusableAgents([{ runner: saved.runner, agent: value }]);
+          await client.config.set(key, value, repo);
+
+          if (key === "agent" || key === "runner") {
+            await warnConfiguredAgent(await client.config.get(repo));
           }
 
           return;

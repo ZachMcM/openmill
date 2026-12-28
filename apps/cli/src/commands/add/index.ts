@@ -1,8 +1,15 @@
 import { resolve } from "node:path";
 import * as p from "@clack/prompts";
-import { AGENTS, fallbackIdPrefix, parseEffort, parseModel, parseProvider } from "@openmill/core";
+import {
+  AGENTS,
+  fallbackIdPrefix,
+  parseEffort,
+  parseModel,
+  parseProvider,
+  RUNNERS,
+} from "@openmill/core";
 import { ApiClientError, type Client } from "@openmill/server/client";
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import pc from "picocolors";
 import { warnUnusableAgents } from "../../lib/agent-warnings.ts";
 import { connect } from "../../lib/connect.ts";
@@ -50,6 +57,7 @@ function submit(client: Client, resolved: ResolvedTargetInput, options: AddOptio
     dependsOn: resolved.dependsOn,
     interactive: resolved.interactive,
     base: options.base,
+    runner: options.runner,
     provider: options.provider,
     model: options.model,
     effort: options.effort,
@@ -87,7 +95,7 @@ async function addInteractively(options: AddOptions): Promise<void> {
   const job = await queue(client, input.resolved, input.options);
 
   p.outro(`${job.action} ${job.id}`);
-  await warnUnusableAgents([{ runner: job.runner, agent: input.options.provider }]);
+  await warnUnusableAgents([{ runner: job.runner, agent: job.provider }]);
 }
 
 export function addCommand(): Command {
@@ -111,6 +119,12 @@ export function addCommand(): Command {
     )
     .option("--repo <path>", "target repo (default: the git root of the current directory)")
     .option("--base <branch>", "base branch for jobs with no dependency")
+    .addOption(
+      new Option(
+        "--runner <name>",
+        "where this job runs (default: the repo's or global runner)",
+      ).choices(RUNNERS),
+    )
     .option(
       "--provider <name>",
       `agent for this job: ${AGENTS.join(", ")} on Rex, a provider on T3 Code (needs --model there)`,
@@ -161,6 +175,6 @@ export function addCommand(): Command {
       const job = await spin(`queuing ${label}`, () => submit(client, resolved, options));
 
       console.log(`${pc.green(job.action)} ${pc.bold(job.id)}`);
-      await warnUnusableAgents([{ runner: job.runner, agent: options.provider }]);
+      await warnUnusableAgents([{ runner: job.runner, agent: job.provider }]);
     });
 }
