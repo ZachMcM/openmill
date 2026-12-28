@@ -60,7 +60,7 @@ export const HAND_OFF_STATES: readonly JobState[] = ["needs_input", "failed"];
 
 export const SESSION_STATES: readonly JobState[] = ["running", "needs_input"];
 
-export const UPDATABLE_STATES: readonly JobState[] = ["queued", "blocked"];
+const UPDATABLE_STATES: readonly JobState[] = ["queued", "blocked"];
 
 // closed is watched too, since that is the only way to see the PR reopen.
 export const WATCHED_STATES: readonly JobState[] = [
@@ -72,3 +72,14 @@ export const WATCHED_STATES: readonly JobState[] = [
   "failed",
   "closed",
 ];
+
+// Adding a job like this again updates it in place, starting from its saved settings.
+export function isUnstarted(job: {
+  state: string;
+  threadId: string | null;
+  prUrl: string | null;
+}): boolean {
+  return (
+    UPDATABLE_STATES.includes(job.state as JobState) && job.threadId === null && job.prUrl === null
+  );
+}

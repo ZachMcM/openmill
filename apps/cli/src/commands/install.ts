@@ -6,7 +6,10 @@ import {
   DEFAULT_PROMPTS,
   PROMPT_KINDS,
   RUNNERS,
+  isAgent,
+  resolveExecution,
   resolvePaths,
+  type AgentName,
   type Config,
   type Paths,
   type PromptKind,
@@ -34,6 +37,7 @@ import {
   verifyAgent,
   verifyRunner,
 } from "../lib/runners.ts";
+import { settingsProblem } from "../lib/settings.ts";
 import { installSkill, refreshCopiedSkills, selectSkillDirs } from "../lib/skill.ts";
 import { hasCommand, run } from "../lib/system.ts";
 import { answer, handleCancel, step } from "../lib/ui.ts";
@@ -62,8 +66,6 @@ async function checkPrerequisites(): Promise<void> {
   }
 }
 
-type RunnerChoice = Pick<Config, "runner" | "agent">;
-
 async function warnUnless(verify: Promise<string>, alternative: string): Promise<void> {
   try {
     await verify;
@@ -74,35 +76,54 @@ async function warnUnless(verify: Promise<string>, alternative: string): Promise
   }
 }
 
-async function checkConfigured({ runner, agent }: RunnerChoice): Promise<void> {
+function warnProblem(config: Config): void {
+  const problem = settingsProblem(config);
+
+  if (problem) {
+    p.log.warn(problem);
+  }
+}
+
+async function checkConfigured(config: Config): Promise<void> {
+  const { runner, agent } = config;
+
   await warnUnless(
     verifyRunner(runner),
     `pick another runner with ${pc.bold(`openmill runner <${RUNNERS.join("|")}>`)}`,
   );
 
-  if (runner !== "rex") {
-    return;
+  if (runner === "rex" && agent) {
+    await warnUnless(
+      verifyAgent(agent),
+      `pick another agent with ${pc.bold(`openmill config set agent <${AGENTS.join("|")}>`)}`,
+    );
   }
 
-  const setAgent = pc.bold(`openmill config set agent <${AGENTS.join("|")}>`);
-
-  if (agent) {
-    await warnUnless(verifyAgent(agent), `pick another agent with ${setAgent}`);
-  } else {
-    p.log.warn(`No default agent. Run ${setAgent} to pick one.`);
-  }
+  warnProblem(config);
 }
 
 async function promptRunner(
   current: Config,
-): Promise<{ choice: RunnerChoice; reminder: string | undefined }> {
+): Promise<{ choice: Pick<Config, "runner" | "agent">; reminder: string | undefined }> {
   const runner = await pickRunner(await selectRunner(current.runner), true);
 
   if (runner.value !== "rex") {
     return { choice: { runner: runner.value }, reminder: todoReminder(runner) };
   }
 
-  const agent = await pickAgent(await selectAgent(current.agent), true);
+  const configured = resolveExecution(current, { runner: runner.value }).agent;
+  let first: AgentName;
+
+  if (isAgent(configured)) {
+    first = configured;
+    p.log.info(
+      `Rex jobs use ${first}. Change it with ${pc.bold("openmill config set agent <name>")}.`,
+    );
+  } else {
+    first = await selectAgent(current.agent);
+  }
+
+  const agent = await pickAgent(first, true);
 
   return {
     choice: { runner: runner.value, agent: agent.value },
@@ -185,7 +206,7 @@ async function promptConfig(path: string, current: Config): Promise<WizardResult
   );
 
   await writeSetupFields(path, choice);
-  await writeConfigValue(path, "concurrency", Number(concurrency));
+  warnProblem(await writeConfigValue(path, "concurrency", Number(concurrency)));
 
   for (const [kind, value] of promptUpdates) {
     await writePromptOverride(path, kind, value);

@@ -12,10 +12,17 @@ inside it. They are separate settings:
 openmill runner                      # print the current runner and default agent
 openmill runner t3                   # run new jobs in T3 Code
 openmill runner rex --agent claude   # run new jobs in Rex with Claude Code
-openmill config set agent codex      # change the default agent for Rex jobs
+openmill config set agent codex      # change the default agent
 ```
 
-Only Rex jobs use the default agent. T3 Code picks the provider from its project settings.
+Rex needs an agent. T3 Code doesn't, because its project settings pick one. If you do set an agent for
+T3 Code, set a model too:
+
+```sh
+openmill runner t3
+openmill config set agent codex
+openmill config set model gpt-5
+```
 
 These settings are the global defaults. You can override them for one repo or one job:
 
@@ -23,10 +30,11 @@ These settings are the global defaults. You can override them for one repo or on
 openmill config set runner rex --repo .     # run this repo's new jobs in Rex
 openmill config set agent codex --repo .    # with Codex
 openmill add docs/auth.md --runner t3       # run one job in T3 Code
-openmill adopt 42 --runner rex --provider claude
+openmill adopt 42 --runner rex --agent claude
 ```
 
-A job's flags win over the repo's settings, which win over the global ones. See
+A job's flags win over the repo's settings, which win over the global ones. Another runner doesn't
+inherit the agent, model, or effort, and another agent doesn't inherit the model or effort. See
 [Runner, agent, model, and effort](./configuration.md#runner-agent-model-and-effort).
 
 `openmill runner` checks that the runner works before saving it, and applies the change without a
@@ -117,16 +125,17 @@ a random suffix get a new suffix on collision. Adding the same local file or Git
 issue reuses its existing job. For reused IDs and explicit `--id` values, unstarted jobs update in
 place and started jobs need `--force`.
 
-You can override defaults for a single job with `--base`, `--runner`, `--provider`, `--model`, and
+You can override defaults for a single job with `--base`, `--runner`, `--agent`, `--model`, and
 `--effort`. What they accept depends on the runner:
 
-- **T3 Code.** Jobs with no provider or model use the T3 Code project's defaults. `--provider`
-  requires `--model`, and `--effort` requires both, because `t3 thread start` does.
-- **Rex.** `--provider` is `claude`, `codex`, `pi`, `grok`, or `agy`, and defaults to your default
-  agent. Each flag works on its own. With no model or effort from a flag or config, the agent uses
-  its own defaults.
+- **T3 Code.** Without an agent, jobs use the T3 Code project's defaults. `--agent` is `claude`,
+  `codex`, `agy`, or any provider instance ID, and needs `--model`. `--effort` needs both.
+- **Rex.** `--agent` is `claude`, `codex`, `pi`, `grok`, or `agy`, and defaults to your configured
+  agent. With no model or effort from a flag or config, the agent uses its own defaults.
 
-openmill saves the job's runner, provider, model, and effort when you add it, so later config edits
+Pass `default` to `--agent`, `--model`, or `--effort` to ignore the configured value for this job.
+
+openmill saves the job's runner, agent, model, and effort when you add it, so later config edits
 won't change them. Any other setting you leave out is resolved from config when the job launches, so
 config edits made while a job is `queued` still apply. Re-adding an ID that's already running or
 finished fails unless you pass `--force`, which replaces the job from scratch.
@@ -183,14 +192,28 @@ Each entry mirrors `openmill add`:
 - Identity and graph fields: `id` (auto-derived if omitted) and `deps` (array of dependency job IDs;
   entries can appear in any order and can depend on jobs already in openmill).
 - Optional overrides on either the top-level object or individual jobs: `repo`, `base`, `runner`,
-  `provider`, `model`, `effort`, and `force`.
+  `agent`, `model`, `effort`, and `force`. `null` clears an inherited `agent`, `model`, or `effort`.
 
-CLI flags (`--repo`, `--base`, `--runner`, `--provider`, `--model`, `--effort`, `--force`) apply to
+CLI flags (`--repo`, `--base`, `--runner`, `--agent`, `--model`, `--effort`, `--force`) apply to
 the batch when a job does not set its own value, and override top-level JSON defaults. Passing
 `--force` on the CLI forces every job in the batch.
 
-Shared defaults apply to every job, whatever its runner. If a batch mixes runners, set `provider`,
-`model`, and `effort` on the jobs instead of sharing them.
+A job that sets another `runner` doesn't get the shared `agent`, `model`, or `effort`, and a job that
+sets another `agent` doesn't get the shared `model` or `effort`. In this batch, `docs` runs in T3 Code
+with its project defaults, and `api` runs Claude Code with its own default model:
+
+```json
+{
+  "runner": "rex",
+  "agent": "codex",
+  "model": "gpt-5",
+  "jobs": [
+    { "id": "auth", "target": "docs/auth.md" },
+    { "id": "api", "target": "docs/api.md", "agent": "claude" },
+    { "id": "docs", "prompt": "Fix the broken links in docs/", "runner": "t3" }
+  ]
+}
+```
 
 openmill validates the JSON schema, unknown keys, target files, duplicate IDs, started-job
 conflicts, and the combined dependency DAG up front. If anything fails, it queues no jobs and leaves

@@ -18,7 +18,7 @@ Each runner needs different things:
 | T3 Code | `t3` on your `PATH`, T3 Code running, and each repo added as a T3 Code project                    |
 | Rex     | `Rex.app` in `/Applications` or `rex` on your `PATH`, plus one of the agents below on your `PATH` |
 
-Rex jobs need one of these agents. The name is what you pass to `--agent` and `--provider`, and the
+Rex jobs need one of these agents. The name is what you pass to `--agent`, and the
 command openmill runs:
 
 | Agent       | Name     | Minimum version |
@@ -65,7 +65,8 @@ At the end, `install.sh` runs `openmill install`.
 
 On first install, `openmill install` runs an interactive wizard that configures:
 
-1. The runner for new jobs, and for Rex the default agent.
+1. The runner for new jobs. It asks for an agent only if you pick Rex and don't have one configured
+   for it.
 2. Maximum concurrent jobs (`concurrency`).
 3. Workflow prompts: keep the built-in `feature` and `followup` prompts or customize them in your
    editor.
@@ -82,6 +83,8 @@ To rerun the wizard at any time:
 ```sh
 openmill install --reconfigure
 ```
+
+To change the Rex agent later, run `openmill config set agent <name>`.
 
 Pass `--yes` to skip the questions. It keeps the runner you already configured, or T3 Code on a new
 setup.

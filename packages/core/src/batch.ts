@@ -71,8 +71,10 @@ function formatZodIssues(error: z.ZodError, prefix = ""): string {
   return error.issues
     .map((issue) => {
       const path = formatIssuePath(issue.path, prefix);
+      const renamed = issue.code === "unrecognized_keys" && issue.keys.includes("provider");
+      const message = renamed ? `${issue.message}; "provider" is now "agent"` : issue.message;
 
-      return path ? `${path}: ${issue.message}` : issue.message;
+      return path ? `${path}: ${message}` : message;
     })
     .join("; ");
 }

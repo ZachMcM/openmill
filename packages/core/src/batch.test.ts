@@ -204,6 +204,17 @@ describe("parseBatchJson and parseBatchInput", () => {
     });
   });
 
+  it("says what replaced the old provider key", () => {
+    const job = { prompt: "x", provider: "codex" };
+
+    for (const input of [[job], { provider: "codex", jobs: [{ prompt: "x" }] }]) {
+      expect(parseBatchInput(input)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('"provider" is now "agent"'),
+      });
+    }
+  });
+
   it("rejects invalid targets, invalid job IDs, and invalid deps with job indices", () => {
     expect(parseBatchInput([{ target: "docs/a.md", prompt: "also prompt" }])).toMatchObject({
       ok: false,

@@ -11,6 +11,7 @@ import { Command } from "commander";
 import pc from "picocolors";
 import { localClient, serverStatus } from "../lib/connect.ts";
 import { countByRunner, unfinishedOn, verifyAgent, verifyRunner } from "../lib/runners.ts";
+import { settingsProblem } from "../lib/settings.ts";
 import { hasCommand, run } from "../lib/system.ts";
 import { meetsNodeVersion, MIN_NODE_MAJOR } from "../lib/versions.ts";
 
@@ -96,16 +97,7 @@ async function checkT3(): Promise<Check[]> {
 async function checkRex(agent: string | null | undefined): Promise<Check[]> {
   const rex = await checkTool("rex", () => verifyRunner("rex"));
 
-  return [
-    rex,
-    agent
-      ? await checkTool(agent, () => verifyAgent(agent))
-      : {
-          level: "warn",
-          label: "agent",
-          detail: "no default agent for Rex jobs, run openmill config set agent <name>",
-        },
-  ];
+  return agent ? [rex, await checkTool(agent, () => verifyAgent(agent))] : [rex];
 }
 
 async function unfinishedJobs(): Promise<JobSummary[]> {
@@ -116,11 +108,15 @@ async function unfinishedJobs(): Promise<JobSummary[]> {
   }
 }
 
-async function checkRunners({ runner, agent }: Config): Promise<Check[]> {
+async function checkRunners(config: Config): Promise<Check[]> {
+  const { runner } = config;
+  const problem = settingsProblem(config);
   const others = [...countByRunner(await unfinishedJobs())].filter(([name]) => name !== runner);
   const needed = [runner, ...others.map(([name]) => name)];
   const checks = await Promise.all(
-    needed.map((name) => (name === "t3" ? checkT3() : checkRex(agent))),
+    needed.map((name) =>
+      name === "t3" ? checkT3() : checkRex(runner === "rex" ? config.agent : null),
+    ),
   );
 
   return [
@@ -130,6 +126,7 @@ async function checkRunners({ runner, agent }: Config): Promise<Check[]> {
       detail: [RUNNER_LABELS[runner], ...others.map((other) => unfinishedOn(...other))].join(", "),
     },
     ...checks.flat(),
+    ...(problem ? [{ level: "warn" as const, label: "settings", detail: problem }] : []),
   ];
 }
 

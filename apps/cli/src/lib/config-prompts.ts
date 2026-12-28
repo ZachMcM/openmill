@@ -13,6 +13,7 @@ import {
   resolvePaths,
   type ConfigKey,
   type RepoConfigKey,
+  type RunnerName,
 } from "@openmill/core";
 import { run } from "./system.ts";
 import { answer } from "./ui.ts";
@@ -39,6 +40,14 @@ const T3_AGENT_OPTIONS: SelectOption[] = [
   ...AGENT_OPTIONS.filter(({ value }) => ["claude", "codex", "agy"].includes(value)),
   { value: OTHER, label: "Other", hint: "type a T3 Code provider instance ID" },
 ];
+
+// Clears an inherited value, the same as typing "default" on the command line.
+export const CLEAR = "default";
+
+export const T3_DEFAULT: ResetOption = {
+  label: "T3 Code default",
+  hint: "use the T3 Code project's defaults",
+};
 
 const RESET = "";
 
@@ -68,7 +77,7 @@ export async function selectValue(
   const value = answer(
     await p.select({
       message,
-      options: reset ? [{ value: RESET, ...reset }, ...options] : options,
+      options: reset ? [{ ...reset, value: RESET }, ...options] : options,
       initialValue: initialValue ?? RESET,
     }),
   );
@@ -80,14 +89,17 @@ export function agentLabel(agent: string): string {
   return isAgent(agent) ? AGENT_LABELS[agent] : agent;
 }
 
-export async function promptT3Agent(
+export async function promptAgent(
+  runner: RunnerName,
   message: string,
-  current: string | undefined,
-  reset: ResetOption | undefined,
+  { current, clear, reset }: { current?: string; clear?: ResetOption; reset?: ResetOption },
 ): Promise<string | undefined> {
-  const listed = T3_AGENT_OPTIONS.some(({ value }) => value === current);
-  const initial = current === undefined || listed ? current : OTHER;
-  const agent = await selectValue(message, T3_AGENT_OPTIONS, initial, reset);
+  const options: SelectOption[] = [
+    ...(clear ? [{ ...clear, value: CLEAR }] : []),
+    ...(runner === "rex" ? AGENT_OPTIONS : T3_AGENT_OPTIONS),
+  ];
+  const listed = current === undefined || options.some(({ value }) => value === current);
+  const agent = await selectValue(message, options, listed ? current : OTHER, reset);
 
   if (agent !== OTHER) {
     return agent;
@@ -96,7 +108,7 @@ export async function promptT3Agent(
   return answer(
     await p.text({
       message: "Provider instance ID",
-      initialValue: initial === OTHER ? current : "",
+      initialValue: listed ? "" : current,
       validate: configValidator("agent"),
     }),
   ).trim();

@@ -5,10 +5,10 @@ import {
   CONFIG_JSON_SCHEMA,
   isRecord,
   resolveConfig,
-  resolveExecution,
   resolvePrompt,
   resolveRepoConfig,
   type Config,
+  type ClearableKey,
   type ConfigKey,
   type PromptKind,
   type PromptSource,
@@ -111,7 +111,7 @@ export function writeConfigValue(
   key: ConfigKey,
   value: Config[ConfigKey] | undefined,
 ): Promise<Config> {
-  return update(path, (stored) => setIn(stored, [key], value));
+  return update(path, (stored) => setFields(stored, { [key]: value }));
 }
 
 export function writeRepoConfigValue(
@@ -120,7 +120,7 @@ export function writeRepoConfigValue(
   key: RepoConfigKey,
   value: RepoConfig[RepoConfigKey],
 ): Promise<Config> {
-  return update(path, (stored) => setIn(stored, ["repos", repoPath, key], value));
+  return update(path, (stored) => setFields(stored, { [key]: value }, repoPath));
 }
 
 export function writePromptOverride(
@@ -134,22 +134,39 @@ export function writePromptOverride(
   return update(path, (stored) => setIn(stored, [...owner, "prompts", kind], value));
 }
 
-// Settings that belong to the runner or agent being replaced are removed.
 export function writeSetupFields(path: string, fields: SetupFields): Promise<Config> {
-  return update(path, (stored) => {
-    const current = resolveConfig(stored);
-    const next = resolveExecution(current, { runner: fields.runner, agent: fields.agent });
+  return update(path, (stored) => setFields(stored, fields));
+}
 
-    for (const key of CLEARABLE_KEYS) {
-      if (next[key] === null && current[key]) {
-        setIn(stored, [key], undefined);
-      }
-    }
+// Sets fields globally or for one repo. An agent, model, or effort saved in the same place is removed
+// when it belonged to a runner or agent that this replaces.
+function setFields(stored: Stored, fields: Partial<Stored>, repoPath?: string): void {
+  const owner = repoPath === undefined ? [] : ["repos", repoPath];
+  const settings = () => {
+    const config = resolveConfig(stored);
 
-    for (const [key, value] of Object.entries(fields)) {
-      setIn(stored, [key], value);
+    return repoPath === undefined ? config : resolveRepoConfig(config, repoPath);
+  };
+  const before = settings();
+
+  for (const [key, value] of Object.entries(fields)) {
+    setIn(stored, [...owner, key], value);
+  }
+
+  const after = settings();
+  let stale: readonly ClearableKey[] = [];
+
+  if (after.runner !== before.runner) {
+    stale = CLEARABLE_KEYS;
+  } else if ((after.agent ?? null) !== (before.agent ?? null)) {
+    stale = ["model", "effort"];
+  }
+
+  for (const key of stale) {
+    if (fields[key] === undefined) {
+      setIn(stored, [...owner, key], undefined);
     }
-  });
+  }
 }
 
 function setIn(record: Stored, [key, ...rest]: string[], value: unknown): void {

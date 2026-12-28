@@ -57,6 +57,17 @@ JSON
 The agent starts without your conversation, so put the context it needs in the prompt or file. Set
 an `id` when another job depends on it. `deps` can also name jobs openmill already has.
 
+Jobs use the runner, agent, model, and effort the user configured. Leave them out unless the user asks
+for something else. Then pass only what they named, with `--runner`, `--agent`, `--model`, and
+`--effort`, or the same keys in batch JSON:
+
+- Rex needs an agent: `claude`, `codex`, `pi`, `grok`, or `agy`.
+- On T3 Code, an agent needs a model, and an effort needs both.
+- Another runner doesn't inherit the configured agent, model, or effort. Another agent doesn't inherit
+  the model or effort.
+- Model names are passed through unchecked. If a required one is missing, ask the user instead of
+  guessing.
+
 ## After you queue
 
 Run `openmill ls --repo .` once to check the tree. Report what you queued, and briefly explain any
@@ -67,4 +78,4 @@ stacking choice that isn't obvious. Don't poll afterward unless the user asks.
   user unless they explicitly ask.
 - Ask before you run `openmill cancel` or `openmill add --force`. Force replaces a job from scratch.
 
-For runners, models, config, or any other flag, run `openmill <command> --help`.
+For config or any other flag, run `openmill <command> --help`.

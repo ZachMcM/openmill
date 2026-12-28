@@ -1,10 +1,10 @@
 import {
   SESSION_STATES,
-  UPDATABLE_STATES,
   branchName,
   canTransition,
   checkGraph,
   formatBatchJobError,
+  isUnstarted,
   resolveRepoConfig,
   validateJobId,
   worktreePath,
@@ -397,11 +397,7 @@ function planRepoBatch(
 
     if (!job) {
       action = "added";
-    } else if (
-      UPDATABLE_STATES.includes(job.state as JobState) &&
-      job.threadId === null &&
-      job.prUrl === null
-    ) {
+    } else if (isUnstarted(job)) {
       action = "updated";
     } else if (item.request.force) {
       // awaiting_push can't be requeued, but starting the job over from scratch is still allowed.
