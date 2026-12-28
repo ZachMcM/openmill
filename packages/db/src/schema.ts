@@ -41,7 +41,10 @@ export interface NextRunRecord {
 export interface RestackRecord {
   base: string;
   cut: string;
+  // Set only when reconciling a conflict, never when a parent moved.
   baseSha?: string;
+  // The base commit this restack should land on. Unknown when the parent merged.
+  targetSha?: string;
 }
 
 export interface RunResultRecord {

@@ -31,6 +31,24 @@ export async function git(cwd: string, args: string[]): Promise<string> {
   return (await exec("git", args, cwd)).trim();
 }
 
+export async function isAncestor(
+  cwd: string,
+  ancestor: string,
+  descendant: string,
+): Promise<boolean> {
+  try {
+    await exec("git", ["merge-base", "--is-ancestor", ancestor, descendant], cwd);
+
+    return true;
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 1) {
+      return false;
+    }
+
+    throw error;
+  }
+}
+
 export async function gitRoot(dir: string): Promise<string> {
   const stdout = await exec("git", ["rev-parse", "--show-toplevel"], dir);
 

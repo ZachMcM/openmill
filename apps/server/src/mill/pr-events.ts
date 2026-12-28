@@ -170,7 +170,11 @@ export function markDependents(ctx: MillDeps, parent: Job, restack: RestackRecor
       continue;
     }
 
-    updateJob(ctx.db, job.key, { restack });
+    // A child that hasn't restacked yet still forks from its first cut, not from the parent's
+    // intermediate heads.
+    updateJob(ctx.db, job.key, {
+      restack: { ...restack, cut: job.restack?.cut ?? restack.cut },
+    });
 
     // The fast lane can report the conflict a parent merge causes before the watcher sees the merge.
     if (job.blockedReason === conflictReason(parent.branchName)) {
