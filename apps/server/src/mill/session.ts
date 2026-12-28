@@ -25,7 +25,12 @@ import {
   type Run,
 } from "@openmill/db";
 import { fetchDefaultBranch, git, remoteBranchExists, samePath, withRepoLock } from "../sys/git.ts";
-import { runnerFor, runnerLabel, type SessionReplacement } from "../runner/types.ts";
+import {
+  runnerFor,
+  runnerLabel,
+  type SessionReplacement,
+  type StartThreadResult,
+} from "../runner/types.ts";
 import { sessionRef, type MillDeps } from "./context.ts";
 import { fail, send, transition } from "./lifecycle.ts";
 import { interactiveReadyReason } from "./finish-run.ts";
@@ -93,7 +98,7 @@ async function startRun(
     getJob(ctx.db, job.key)?.state === "running" && latestRun(ctx.db, job.key)?.id === run.id;
 
   const runner = runnerFor(ctx.runners, job);
-  const readiness = await runner.ready();
+  const readiness = await runner.ready(run.provider);
 
   if (!isCurrentRun()) {
     return;
@@ -101,7 +106,7 @@ async function startRun(
 
   if (!readiness.ok) {
     throw new Error(
-      `${readiness.reason}. Once ${runner.displayName} is installed, run openmill requeue ${job.id}. If it already is, run openmill server stop first.`,
+      `${readiness.reason}. Once that's fixed, run openmill requeue ${job.id}. If it already is, run openmill server stop first.`,
     );
   }
 
@@ -173,46 +178,59 @@ async function startRun(
       interactive: job.interactive,
       existingBranch,
       isCurrent: isCurrentRun,
+      onAgentSession: (agentSessionId) => updateJob(ctx.db, job.key, { agentSessionId }),
       provider: run.provider ?? undefined,
       model: run.model ?? undefined,
       effort: run.effort ?? undefined,
     });
 
-    if (!started) {
+    if (!started || !attachSession(ctx, job, run, started)) {
       return;
-    }
-
-    updateRun(ctx.db, run.id, { threadId: started.threadId, runnerRunId: started.runId });
-
-    const current = getJob(ctx.db, job.key);
-    const ownsJob = current !== undefined && latestRun(ctx.db, job.key)?.id === run.id;
-
-    if (ownsJob && current.threadId === null) {
-      updateJob(ctx.db, job.key, {
-        threadId: started.threadId,
-        threadLink: started.link,
-        agentSessionId: started.agentSessionId ?? null,
-        ...(started.worktreePath && !samePath(started.worktreePath, job.repoPath)
-          ? { worktreePath: started.worktreePath }
-          : {}),
-      });
-    }
-
-    if (!ownsJob || current.state !== "running") {
-      if (ownsJob && current.threadId === null) {
-        ctx.onChange();
-      }
-
-      return;
-    }
-
-    if (job.interactive && run.kind === "feature") {
-      send(ctx, "needs_input", job.key, interactiveReadyReason(runnerLabel(ctx.runners, job)));
     }
   }
 
   ctx.onChange();
   onThreadStarted();
+}
+
+// Saves a run's new session. Returns whether the job is still running it.
+export function attachSession(
+  ctx: MillDeps,
+  job: Job,
+  run: Run,
+  started: StartThreadResult,
+): boolean {
+  updateRun(ctx.db, run.id, { threadId: started.threadId, runnerRunId: started.runId });
+
+  const current = getJob(ctx.db, job.key);
+
+  if (!current || latestRun(ctx.db, job.key)?.id !== run.id) {
+    return false;
+  }
+
+  if (current.threadId === null) {
+    updateJob(ctx.db, job.key, {
+      threadId: started.threadId,
+      threadLink: started.link,
+      ...(started.worktreePath && !samePath(started.worktreePath, job.repoPath)
+        ? { worktreePath: started.worktreePath }
+        : {}),
+    });
+  }
+
+  if (current.state !== "running") {
+    if (current.threadId === null) {
+      ctx.onChange();
+    }
+
+    return false;
+  }
+
+  if (job.interactive && run.kind === "feature") {
+    send(ctx, "needs_input", job.key, interactiveReadyReason(runnerLabel(ctx.runners, job)));
+  }
+
+  return true;
 }
 
 // Only applies while the job is still on the session the runner replaced.

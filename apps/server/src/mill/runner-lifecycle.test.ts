@@ -24,10 +24,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DiscoveredPr } from "../github/discover.ts";
 import type { Runner, ThreadLookup, ThreadState } from "../runner/types.ts";
 import { ThreadWatcher } from "../runner/thread-watcher.ts";
+import { createEventBus } from "../sys/events.ts";
 import { cancelJob, openJob } from "./actions.ts";
 import { addBatch, addJob } from "./add.ts";
 import type { MillDeps } from "./context.ts";
+import { Mill } from "./index.ts";
 import { SESSION_OPEN_REASON, removeWorktreeIfSafe } from "./lifecycle.ts";
+import { recoverLaunch } from "./recover.ts";
 import { launch } from "./session.ts";
 import { makeMillDeps, makeRunner } from "./test-helpers.ts";
 import { applyGoneSession, applyThread } from "./threads.ts";
@@ -445,6 +448,22 @@ describe("add --force", () => {
     expect(getJob(db, job.key)).toMatchObject({ state: "running", threadId: "block-1" });
   });
 
+  it("doesn't re-queue a T3 Code job while its launch is being recovered", async () => {
+    const job = addStarted({ runner: "t3", threadId: null });
+    const lookup = Promise.withResolvers<undefined>();
+    const ctx = makeDeps({ t3: makeRunner({ findSession: () => lookup.promise }) });
+
+    recoverLaunch(ctx, job, () => {});
+    await expect(addJob(ctx, forced(), { ...CONFIG, runner: "t3" })).rejects.toThrow(
+      /still starting/,
+    );
+
+    lookup.resolve(undefined);
+    await ctx.launches.drain();
+    await addJob(ctx, forced(), { ...CONFIG, runner: "t3" });
+    expect(getJob(db, job.key)?.state).toBe("queued");
+  });
+
   it("moves a T3 Code job to openmill's worktree once its session is idle and its branch is safe", async () => {
     const job = addStarted({ runner: "t3", state: "failed" });
     let thread = makeThread({ status: "running" });
@@ -564,5 +583,108 @@ describe("worktree cleanup", () => {
     fail = false;
     expect(await removeWorktreeIfSafe(ctx, job)).toBeUndefined();
     expect(existsSync(worktree)).toBe(false);
+  });
+});
+
+describe("launches cut short by a crash", () => {
+  async function reconcile(runner: Runner): Promise<void> {
+    const mill = new Mill({
+      ...makeDeps({ rex: runner }),
+      config: { get: () => CONFIG },
+      events: createEventBus(),
+    });
+
+    mill.reconcile();
+    await mill.close();
+  }
+
+  it("attaches the session the runner had already created", async () => {
+    addStarted({ id: "other", threadId: "block-other" });
+
+    const job = addStarted({ threadId: null, agentSessionId: "session-1" });
+
+    insertRun(db, { jobKey: job.key, threadId: "block-old" });
+
+    const run = insertRun(db, { jobKey: job.key, deliveredAt: new Date() });
+    const owned: string[] = [];
+
+    await reconcile(
+      makeRunner({
+        show: async () => makeThread({ status: "running" }),
+        findSession: async ({ ownedThreadIds }) => {
+          owned.push(...ownedThreadIds);
+
+          return { threadId: "block-1", link: null, runId: null, worktreePath: worktree };
+        },
+      }),
+    );
+
+    expect(owned.toSorted()).toEqual(["block-old", "block-other"]);
+    expect(getJob(db, job.key)).toMatchObject({
+      state: "running",
+      threadId: "block-1",
+      agentSessionId: "session-1",
+    });
+    expect(latestRun(db, job.key)).toMatchObject({
+      id: run.id,
+      threadId: "block-1",
+      endedAt: null,
+    });
+  });
+
+  it("fails the job when there is no session, or the lookup fails", async () => {
+    const missing = addStarted({ threadId: null });
+
+    await reconcile(makeRunner({ findSession: async () => undefined }));
+    expect(getJob(db, missing.key)?.state).toBe("failed");
+    expect(latestRun(db, missing.key)?.result?.reason).toMatch(/stopped before/);
+
+    const unknown = addStarted({ id: "job-2", threadId: null });
+
+    await reconcile(
+      makeRunner({
+        findSession: async () => {
+          throw new Error("no server");
+        },
+      }),
+    );
+    expect(getJob(db, unknown.key)?.state).toBe("failed");
+    expect(latestRun(db, unknown.key)?.result?.reason).toMatch(/no server.*before you requeue/);
+  });
+
+  it("fails a job that never reached the runner without looking for a session", async () => {
+    const job = addStarted({ threadId: null }, { deliveredAt: null });
+    let searched = false;
+
+    await reconcile(
+      makeRunner({
+        findSession: async () => {
+          searched = true;
+
+          return undefined;
+        },
+      }),
+    );
+
+    expect(searched).toBe(false);
+    expect(getJob(db, job.key)?.state).toBe("failed");
+  });
+});
+
+it("fails a job at launch when its --provider agent is too old", async () => {
+  const job = addStarted({ state: "queued", provider: "codex", threadId: null });
+  const ctx = makeDeps({
+    rex: makeRunner({
+      ready: async (provider) => ({ ok: false, reason: `${provider} is 0.1.0` }),
+    }),
+  });
+
+  launch(ctx, job.key, CONFIG);
+  await ctx.launches.drain();
+
+  expect(getJob(db, job.key)?.state).toBe("failed");
+  expect(latestRun(db, job.key)).toMatchObject({
+    deliveredAt: null,
+    result: { reason: expect.stringContaining("codex is 0.1.0") },
   });
 });

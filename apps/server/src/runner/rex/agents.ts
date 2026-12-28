@@ -1,5 +1,7 @@
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { AGENTS, type AgentName } from "@openmill/core";
+import { AGENTS, supportedAgentVersion, type AgentName } from "@openmill/core";
+import { exec } from "../../sys/exec.ts";
 
 const CODEX_PROFILE = "openmill";
 
@@ -42,6 +44,16 @@ export function requireAgent(name: string | null | undefined): AgentName {
   }
 
   return name;
+}
+
+export async function checkAgentVersion(agent: AgentName): Promise<void> {
+  const output = await exec(agent, ["--version"], homedir()).catch((error: unknown) => {
+    throw new Error(`${agent} isn't on the openmill server's PATH or isn't responding`, {
+      cause: error,
+    });
+  });
+
+  supportedAgentVersion(agent, output);
 }
 
 function toml(value: unknown): string {

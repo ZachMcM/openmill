@@ -17,3 +17,4 @@ export * from "./since.ts";
 export * from "./states.ts";
 export * from "./targets.ts";
 export * from "./tree.ts";
+export * from "./versions.ts";

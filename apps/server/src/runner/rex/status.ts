@@ -11,6 +11,7 @@ const NOT_FOUND_EXIT_CODE = 127;
 const AUTH_SETTLE_MS = 5_000;
 
 const processSchema = z.object({
+  child: z.object({ cwd: z.string().optional() }).nullish(),
   last_exit: z.object({ exit_code: z.number().optional() }).nullish(),
   foreground: z
     .object({ pid: z.number(), name: z.string(), argv0: z.string().optional() })
@@ -73,6 +74,11 @@ export function parseOccupant(process: unknown): Occupant {
   }
 
   return SHELLS.has(foreground.name) ? { kind: "shell" } : { kind: "other", name: foreground.name };
+}
+
+// The folder of the program the tab was opened with.
+export function parseCwd(process: unknown): string | undefined {
+  return processSchema.parse(process).child?.cwd;
 }
 
 function ownedRecords(status: unknown, pid: number): StatusRecord[] {

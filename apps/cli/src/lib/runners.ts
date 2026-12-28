@@ -2,6 +2,7 @@ import * as p from "@clack/prompts";
 import {
   RUNNER_LABELS,
   RUNNERS,
+  supportedAgentVersion,
   type AgentName,
   type JobSummary,
   type RunnerName,
@@ -11,7 +12,6 @@ import pc from "picocolors";
 import { AGENT_OPTIONS } from "./config-prompts.ts";
 import { run } from "./system.ts";
 import { answer } from "./ui.ts";
-import { supportedAgentVersion } from "./versions.ts";
 
 export async function verifyRunner(runner: RunnerName): Promise<string> {
   if (runner === "rex") {

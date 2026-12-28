@@ -33,6 +33,8 @@ export interface StartThreadInput {
   interactive: boolean;
   existingBranch: boolean;
   isCurrent: () => boolean;
+  // Called before the session opens. Null means the agent picks its own conversation ID.
+  onAgentSession: (agentSessionId: string | null) => void;
   provider?: string;
   model?: string;
   effort?: string;
@@ -43,7 +45,19 @@ export interface StartThreadResult {
   link: string | null;
   runId: string | null;
   worktreePath: string | null;
-  agentSessionId?: string;
+}
+
+export interface FindSessionInput {
+  repoPath: string;
+  worktreePath: string;
+  branchName: string;
+  jobId: string;
+  prLabel: string | null;
+  callerSessionId: string | null;
+  // The session can't be older than this.
+  launchedAt: Date;
+  // Sessions that already belong to a job, which must never be returned.
+  ownedThreadIds: ReadonlySet<string>;
 }
 
 // Everything a runner needs to reach a job's session, or to reopen it if it's gone.
@@ -107,10 +121,14 @@ export interface WatchListener {
 
 export interface Runner {
   displayName: string;
-  ready(): Promise<Readiness>;
+  // With a provider, also checks that the runner can use that agent.
+  ready(provider?: string | null): Promise<Readiness>;
   callerSessionId?(blockId: string | undefined): Promise<string | null>;
   // Resolves to undefined when isCurrent turns false before the thread starts.
   start(input: StartThreadInput): Promise<StartThreadResult | undefined>;
+  // Finds a session that start created but openmill stopped before saving. Throws when it can't
+  // tell whether there is one.
+  findSession?(input: FindSessionInput): Promise<StartThreadResult | undefined>;
   // Resolves to undefined when isCurrent turns false before the message is delivered.
   send(input: SendInput): Promise<SendResult | undefined>;
   list(repoPath: string): Promise<ThreadState[]>;

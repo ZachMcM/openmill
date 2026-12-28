@@ -27,7 +27,7 @@ import { PrWatcher } from "../github/watcher.ts";
 import { repoRoot } from "../http/validate.ts";
 import { createNotify } from "../notifier/index.ts";
 import { ThreadWatcher } from "../runner/thread-watcher.ts";
-import { runnerLabel, unavailableRunnerReason, type Runners } from "../runner/types.ts";
+import { unavailableRunnerReason, type Runners } from "../runner/types.ts";
 import type { ConfigReader } from "../sys/config-store.ts";
 import type { EventBus } from "../sys/events.ts";
 import {
@@ -51,6 +51,7 @@ import { fail } from "./lifecycle.ts";
 import { applyMergeable, applyPrEvents } from "./pr-events.ts";
 import { savePrTitle } from "./pr-title.ts";
 import { pruneJobs } from "./prune.ts";
+import { recoverLaunch } from "./recover.ts";
 import { graphFor, launch } from "./session.ts";
 import { applyGoneSession, applyThread } from "./threads.ts";
 import { recheckAt } from "./turns.ts";
@@ -322,12 +323,7 @@ export class Mill {
       if (this.ctx.runners[job.runner] === undefined) {
         fail(this.ctx, job.key, latestRun(db, job.key), unavailableRunnerReason(job.runner));
       } else if (job.threadId === null) {
-        fail(
-          this.ctx,
-          job.key,
-          latestRun(db, job.key),
-          `openmill stopped before ${runnerLabel(this.ctx.runners, job)} started the thread`,
-        );
+        recoverLaunch(this.ctx, job, () => this.threads.wake());
       }
     }
 

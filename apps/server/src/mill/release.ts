@@ -19,7 +19,11 @@ function switchesRunner({ job, runner }: Requeue): boolean {
 }
 
 function needsRelease(ctx: MillDeps, requeue: Requeue): boolean {
-  return switchesRunner(requeue) || ctx.runners[requeue.job.runner]?.close !== undefined;
+  return (
+    switchesRunner(requeue) ||
+    ctx.launches.isLaunching(requeue.job.key) ||
+    ctx.runners[requeue.job.runner]?.close !== undefined
+  );
 }
 
 function releaseId({ job, runner }: Requeue): string {

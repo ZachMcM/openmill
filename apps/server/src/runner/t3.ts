@@ -27,7 +27,12 @@ const RENAME_NOTE =
 
 type StartArgsInput = Omit<
   StartThreadInput,
-  "callerSessionId" | "worktreePath" | "interactive" | "existingBranch" | "isCurrent"
+  | "callerSessionId"
+  | "worktreePath"
+  | "interactive"
+  | "existingBranch"
+  | "isCurrent"
+  | "onAgentSession"
 >;
 
 export function startArgs(input: StartArgsInput): string[] {
@@ -151,6 +156,12 @@ export function createT3Runner(worktreesDir: string, run: Exec = exec): Runner {
     return parseThread(payload.thread, payload.error);
   };
 
+  const listThreads = async (repoPath: string): Promise<unknown[]> => {
+    const payload = json(await t3(["thread", "list", "--project", repoPath, "--json"], repoPath));
+
+    return Array.isArray(payload) ? payload : [];
+  };
+
   return {
     displayName: RUNNER_LABELS.t3,
     renameNote: RENAME_NOTE,
@@ -201,6 +212,36 @@ export function createT3Runner(worktreesDir: string, run: Exec = exec): Runner {
       };
     },
 
+    async findSession({ repoPath, branchName, launchedAt, ownedThreadIds }) {
+      for (const listed of (await listThreads(repoPath)).map(record)) {
+        const threadId = parseThread(listed)?.threadId;
+
+        // A subagent's thread can share its parent's branch.
+        if (
+          !threadId ||
+          ownedThreadIds.has(threadId) ||
+          text(listed.parentThreadId) ||
+          Date.parse(String(listed.createdAt)) < launchedAt.getTime()
+        ) {
+          continue;
+        }
+
+        // The list leaves out each thread's branch.
+        const thread = await showThread(threadId);
+
+        if (thread?.branch === branchName) {
+          return {
+            threadId,
+            link: thread.link,
+            runId: thread.activeRunId ?? thread.latestRunId,
+            worktreePath: thread.worktreePath,
+          };
+        }
+      }
+
+      return undefined;
+    },
+
     async send({ threadId, message }) {
       const payload = record(
         json(await t3(["thread", "send", threadId, "-", "--json"], homedir(), message)),
@@ -210,9 +251,7 @@ export function createT3Runner(worktreesDir: string, run: Exec = exec): Runner {
     },
 
     async list(repoPath) {
-      const payload = json(await t3(["thread", "list", "--project", repoPath, "--json"], repoPath));
-
-      return (Array.isArray(payload) ? payload : []).flatMap((thread) => parseThread(thread) ?? []);
+      return (await listThreads(repoPath)).flatMap((thread) => parseThread(thread) ?? []);
     },
 
     show: showThread,
