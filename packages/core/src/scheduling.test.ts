@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { jobsToStart, waitingUpdates, type SchedulableJob } from "./scheduling.ts";
+import { jobsToStart, prioritize, waitingUpdates, type SchedulableJob } from "./scheduling.ts";
 import type { JobState } from "./states.ts";
 
 const WITH_PR: readonly JobState[] = ["done", "merged", "closed"];
@@ -23,6 +23,21 @@ function jobs(
     ]),
   );
 }
+
+const independent = new Map<string, string[]>();
+const queued = (ids: readonly string[], withPr: readonly string[] = []) =>
+  jobs(Object.fromEntries(ids.map((id) => [id, "queued" as const])), withPr);
+
+const startAcrossRepos = (firstSlots: number, secondSlots: number, slots: number) => {
+  const first = queued(["n1", "n2"]);
+  const second = queued(["n3", "p1", "p2", "p3"], ["p1", "p2", "p3"]);
+  const candidates = [
+    ...jobsToStart(independent, first, firstSlots).map((id) => first.get(id)!),
+    ...jobsToStart(independent, second, secondSlots).map((id) => second.get(id)!),
+  ];
+
+  return prioritize(candidates, slots).map((job) => job.id);
+};
 
 describe("scheduling", () => {
   const chain = new Map([
@@ -108,5 +123,45 @@ describe("scheduling", () => {
 
     expect(waitingUpdates(chain, states).size).toBe(0);
     expect(jobsToStart(chain, states, 1)).toEqual(["b"]);
+  });
+
+  describe("priority", () => {
+    it("gives a single slot to PR work queued after a new feature", () => {
+      expect(jobsToStart(independent, queued(["new", "pr"], ["pr"]), 1)).toEqual(["pr"]);
+    });
+
+    it("reserves one of several slots for new work and keeps each tier in order", () => {
+      const states = queued(["n1", "p1", "n2", "p2", "p3"], ["p1", "p2", "p3"]);
+
+      expect(jobsToStart(independent, states, 2)).toEqual(["p1", "n1"]);
+      expect(jobsToStart(independent, states, 3)).toEqual(["p1", "p2", "n1"]);
+      expect(jobsToStart(independent, states, 4)).toEqual(["p1", "p2", "p3", "n1"]);
+      expect(jobsToStart(independent, states, 5)).toEqual(["p1", "p2", "p3", "n1", "n2"]);
+    });
+
+    it("fills every slot when only one kind of work can start", () => {
+      expect(jobsToStart(independent, queued(["p1", "p2", "p3"], ["p1", "p2", "p3"]), 2)).toEqual([
+        "p1",
+        "p2",
+      ]);
+      expect(jobsToStart(independent, queued(["n1", "n2", "n3"]), 2)).toEqual(["n1", "n2"]);
+    });
+
+    it("doesn't reserve a slot for new work still waiting on a dependency", () => {
+      const states = jobs({ a: "running", b: "queued", p1: "queued", p2: "queued" }, ["p1", "p2"]);
+
+      expect(jobsToStart(chain, states, 2)).toEqual(["p1", "p2"]);
+    });
+
+    it("starts nothing when more jobs are running than the limit allows", () => {
+      expect(jobsToStart(independent, queued(["n1", "p1", "p2"], ["p1", "p2"]), -1)).toEqual([]);
+    });
+
+    it("prefers PR work across repos within the repo and global limits", () => {
+      expect(startAcrossRepos(2, 2, 1)).toEqual(["p1"]);
+      expect(startAcrossRepos(2, 3, 3)).toEqual(["p1", "p2", "n1"]);
+      expect(startAcrossRepos(2, 1, 4)).toEqual(["p1", "n1", "n2"]);
+      expect(startAcrossRepos(0, 2, 4)).toEqual(["p1", "n3"]);
+    });
   });
 });
