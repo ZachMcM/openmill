@@ -16,21 +16,21 @@ export interface Paths {
   rexSession: string;
 }
 
-export function resolvePaths(): Paths {
-  const home = process.env.OPENMILL_HOME ?? join(homedir(), ".openmill");
+export function resolvePaths(home?: string): Paths {
+  const root = home ?? process.env.OPENMILL_HOME ?? join(homedir(), ".openmill");
 
   return {
-    home,
-    db: join(home, "openmill.db"),
-    config: join(home, "config.json"),
-    notifierApp: join(home, "Openmill.app"),
-    notifierAppHash: join(home, "Openmill.app.sha256"),
-    configSchema: join(home, "config.schema.json"),
-    socket: join(home, "server.sock"),
-    pid: join(home, "server.pid"),
-    log: join(home, "server.log"),
-    worktreesDir: join(home, "worktrees"),
-    rexSession: join(home, "rex-session"),
+    home: root,
+    db: join(root, "openmill.db"),
+    config: join(root, "config.json"),
+    notifierApp: join(root, "Openmill.app"),
+    notifierAppHash: join(root, "Openmill.app.sha256"),
+    configSchema: join(root, "config.schema.json"),
+    socket: join(root, "server.sock"),
+    pid: join(root, "server.pid"),
+    log: join(root, "server.log"),
+    worktreesDir: join(root, "worktrees"),
+    rexSession: join(root, "rex-session"),
   };
 }
 

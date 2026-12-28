@@ -115,7 +115,7 @@ function makeDeps(
 
   return makeMillDeps({
     db,
-    paths: { ...resolvePaths(), worktreesDir: join(worktreesRoot, "worktrees") },
+    paths: resolvePaths(worktreesRoot),
     runners: {
       t3: makeRunner({
         start: async (input) => {
