@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { BranchState } from "@openmill/core";
 import { exec } from "./exec.ts";
 
@@ -188,6 +188,14 @@ export async function ensureWorktree(
   } else {
     await exec("git", ["worktree", "add", "--no-track", path, "-b", branch, start], repo);
   }
+
+  await writeFile(setupMarker((await gitDirs(path)).gitDir), "");
+}
+
+// Exists from when openmill creates a worktree until its setup finishes, so a setup that failed or
+// was cut short runs again. It's in the git dir to stay out of git status and go with the worktree.
+export function setupMarker(gitDir: string): string {
+  return join(gitDir, "openmill-setup-pending");
 }
 
 // Leaves an existing worktree alone, since it can hold work that was never committed.

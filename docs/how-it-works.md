@@ -53,9 +53,13 @@ The Rex runner looks up the pane on its configured server and saves the session 
 All jobs in a batch share one lookup. Renaming the session or moving the pane later doesn't
 change the saved ID.
 
-openmill creates the worktree, then starts the agent in a background tab in the saved session.
-If the job has no saved session or that session no longer exists, the runner uses the shared
-`openmill` session. The same rule applies when reopening a tab. See [Rex jobs](./usage.md#rex-jobs).
+openmill creates the worktree and runs the repo's
+[`rex_worktree_setup`](./configuration.md#rex-worktree-setup) command in it, if you set one. The
+command has 5 minutes, and other jobs in the repo can start while it runs. If it fails, the job
+fails and no agent starts. If it succeeds, openmill starts the agent in a background tab in the
+saved session. If the job has no saved session or that session no longer exists, the runner uses the
+shared `openmill` session. The same rule applies when reopening a tab. See [Rex
+jobs](./usage.md#rex-jobs).
 
 The agent reports its status to the terminal, and Rex passes it on:
 

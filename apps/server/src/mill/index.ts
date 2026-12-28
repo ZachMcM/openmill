@@ -167,7 +167,7 @@ export class Mill {
   }
 
   open(job: Job): Promise<OpenResult> {
-    return openJob(this.ctx, job);
+    return openJob(this.ctx, job, this.config.get());
   }
 
   cancel(job: Job): Promise<CancelResult> {

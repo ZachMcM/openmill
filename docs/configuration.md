@@ -32,6 +32,7 @@ Schema give autocomplete and inline validation automatically.
       "model": "gpt-5",
       "effort": "high",
       "base": "main",
+      "rex_worktree_setup": "pnpm install --frozen-lockfile",
       "concurrency": 2,
       "trusted_bots": ["coderabbitai[bot]"],
       "review_push": "auto",
@@ -87,7 +88,8 @@ Each entry under `repos` is keyed by the repository's absolute path and merges o
 defaults. A repo entry can override:
 
 - `runner`, `agent`, `model`, and `effort`
-- `base`
+- `base` (per repo only)
+- `rex_worktree_setup` (per repo only, see [Rex worktree setup](#rex-worktree-setup))
 - `concurrency`
 - `trusted_bots`
 - `review_push`
@@ -97,6 +99,49 @@ defaults. A repo entry can override:
 
 Set a repo's runner with `openmill config set runner <t3|rex> --repo <path>`. The global runner is
 still changed with `openmill runner`.
+
+## Rex worktree setup
+
+A new Rex worktree has only the files in git, so it has no `node_modules` or local `.env`. Set
+`rex_worktree_setup` to a shell command that adds what your agents need:
+
+```sh
+openmill config set rex_worktree_setup "pnpm install --frozen-lockfile" --repo .
+openmill config set rex_worktree_setup \
+  'cp "$OPENMILL_REPO_PATH/.env" .env && pnpm install --frozen-lockfile' --repo .
+openmill config unset rex_worktree_setup --repo .
+```
+
+Use single quotes when the command has variables, so your shell doesn't expand them first.
+
+openmill runs the command with `sh -c` in the new worktree, before it opens the agent's tab. The
+command gets the server's environment plus:
+
+| Variable                 | Value                                   |
+| ------------------------ | --------------------------------------- |
+| `OPENMILL_REPO_PATH`     | Your main checkout of the repo          |
+| `OPENMILL_WORKTREE_PATH` | The new worktree, also the working path |
+| `OPENMILL_BRANCH`        | The job's branch                        |
+| `OPENMILL_JOB_ID`        | The job's ID                            |
+
+- **When it runs.** Once per worktree. Follow-ups and reopened tabs don't run it again, unless the
+  worktree was deleted and openmill had to recreate it. Worktrees that existed before you set the
+  command don't run it.
+- **Failures.** If the command exits with an error or takes longer than 5 minutes, the job moves to
+  `failed` with the end of the output as the reason, and no agent starts. `~/.openmill/server.log`
+  has more of the output. After you fix the problem, `openmill requeue <id>` runs the command again.
+- **Background processes.** openmill waits until everything holding the command's output has exited,
+  so redirect the output of anything you leave running, such as `my-daemon >/dev/null 2>&1 &`.
+- **Stopping the server.** `openmill server stop` also stops a running setup and fails its job.
+  Requeue the job to run setup again.
+- **Generated files.** Make sure git ignores whatever the command creates. Otherwise openmill treats
+  the worktree as having uncommitted changes, which blocks follow-ups and cleanup.
+- **Rex only.** T3 Code creates its own worktrees and has its own setup scripts, so its jobs ignore
+  this key.
+
+The command can only come from your own `config.json`. openmill never reads one from the repo,
+because then any branch you check out could run code on your machine. A command that runs the repo's
+own code, such as an install with lifecycle scripts, still trusts the branch it runs on.
 
 ## Editing config from the CLI
 

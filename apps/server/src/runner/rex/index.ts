@@ -2,22 +2,8 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { RUNNER_LABELS, type AgentName } from "@openmill/core";
 import { ApiError } from "../../http/validate.ts";
-import {
-  gitDirs,
-  openNewBranch,
-  openPublishedBranch,
-  restoreWorktree,
-  samePath,
-  withRepoLock,
-} from "../../sys/git.ts";
-import type {
-  OpenInput,
-  Runner,
-  SendInput,
-  SessionReplacement,
-  StartThreadInput,
-  ThreadState,
-} from "../types.ts";
+import { gitDirs, restoreWorktree, samePath, withRepoLock } from "../../sys/git.ts";
+import type { OpenInput, Runner, SendInput, SessionReplacement, ThreadState } from "../types.ts";
 import {
   checkAgentVersion,
   interruptKey,
@@ -31,6 +17,7 @@ import { findCodexSession } from "./codex.ts";
 import { watchEvents } from "./events.ts";
 import { ownsStatus, parseCwd, parseOccupant, parseThread } from "./status.ts";
 import { createTabs } from "./tabs.ts";
+import { prepareWorktree, setUpWorktree } from "./worktree.ts";
 
 // Rex may still be bringing an agent back after a restart.
 const RESTORE_GRACE_MS = 30_000;
@@ -71,6 +58,7 @@ async function trustedWorktree(
 export function createRexRunner(
   sessionFile: string,
   log: (message: string) => void = () => {},
+  shutdown?: AbortSignal,
 ): Runner {
   const { call: rex, stream } = createRex(process.env.OPENMILL_REX_SERVER);
   const agentlessSince = new Map<string, number>();
@@ -242,7 +230,7 @@ export function createRexRunner(
       return gitDirs(worktreePath);
     });
 
-    if (!dirs) {
+    if (!dirs || !(await setUpWorktree(session, dirs.gitDir, { log, shutdown }))) {
       return undefined;
     }
 
@@ -318,7 +306,7 @@ export function createRexRunner(
         return gitDirs(worktreePath);
       });
 
-      if (!dirs) {
+      if (!dirs || !(await setUpWorktree(input, dirs.gitDir, { log, shutdown }))) {
         return undefined;
       }
 
@@ -476,16 +464,4 @@ export function createRexRunner(
       return watchEvents(stream, listener);
     },
   };
-}
-
-function prepareWorktree({
-  repoPath,
-  worktreePath,
-  branchName,
-  baseBranch,
-  existingBranch,
-}: StartThreadInput): Promise<void> {
-  return existingBranch
-    ? openPublishedBranch(repoPath, worktreePath, branchName)
-    : openNewBranch(repoPath, worktreePath, branchName, baseBranch);
 }

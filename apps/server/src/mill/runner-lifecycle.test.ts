@@ -571,7 +571,7 @@ describe("reopened sessions", () => {
       }),
     });
 
-    const opening = openJob(ctx, job);
+    const opening = openJob(ctx, job, CONFIG);
 
     launch(ctx, job.key, CONFIG);
     reopened.resolve();
@@ -594,7 +594,7 @@ describe("reopened sessions", () => {
       rex: makeRunner({ open: async () => ({ threadId: "block-2" }) }),
     });
 
-    await openJob(ctx, job);
+    await openJob(ctx, job, CONFIG);
     await applyThread(
       ctx,
       job.key,

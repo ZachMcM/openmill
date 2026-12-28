@@ -138,11 +138,19 @@ async function startRun(
     throw new Error(`job ${job.id} has no target`);
   }
 
-  updateRun(ctx.db, run.id, { deliveredAt: new Date() });
+  const markDelivered = () => updateRun(ctx.db, run.id, { deliveredAt: new Date() });
+  const setup = {
+    worktreeSetup: resolveRepoConfig(config, job.repoPath).rex_worktree_setup,
+    // Otherwise a long setup would use up the time the agent has to start.
+    onWorktreeSetup: markDelivered,
+  };
+
+  markDelivered();
 
   if (job.threadId) {
     const sent = await runner.send({
       ...sessionRef(job, job.threadId, run),
+      ...setup,
       isCurrent: isCurrentRun,
       message: text,
       prompt,
@@ -164,6 +172,7 @@ async function startRun(
   } else {
     const existingBranch = run.kind !== "feature";
     const started = await runner.start({
+      ...setup,
       repoPath: job.repoPath,
       message: text,
       jobId: job.id,
