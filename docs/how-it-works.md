@@ -22,6 +22,11 @@ Each job stores its runner when you add it and never changes it, unless you re-a
 own child process, so running jobs survive an openmill server restart. When the server comes back
 up, it reads their status from the runner and picks up where it left off.
 
+If the server is killed while a job is starting, the runner may have created a session that openmill
+never saved. On the next start, openmill looks for it: a T3 Code thread on the job's branch, or a
+Rex tab with the job's name and worktree. If it finds one, the job keeps running in it. Otherwise the
+job fails, and you can requeue it.
+
 When concurrency slots are limited, queued follow-ups and restacks start ahead of new feature jobs,
 though a repo with two or more free slots keeps one for a new job that's ready to start.
 
@@ -207,11 +212,8 @@ These apply to Rex jobs unless noted:
 - If you delete a job's Antigravity conversation, its next follow-up starts a new one without the
   original prompt, because Antigravity doesn't report that the old one is missing.
 - openmill's Grok Build support hasn't been tested with a signed-in account.
-- openmill doesn't stop a job whose agent is older than the minimum version. Old versions of most
-  agents never report their status, so the job moves to `needs_input` after 2 minutes. Old Pi
-  versions don't report their trust prompt, and old Antigravity versions can send the job's prompt
-  before you trust the folder. Update the agent, then re-add the job with `--force`.
-- `openmill doctor` checks only the default agent, not one you picked with `--provider`.
+- `openmill doctor` checks only the default agent. One you pick with `--provider` is checked when its
+  job starts, and the job fails if the agent is missing or too old.
 - If you cancel a job at the moment openmill sends it a message, the agent may keep running.
 - Re-adding a job with `--force` can briefly show it as `failed` and send a notification before it is
   queued again.

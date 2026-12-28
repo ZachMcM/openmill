@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseThread, startArgs } from "./t3.ts";
+import { createT3Runner, parseThread, startArgs } from "./t3.ts";
 
 const input = {
   repoPath: "/src/app",
@@ -75,5 +75,47 @@ describe("parseThread", () => {
       error: "provider crashed",
     });
     expect(parseThread({ title: "no id" })).toBeUndefined();
+  });
+});
+
+describe("findSession", () => {
+  const branches: Record<string, string> = {
+    owned: "openmill/login",
+    stale: "openmill/login",
+    subagent: "openmill/login",
+    other: "openmill/logout",
+    orphan: "openmill/login",
+  };
+  const run = async (_command: string, [, action, threadId = ""]: string[]) =>
+    JSON.stringify(
+      action === "list"
+        ? Object.keys(branches).map((id) => ({
+            threadId: id,
+            createdAt: id === "stale" ? "2026-01-01T00:00:00Z" : "2026-01-03T00:00:00Z",
+            parentThreadId: id === "subagent" ? "orphan" : null,
+          }))
+        : { thread: { threadId, branch: branches[threadId], latestRunId: "run-1" } },
+    );
+  const search = {
+    repoPath: "/src/app",
+    worktreePath: "/worktrees/login",
+    branchName: "openmill/login",
+    jobId: "login",
+    prLabel: null,
+    callerSessionId: null,
+    launchedAt: new Date("2026-01-02T00:00:00Z"),
+    ownedThreadIds: new Set(["owned"]),
+  };
+
+  it("skips threads on the branch that this launch didn't create", async () => {
+    const runner = createT3Runner("/worktrees", run);
+
+    expect(await runner.findSession?.(search)).toMatchObject({
+      threadId: "orphan",
+      runId: "run-1",
+    });
+    expect(
+      await runner.findSession?.({ ...search, ownedThreadIds: new Set(["owned", "orphan"]) }),
+    ).toBeUndefined();
   });
 });

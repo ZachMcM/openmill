@@ -18,7 +18,13 @@ const sessionsSchema = z.object({
 });
 
 const windowsSchema = z.object({
-  windows: z.array(z.object({ window_id: z.string(), label: z.string().nullish() })),
+  windows: z.array(
+    z.object({
+      window_id: z.string(),
+      label: z.string().nullish(),
+      layers: z.array(z.object({ blocks: z.array(z.object({ block_id: z.string() })) })),
+    }),
+  ),
 });
 
 const blockSchema = z.object({
@@ -33,12 +39,15 @@ const newSessionSchema = z.object({
 
 const newWindowSchema = z.object({ block_ids: z.tuple([z.string()]) });
 
-interface Tab {
-  callerSessionId: string | null;
+interface TabName {
   repoPath: string;
-  worktreePath: string;
   jobId: string;
   prLabel: string | null;
+}
+
+interface Tab extends TabName {
+  callerSessionId: string | null;
+  worktreePath: string;
   isCurrent: () => boolean;
 }
 
@@ -46,6 +55,8 @@ export interface Tabs {
   callerSessionId(blockId: string | undefined): Promise<string | null>;
   // Resolves to undefined when isCurrent turns false before the tab opens.
   open(tab: Tab, command: string[]): Promise<string | undefined>;
+  // Lists the blocks of every tab that open could have created under this name.
+  find(tab: TabName & Pick<Tab, "callerSessionId">): Promise<string[]>;
   // Returns where to find the tab.
   focus(blockId: string): Promise<string>;
   // Renames the tab the block is in, never its session.
@@ -59,6 +70,10 @@ export function fitLabel(label: string): string {
   return characters.length > MAX_LABEL_LENGTH
     ? `${characters.slice(0, MAX_LABEL_LENGTH - 1).join("")}…`
     : label;
+}
+
+function defaultLabel({ repoPath, jobId }: TabName): string {
+  return fitLabel(`${basename(repoPath)}/${jobId}`);
 }
 
 export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
@@ -124,7 +139,7 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
   }
 
   async function openBlock(tab: Tab, command: string[]): Promise<string> {
-    const label = fitLabel(tab.prLabel ?? `${basename(tab.repoPath)}/${tab.jobId}`);
+    const label = tab.prLabel ? fitLabel(tab.prLabel) : defaultLabel(tab);
     const terminal = ["--cwd", tab.worktreePath, "--json", "--", ...command];
 
     if (tab.callerSessionId) {
@@ -191,6 +206,41 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
     });
   }
 
+  async function listWindows(session: string) {
+    const { windows } = await rexJson(windowsSchema, ["window", "ls", "-s", session, "--json"]);
+
+    return windows;
+  }
+
+  async function find(tab: TabName & Pick<Tab, "callerSessionId">): Promise<string[]> {
+    const labels = [defaultLabel(tab), ...(tab.prLabel ? [fitLabel(tab.prLabel)] : [])];
+    const sessions = new Set([await findSharedSession(), tab.callerSessionId]);
+    const blocks: string[] = [];
+
+    for (const session of sessions) {
+      if (!session) {
+        continue;
+      }
+
+      const windows = await listWindows(session).catch((error: unknown) => {
+        if (isNotFound(error)) {
+          return [];
+        }
+
+        throw error;
+      });
+
+      blocks.push(
+        ...windows
+          .filter(({ label }) => label && labels.includes(label))
+          .flatMap(({ layers }) => layers.flatMap((layer) => layer.blocks))
+          .map((block) => block.block_id),
+      );
+    }
+
+    return blocks;
+  }
+
   async function focus(blockId: string): Promise<string> {
     await rex(["focus", blockId]);
 
@@ -211,9 +261,9 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
 
   async function describeTab(blockId: string): Promise<string> {
     const { session_id: sessionId, block } = await inspectBlock(blockId);
-    const [{ sessions }, { windows }] = await Promise.all([
+    const [{ sessions }, windows] = await Promise.all([
       rexJson(sessionsSchema, ["ls", "--json"]),
-      rexJson(windowsSchema, ["window", "ls", "-s", sessionId, "--json"]),
+      listWindows(sessionId),
     ]);
     const session = sessions.find((entry) => entry.session_id === sessionId);
     const window = windows.find((entry) => entry.window_id === block.window_id);
@@ -221,5 +271,5 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
     return `Rex session "${session?.label ?? sessionId}", tab "${window?.label ?? block.window_id}"`;
   }
 
-  return { callerSessionId, open, focus, rename, close };
+  return { callerSessionId, open, find, focus, rename, close };
 }

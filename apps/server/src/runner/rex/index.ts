@@ -7,6 +7,7 @@ import {
   openNewBranch,
   openPublishedBranch,
   restoreWorktree,
+  samePath,
   withRepoLock,
 } from "../../sys/git.ts";
 import type {
@@ -17,12 +18,18 @@ import type {
   StartThreadInput,
   ThreadState,
 } from "../types.ts";
-import { interruptKey, launchAgent, requireAgent, resumeAgent } from "./agents.ts";
+import {
+  checkAgentVersion,
+  interruptKey,
+  launchAgent,
+  requireAgent,
+  resumeAgent,
+} from "./agents.ts";
 import { findAntigravityConversation, isTrustedByAntigravity } from "./antigravity.ts";
 import { createRex, isNotFound, requireRex } from "./cli.ts";
 import { findCodexSession } from "./codex.ts";
 import { watchEvents } from "./events.ts";
-import { ownsStatus, parseOccupant, parseThread } from "./status.ts";
+import { ownsStatus, parseCwd, parseOccupant, parseThread } from "./status.ts";
 import { createTabs } from "./tabs.ts";
 
 // Rex may still be bringing an agent back after a restart.
@@ -38,7 +45,10 @@ const START_POLL_MS = 250;
 const SUBMIT_DELAY_MS = 500;
 
 // Finds the conversation of an agent that can't be given a session ID at launch.
-async function findSession(agent: AgentName, worktreePath: string): Promise<string | undefined> {
+async function findConversation(
+  agent: AgentName,
+  worktreePath: string,
+): Promise<string | undefined> {
   switch (agent) {
     case "codex":
       return findCodexSession(worktreePath);
@@ -64,6 +74,8 @@ export function createRexRunner(
 ): Runner {
   const { call: rex, stream } = createRex(process.env.OPENMILL_REX_SERVER);
   const agentlessSince = new Map<string, number>();
+  // Agents that passed the version check. A failed one is checked again on the next launch.
+  const supported = new Set<AgentName>();
   const tabs = createTabs(rex, sessionFile);
 
   async function readBlock(blockId: string) {
@@ -72,7 +84,13 @@ export function createRexRunner(
       rex(["block", "call", "-b", blockId, "program_status"]),
     ]);
 
-    return { occupant: parseOccupant(JSON.parse(process)), status: JSON.parse(status) as unknown };
+    const parsed: unknown = JSON.parse(process);
+
+    return {
+      occupant: parseOccupant(parsed),
+      cwd: parseCwd(parsed),
+      status: JSON.parse(status) as unknown,
+    };
   }
 
   // Text typed into a block that lost its agent would run as shell commands.
@@ -234,7 +252,7 @@ export function createRexRunner(
       model: session.model,
       effort: session.effort,
     };
-    const sessionId = session.agentSessionId ?? (await findSession(agent, worktreePath));
+    const sessionId = session.agentSessionId ?? (await findConversation(agent, worktreePath));
 
     if (sessionId) {
       const command = resumeAgent(agent, { ...options, sessionId, message });
@@ -268,9 +286,18 @@ export function createRexRunner(
     displayName: RUNNER_LABELS.rex,
     callerSessionId: tabs.callerSessionId,
 
-    async ready() {
+    async ready(provider) {
       try {
         await requireRex();
+
+        if (provider) {
+          const agent = requireAgent(provider);
+
+          if (!supported.has(agent)) {
+            await checkAgentVersion(agent);
+            supported.add(agent);
+          }
+        }
 
         return { ok: true };
       } catch (error) {
@@ -304,11 +331,45 @@ export function createRexRunner(
         effort: input.effort,
       });
 
+      input.onAgentSession(agentSessionId ?? null);
+
       const threadId = await tabs.open(input, command);
 
       return threadId === undefined
         ? undefined
-        : { threadId, link: null, runId: null, worktreePath, agentSessionId };
+        : { threadId, link: null, runId: null, worktreePath };
+    },
+
+    async findSession({ worktreePath, ownedThreadIds, ...tab }) {
+      let restoring: string | undefined;
+      const result = (threadId: string) => ({ threadId, link: null, runId: null, worktreePath });
+
+      for (const blockId of await tabs.find(tab)) {
+        if (ownedThreadIds.has(blockId)) {
+          continue;
+        }
+
+        const found = await inspect(blockId);
+
+        if (found === "gone") {
+          continue;
+        }
+
+        const { cwd } = await readBlock(blockId);
+
+        // Another repo with the same folder name can have a job with the same ID.
+        if (cwd !== undefined && !samePath(cwd, worktreePath)) {
+          continue;
+        }
+
+        if (found !== "restoring") {
+          return result(blockId);
+        }
+
+        restoring ??= blockId;
+      }
+
+      return restoring === undefined ? undefined : result(restoring);
     },
 
     async send(session) {
