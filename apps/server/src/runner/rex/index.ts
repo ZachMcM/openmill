@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AgentName } from "@openmill/core";
+import { ApiError } from "../../http/validate.ts";
 import { gitDirs, restoreWorktree, samePath, withRepoLock } from "../../sys/git.ts";
 import type {
+  ReopenInput,
   Runner,
   SendInput,
   SessionReplacement,
@@ -202,7 +204,7 @@ export function createRexRunner(
 
   // Resolves to undefined when isCurrent turns false first.
   async function resume(
-    session: SendInput,
+    session: ReopenInput,
     command: string[],
   ): Promise<StartedSession | "exited" | undefined> {
     const opened = await tabs.open(session, command);
@@ -223,7 +225,9 @@ export function createRexRunner(
   }
 
   // Resolves to undefined when isCurrent turns false first.
-  async function reopen(session: SendInput): Promise<SessionReplacement | undefined> {
+  async function reopen(
+    session: ReopenInput & Partial<Pick<SendInput, "message" | "prompt">>,
+  ): Promise<SessionReplacement | undefined> {
     const { threadId, repoPath, worktreePath, branchName, jobId, message, prompt } = session;
     const agent = requireAgent(session.agent);
     const dirs = await withRepoLock(repoPath, async () => {
@@ -256,6 +260,13 @@ export function createRexRunner(
       if (resumed !== "exited") {
         return resumed && { ...resumed, agentSessionId: sessionId };
       }
+    }
+
+    if (message === undefined) {
+      throw new ApiError(
+        409,
+        `the Rex tab of ${jobId} is closed and its ${agent} conversation can't be found; add its target again with --id ${jobId} --force to start over`,
+      );
     }
 
     log(`the ${agent} conversation of ${jobId} can't be found, so it starts a new one`);
@@ -397,6 +408,18 @@ export function createRexRunner(
       await rex(["send-key", "-b", threadId, "enter"]);
 
       return {};
+    },
+
+    async reopen(session) {
+      if (!(await isGone(session))) {
+        return session.isCurrent() ? {} : undefined;
+      }
+
+      return reopen(session);
+    },
+
+    describeSession(threadId) {
+      return tabs.describeTab(threadId).catch(() => null);
     },
 
     async show(threadId) {

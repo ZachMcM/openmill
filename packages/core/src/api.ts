@@ -166,6 +166,12 @@ export interface CancelResult {
   interrupted: boolean;
 }
 
+export interface RequeueResult {
+  state: JobState;
+  reopened?: boolean;
+  sessionLabel?: string | null;
+}
+
 export const pruneRequestSchema = z.object({
   states: z
     .array(

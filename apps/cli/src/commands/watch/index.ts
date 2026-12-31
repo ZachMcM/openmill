@@ -270,6 +270,15 @@ async function watch(options: ListOptions): Promise<void> {
     runAction(`requeueing ${job.id}…`, async () => {
       const result = await activeClient.jobs.requeue(job.id, job.repo);
 
+      if (result.reopened) {
+        return {
+          tone: "success",
+          text: result.sessionLabel
+            ? `reopened ${job.id} in ${result.sessionLabel}`
+            : `reopened session for ${job.id}`,
+        };
+      }
+
       return { tone: "success", text: `${job.id} is ${result.state}` };
     });
   };

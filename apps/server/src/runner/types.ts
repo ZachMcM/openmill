@@ -66,9 +66,12 @@ export interface SessionRef {
   callerSessionId: string | null;
 }
 
-export interface SendInput extends SessionRef, WorktreeSetup {
+export interface ReopenInput extends SessionRef, WorktreeSetup {
   // Turns false when the job no longer wants its session, which a slow reopen must respect.
   isCurrent: () => boolean;
+}
+
+export interface SendInput extends ReopenInput {
   message: string;
   // The run's full prompt, for starting over when the conversation can't be found. It equals
   // message unless message only continues earlier work, and is null when the job has no target.
@@ -116,6 +119,11 @@ export interface Runner {
   findSession?(input: FindSessionInput): Promise<StartedSession | undefined>;
   // Resolves to undefined when isCurrent turns false before the message is delivered.
   send(input: SendInput): Promise<SessionReplacement | undefined>;
+  // Reopens a closed session without starting a new turn, so the user can reply.
+  // Resolves to undefined when isCurrent turns false before the tab opens.
+  reopen?(input: ReopenInput): Promise<SessionReplacement | undefined>;
+  // Returns a human-readable location label for an existing session, or null if unavailable.
+  describeSession?(threadId: string): Promise<string | null>;
   show(threadId: string): Promise<SessionLookup>;
   rename?(threadId: string, name: string): Promise<string | null | void>;
   interrupt?(target: { threadId: string; agent: string | null }): Promise<void>;

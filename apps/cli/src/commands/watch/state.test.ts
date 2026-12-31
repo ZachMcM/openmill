@@ -250,20 +250,15 @@ describe("unavailableReason", () => {
     expect(unavailableReason(makeJob(), "open-pr")).toBeNull();
   });
 
-  it("distinguishes requeueable states including needs_input with and without a PR", () => {
+  it("distinguishes requeueable states including needs_input with and without a PR or thread", () => {
     expect(unavailableReason(makeJob({ state: "failed" }), "requeue")).toBeNull();
     expect(
       unavailableReason(makeJob({ state: "needs_input", prUrl: "https://gh/1" }), "requeue"),
     ).toBeNull();
-    expect(unavailableReason(makeJob({ state: "needs_input", prUrl: null }), "requeue")).toContain(
-      "reply in its Rex session",
-    );
+    expect(unavailableReason(makeJob({ state: "needs_input", prUrl: null }), "requeue")).toBeNull();
     expect(
-      unavailableReason(
-        makeJob({ state: "needs_input", prUrl: null, sessionLabel: "openmill / repo/eng-1" }),
-        "requeue",
-      ),
-    ).toContain("reply in openmill / repo/eng-1");
+      unavailableReason(makeJob({ state: "needs_input", prUrl: null, threadId: null }), "requeue"),
+    ).toContain("has no open PR yet");
     expect(unavailableReason(makeJob({ state: "running" }), "requeue")).toContain(
       "can't be requeued",
     );

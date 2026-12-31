@@ -31,8 +31,13 @@ async function renameSession(ctx: MillDeps, key: number): Promise<void> {
 
   if (job?.threadId && label) {
     const sessionLabel = await runnerFor(ctx.runners, job).rename?.(job.threadId, label);
+    const latest = getJob(ctx.db, key);
 
-    if (sessionLabel !== undefined && getJob(ctx.db, key)?.threadId === job.threadId) {
+    if (
+      sessionLabel !== undefined &&
+      latest?.threadId === job.threadId &&
+      prLabel(latest) === label
+    ) {
       setSessionLabel(ctx.db, key, sessionLabel);
       ctx.onChange();
     }

@@ -6,13 +6,16 @@ import {
   canTransition,
   filterJobs,
   isRunner,
+  resolveRepoConfig,
   treeParent,
   type CancelResult,
+  type Config,
   type JobDetail,
   type JobList,
   type JobListQuery,
   type JobState,
   type JobSummary,
+  type RequeueResult,
   type RunSummary,
 } from "@openmill/core";
 import {
@@ -24,18 +27,19 @@ import {
   listJobs,
   listRuns,
   updateJob,
+  updateRun,
   type Job,
   type NextRunRecord,
   type Queryable,
   type Run,
 } from "@openmill/db";
 import { ApiError } from "../http/validate.ts";
-import { liveSession } from "../runner/types.ts";
+import { liveSession, runnerFor } from "../runner/types.ts";
 import { gitRoot } from "../sys/git.ts";
-import type { MillDeps } from "./context.ts";
-import { endRun, findPr, transition } from "./lifecycle.ts";
+import { sessionRef, type MillDeps } from "./context.ts";
+import { endRun, findPr, sessionGone, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
-import { graphFor } from "./session.ts";
+import { graphFor, saveReplacement } from "./session.ts";
 import { busy } from "./turns.ts";
 
 export async function listJobsView(
@@ -199,7 +203,7 @@ async function interruptSession(ctx: MillDeps, job: Job, run: Run | undefined): 
   }
 }
 
-export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
+export async function requeueJob(ctx: MillDeps, job: Job, config: Config): Promise<RequeueResult> {
   const { db } = ctx;
 
   const moved = (await detectHandFinished(ctx, [job])).has(job.key);
@@ -211,7 +215,7 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
     updateJob(db, job.key, { pendingInputReason: null });
     ctx.onSchedule();
 
-    return state;
+    return { state };
   }
 
   const run = latestRun(db, job.key);
@@ -234,14 +238,18 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
 
   if (state === "needs_input") {
     if (!current.prUrl) {
-      const where = current.sessionLabel ?? `openmill show ${job.id}`;
+      if (!current.threadId) {
+        throw new ApiError(
+          409,
+          `${job.id} has no open PR yet; open a PR for ${current.branchName} first`,
+        );
+      }
 
-      throw new ApiError(
-        409,
-        current.threadId
-          ? `${job.id} is waiting for an answer; reply in its ${RUNNER_LABELS[job.runner]} session (${where})`
-          : `${job.id} has no open PR yet; open a PR for ${current.branchName} first`,
-      );
+      if (await sessionGone(ctx, current)) {
+        return reopenNeedsInput(ctx, current, config);
+      }
+
+      throw needsInputReplyError(current);
     }
 
     transition(ctx, job.key, {
@@ -251,7 +259,7 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
     });
     ctx.onSchedule();
 
-    return "done";
+    return { state: "done" };
   }
 
   if (!isRunner(current.runner)) {
@@ -270,7 +278,75 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
   });
   ctx.onSchedule();
 
-  return "queued";
+  return { state: "queued" };
+}
+
+function needsInputReplyError(job: Job): ApiError {
+  const where = job.sessionLabel ?? `openmill show ${job.id}`;
+
+  return new ApiError(
+    409,
+    `${job.id} is waiting for an answer; reply in its ${RUNNER_LABELS[job.runner]} session (${where})`,
+  );
+}
+
+async function reopenNeedsInput(
+  ctx: MillDeps,
+  requested: Job,
+  config: Config,
+): Promise<RequeueResult> {
+  const runner = runnerFor(ctx.runners, requested);
+
+  if (!runner.reopen) {
+    throw new ApiError(
+      409,
+      `${requested.id}'s session is closed and ${RUNNER_LABELS[requested.runner]} can't reopen it; add its target again with --id ${requested.id} --force to start over`,
+    );
+  }
+
+  return ctx.launches.track(requested.key, async () => {
+    const job = getJob(ctx.db, requested.key);
+
+    if (!job || job.state !== "needs_input" || job.prUrl !== null || !job.threadId) {
+      throw new ApiError(409, `${requested.id} changed while reopening its session; try again`);
+    }
+
+    const threadId = job.threadId;
+    const replacement = await runner.reopen!({
+      ...sessionRef(job, threadId, latestRun(ctx.db, job.key)),
+      worktreeSetup: resolveRepoConfig(config, job.repoPath).rex_worktree_setup,
+      isCurrent: () => {
+        const now = getJob(ctx.db, job.key);
+
+        return now?.threadId === threadId && now.state === "needs_input" && now.prUrl === null;
+      },
+    });
+
+    if (!replacement) {
+      throw new ApiError(409, `${job.id} changed while reopening its session; try again`);
+    }
+
+    if (!replacement.threadId) {
+      throw needsInputReplyError(job);
+    }
+
+    saveReplacement(ctx, job.key, threadId, replacement);
+
+    const run = latestRun(ctx.db, job.key);
+
+    // Otherwise the status a reopened agent starts with would look like a new turn.
+    if (run) {
+      updateRun(ctx.db, run.id, { statusAt: new Date() });
+    }
+
+    ctx.onSchedule();
+
+    return {
+      state: "needs_input",
+      reopened: true,
+      sessionLabel: getJob(ctx.db, job.key)?.sessionLabel ?? null,
+    };
+  });
 }
 
 export function awaitsHandOff(job: Job): boolean {

@@ -320,9 +320,7 @@ export function unavailableReason(job: JobSummary, action: WatchAction): string 
       }
 
       if (job.state === "needs_input") {
-        const where = job.sessionLabel ?? `its ${RUNNER_LABELS[job.runner]} session`;
-
-        return `${job.id} is waiting for an answer; reply in ${where}`;
+        return `${job.id} has no open PR yet; open a PR first`;
       }
 
       if (job.state === "awaiting_push") {

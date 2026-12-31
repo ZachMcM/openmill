@@ -168,11 +168,12 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
 
     if (tab.callerSessionId) {
       try {
+        const session = await sessionName(tab.callerSessionId);
         const blockId = await openWindow(tab.callerSessionId, label, terminal);
 
         return {
           blockId,
-          sessionLabel: formatSessionLabel(await sessionName(tab.callerSessionId), label),
+          sessionLabel: formatSessionLabel(session, label),
         };
       } catch (error) {
         if (!isNotFound(error)) {

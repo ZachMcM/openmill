@@ -26,7 +26,7 @@ import type { NotificationPayload } from "../notifier/types.ts";
 import type { Runner, SessionLookup, SessionState } from "../runner/types.ts";
 import { SessionWatcher } from "../runner/session-watcher.ts";
 import { createEventBus } from "../sys/events.ts";
-import { cancelJob } from "./actions.ts";
+import { cancelJob, requeueJob } from "./actions.ts";
 import { addBatch, addJob } from "./add.ts";
 import type { MillDeps } from "./context.ts";
 import { Mill } from "./index.ts";
@@ -560,6 +560,143 @@ describe("session labels", () => {
       threadId: "block-2",
       sessionLabel: null,
     });
+  });
+
+  it("ignores an out-of-order rename when a newer PR title already landed", async () => {
+    const job = addStarted({
+      prUrl: PR_URL,
+      sessionLabel: "openmill / repo/job-1",
+    });
+    const firstEntered = Promise.withResolvers<void>();
+    const first = Promise.withResolvers<string>();
+    const second = Promise.withResolvers<string>();
+    const ctx = makeDeps({
+      rex: makeRunner({
+        rename: async (_threadId, label) => {
+          if (label === "#42 First title") {
+            firstEntered.resolve();
+
+            return first.promise;
+          }
+
+          return second.promise;
+        },
+      }),
+    });
+
+    savePrTitle(ctx, job, "First title");
+    await firstEntered.promise;
+
+    const afterFirst = getJob(db, job.key)!;
+
+    savePrTitle(ctx, afterFirst, "Second title");
+    second.resolve("openmill / #42 Second title");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    first.resolve("openmill / #42 First title");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(getJob(db, job.key)).toMatchObject({
+      prTitle: "Second title",
+      sessionLabel: "openmill / #42 Second title",
+    });
+  });
+
+  it("reopens a closed needs_input tab idle on requeue without taking its first status as a turn", async () => {
+    const job = addStarted(
+      {
+        state: "needs_input",
+        blockedReason: "Which database?",
+        pendingInputReason: "Which database?",
+        sessionLabel: "openmill / repo/job-1",
+      },
+      { endedAt: new Date() },
+    );
+    const firstStatusAt = new Date();
+    const liveCtx = makeDeps({
+      rex: makeRunner({
+        show: async () => makeSession({ status: "idle" }),
+        reopen: async () => ({ threadId: "block-2", sessionLabel: "openmill / new" }),
+      }),
+    });
+
+    await expect(requeueJob(liveCtx, job, CONFIG)).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining("openmill / repo/job-1"),
+    });
+
+    const goneCtx = makeDeps({
+      rex: makeRunner({
+        show: async () => "gone",
+        reopen: async () => ({
+          threadId: "block-2",
+          sessionLabel: "openmill / repo/job-1",
+          agentSessionId: "session-2",
+        }),
+      }),
+    });
+
+    expect(await requeueJob(goneCtx, job, CONFIG)).toEqual({
+      state: "needs_input",
+      reopened: true,
+      sessionLabel: "openmill / repo/job-1",
+    });
+    expect(getJob(db, job.key)).toMatchObject({
+      state: "needs_input",
+      blockedReason: "Which database?",
+      pendingInputReason: "Which database?",
+      threadId: "block-2",
+      sessionLabel: "openmill / repo/job-1",
+      agentSessionId: "session-2",
+    });
+    expect(latestRun(db, job.key)?.threadId).toBe("block-2");
+
+    await applySession(
+      goneCtx,
+      job.key,
+      makeSession({ threadId: "block-2", statusUpdatedAt: firstStatusAt }),
+    );
+    expect(getJob(db, job.key)?.state).toBe("needs_input");
+  });
+
+  it("backfills missing sessionLabel for pre-upgrade live jobs on reconcile", async () => {
+    const live = addStarted({
+      id: "live",
+      state: "needs_input",
+      threadId: "block-live",
+      sessionLabel: null,
+      updatedAt: new Date(1000),
+    });
+    const merged = addStarted({
+      id: "merged",
+      state: "merged",
+      threadId: "block-merged",
+      sessionLabel: null,
+    });
+    const described: string[] = [];
+    const mill = new Mill({
+      ...makeDeps({
+        rex: makeRunner({
+          show: async () => makeSession({ threadId: "block-live", status: "idle" }),
+          describeSession: async (threadId) => {
+            described.push(threadId);
+
+            return `openmill / ${threadId}`;
+          },
+        }),
+      }),
+      config: { get: () => CONFIG },
+      events: createEventBus(),
+    });
+
+    mill.reconcile();
+    await mill.close();
+
+    expect(described).toEqual(["block-live"]);
+    expect(getJob(db, live.key)).toMatchObject({
+      sessionLabel: "openmill / block-live",
+      updatedAt: new Date(1000),
+    });
+    expect(getJob(db, merged.key)?.sessionLabel).toBeNull();
   });
 });
 

@@ -226,7 +226,7 @@ export function attachSession(
 }
 
 // Only applies while the job is still on the session the runner replaced.
-function saveReplacement(
+export function saveReplacement(
   ctx: MillDeps,
   key: number,
   replacedThreadId: string,

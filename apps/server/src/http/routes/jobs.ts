@@ -48,6 +48,6 @@ export function jobRoutes(mill: Mill) {
     .post("/:id/requeue", validate("query", jobQuerySchema), async (c) => {
       const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);
 
-      return c.json({ state: await mill.requeue(job) });
+      return c.json(await mill.requeue(job));
     });
 }
