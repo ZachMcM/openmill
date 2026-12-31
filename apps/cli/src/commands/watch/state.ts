@@ -329,6 +329,10 @@ export function unavailableReason(job: JobSummary, action: WatchAction): string 
         return null;
       }
 
+      if (job.awaitingDecision) {
+        return `${job.id} is waiting for your decision; reply in its ${RUNNER_LABELS[job.runner]} thread (o) or run openmill ack ${job.id}`;
+      }
+
       if (job.state === "needs_input") {
         return `${job.id} is waiting for an answer; open its ${RUNNER_LABELS[job.runner]} thread (o)`;
       }

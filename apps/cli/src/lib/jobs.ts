@@ -75,7 +75,7 @@ export function cancelNote(id: string, result: CancelResult): string | undefined
 export function isRequeueableJob(job: JobSummary): boolean {
   return (
     REQUEUEABLE_STATES.includes(job.state as JobState) &&
-    (job.state !== "needs_input" || job.prUrl !== null)
+    (job.state !== "needs_input" || (job.prUrl !== null && !job.awaitingDecision))
   );
 }
 

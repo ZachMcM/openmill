@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import pkg from "../package.json" with { type: "json" };
+import { ackCommand } from "./commands/ack.ts";
 import { addCommand } from "./commands/add/index.ts";
 import { adoptCommand } from "./commands/adopt.ts";
 import { cancelCommand } from "./commands/cancel.ts";
@@ -7,6 +8,7 @@ import { configCommand } from "./commands/config/index.ts";
 import { doctorCommand } from "./commands/doctor.ts";
 import { installCommand } from "./commands/install.ts";
 import { lsCommand } from "./commands/ls.ts";
+import { needsInputCommand } from "./commands/needs-input.ts";
 import { openCommand } from "./commands/open.ts";
 import { promptCommand } from "./commands/prompt.ts";
 import { pruneCommand } from "./commands/prune.ts";
@@ -31,6 +33,8 @@ export function createProgram(): Command {
     .addCommand(showCommand())
     .addCommand(openCommand())
     .addCommand(cancelCommand())
+    .addCommand(needsInputCommand())
+    .addCommand(ackCommand())
     .addCommand(requeueCommand())
     .addCommand(pruneCommand())
     .addCommand(configCommand())

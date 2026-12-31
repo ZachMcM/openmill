@@ -100,6 +100,20 @@ a desktop notification. openmill won't send it another turn on its own. Go to it
 openmill picks it up and moves the job to `done`. A `needs_input` job doesn't count against
 `concurrency`.
 
+### Decisions an agent asks for
+
+An agent can run `openmill needs-input "<reason>"` to wait for you, with or without a PR. openmill
+saves the request, so the end of that turn, a closed tab, a newly found PR, or a server restart
+doesn't clear it. While the job waits, openmill still tracks its PR but doesn't start follow-ups or
+restacks. These end the wait:
+
+- **You reply.** Once the turn that asked has ended, the next turn moves the job back to `running`.
+  Opening the tab isn't a reply. If you reply before that turn ends, openmill can't tell the two
+  apart, so the job keeps waiting.
+- **You run `openmill ack <id>`.** The job moves to `done` if nothing is unfinished.
+- **The PR merges or closes, or you cancel the job.** Reopening a closed PR doesn't bring the
+  request back.
+
 ## PR watching
 
 Once a job has an open draft PR, the PR watcher tracks it through three layers:

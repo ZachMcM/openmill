@@ -13,7 +13,7 @@ import {
 } from "./jobs.ts";
 import { age, answer, isInteractive, state } from "./ui.ts";
 
-type PickCommand = "show" | "open" | "cancel" | "requeue";
+type PickCommand = "show" | "open" | "cancel" | "ack" | "requeue";
 
 type JobRef = JobSummary | { id: string; repo: string; state?: undefined };
 
@@ -21,6 +21,7 @@ const EMPTY_MESSAGES: Record<PickCommand, string> = {
   show: "no jobs to show",
   open: "no jobs have a thread to open",
   cancel: "no jobs can be cancelled",
+  ack: "no jobs are waiting for a decision",
   requeue: "no jobs can be requeued",
 };
 
@@ -43,6 +44,8 @@ async function candidates(client: Client, command: PickCommand): Promise<JobSumm
     }
     case "cancel":
       return (await listJobs(client, {})).filter(isCancellableJob);
+    case "ack":
+      return (await listJobs(client, {})).filter((job) => job.awaitingDecision);
     case "requeue":
       return (await listJobs(client, {})).filter(isRequeueableJob);
   }

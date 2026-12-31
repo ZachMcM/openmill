@@ -167,6 +167,22 @@ Cancel the job in openmill. This also interrupts the agent's turn and leaves its
 that it closes a Pi tab that is waiting for an answer. The job picker asks for confirmation when a
 job is running. `openmill cancel <id>` doesn't.
 
+### `openmill needs-input "<reason>"`
+
+Ask the user for a decision. Agents run it from anywhere inside their job's worktree, then end their
+turn. It takes no job ID and never prompts. The job moves to `needs_input` with the reason, and you
+get a notification. Repeating the same reason doesn't notify again. It returns an error for a blank
+reason, or when the worktree doesn't belong to exactly one active job.
+
+The job waits even if its PR is open, until you reply in the session or run `openmill ack`. See
+[Decisions an agent asks for](./how-it-works.md#decisions-an-agent-asks-for).
+
+### `openmill ack <id>`
+
+Mark a job `done` after its agent asked for a decision and you decided the PR needs no changes. The
+PR must be open, the agent idle, and all work committed and pushed. A follow-up or restack also has
+to have pushed its fix. It never pushes, approves, or merges anything.
+
 ### `openmill requeue <id>`
 
 Requeue a `failed` job, or return a `needs_input` job with an open PR to `done`. It returns an error
