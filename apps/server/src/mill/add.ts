@@ -192,6 +192,7 @@ async function addJobs(
             prBaseBranch: null,
             blockedReason: null,
             pendingInputReason: null,
+            waitReason: null,
             prUrl: null,
             prTitle: null,
             threadId: null,
