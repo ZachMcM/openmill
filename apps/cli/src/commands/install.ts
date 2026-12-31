@@ -308,7 +308,7 @@ async function install(options: InstallOptions): Promise<void> {
     await stopStaleServer(wizard);
     await writeSetupFields(paths.config, { setupComplete: true });
 
-    p.note("openmill add <url-or-file>\nopenmill watch\nopenmill open <id>", "Next steps");
+    p.note("openmill add <url-or-file>\nopenmill watch\nopenmill show <id>", "Next steps");
 
     if (reminder) {
       p.log.warn(reminder);

@@ -155,8 +155,14 @@ it("requeues failed and needs_input jobs but leaves the push of an awaiting_push
 
   await expect(requeueJob(ctx, unpushed)).rejects.toMatchObject({
     status: 409,
-    message: expect.stringMatching(/detects it automatically.*openmill open unpushed/),
+    message: expect.stringMatching(/detects it automatically.*openmill show unpushed/),
   });
+  updateJob(db, unpushed.key, { sessionLabel: "openmill / #7 Fix push" });
+  await expect(requeueJob(ctx, getJob(db, unpushed.key)!)).rejects.toMatchObject({
+    status: 409,
+    message: expect.stringContaining("openmill / #7 Fix push"),
+  });
+  expect(showJob(db, getJob(db, unpushed.key)!).sessionLabel).toBe("openmill / #7 Fix push");
   expect(getJob(db, unpushed.key)).toMatchObject({ state: "awaiting_push", nextRun: null });
 });
 

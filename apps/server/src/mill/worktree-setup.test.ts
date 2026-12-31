@@ -119,7 +119,11 @@ describe("rex_worktree_setup", () => {
       'printf "%s\\n" "$PWD" "$OPENMILL_REPO_PATH" "$OPENMILL_WORKTREE_PATH" "$OPENMILL_BRANCH" "$OPENMILL_JOB_ID" > setup',
     );
 
-    expect(started).toMatchObject({ state: "running", threadId: "block-1" });
+    expect(started).toMatchObject({
+      state: "running",
+      threadId: "block-1",
+      sessionLabel: "openmill / repo/job-1",
+    });
     expect(tabs()).toEqual(["ready"]);
     expect(readFileSync(join(worktree, "setup"), "utf8").trim().split("\n")).toEqual([
       worktree,

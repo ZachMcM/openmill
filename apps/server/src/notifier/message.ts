@@ -7,10 +7,11 @@ export function desktopTitle(payload: NotificationPayload): string {
 }
 
 export function desktopBody(payload: NotificationPayload): string {
-  const hint = `Run ${payload.open}.`;
+  const hint = payload.session_label ? `In ${payload.session_label}.` : `Run ${payload.show}.`;
   const limit = BODY_LIMIT - hint.length - 1;
   const reason = payload.reason?.replace(/\s+/g, " ").trim() ?? "";
-  const clipped = reason.length > limit ? `${reason.slice(0, limit - 1).trimEnd()}…` : reason;
+  const clipped =
+    limit <= 1 ? "" : reason.length > limit ? `${reason.slice(0, limit - 1).trimEnd()}…` : reason;
 
   return clipped ? `${clipped} ${hint}` : hint;
 }

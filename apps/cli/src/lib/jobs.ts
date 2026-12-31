@@ -44,10 +44,6 @@ export interface FormatJobsOptions {
   window?: { start: number; end: number };
 }
 
-export function isOpenableJob(job: JobSummary): boolean {
-  return job.threadId !== null || job.threadLink !== null;
-}
-
 export function isCancellableJob(job: JobSummary): boolean {
   return canTransition(job.state as JobState, "cancelled");
 }
@@ -60,7 +56,7 @@ export function cancelNote(id: string, result: CancelResult): string | undefined
   }
 
   return result.stillRunning
-    ? `its agent is still running because openmill couldn't interrupt it; stop it in its Rex tab: openmill open ${id}`
+    ? `its agent is still running because openmill couldn't interrupt it; stop it in its session (openmill show ${id})`
     : undefined;
 }
 

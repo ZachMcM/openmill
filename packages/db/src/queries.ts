@@ -159,6 +159,11 @@ export function setPrTitle(db: Queryable, key: number, prTitle: string): void {
   update(db, jobs, { prTitle }, `"key" = ?`, key);
 }
 
+// Leaves updatedAt alone, because renaming a tab isn't progress on the job.
+export function setSessionLabel(db: Queryable, key: number, sessionLabel: string | null): void {
+  update(db, jobs, { sessionLabel }, `"key" = ?`, key);
+}
+
 export function deleteJobs(db: Queryable, keys: number[]): void {
   if (keys.length > 0) {
     db.$client

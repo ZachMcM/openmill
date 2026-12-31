@@ -118,7 +118,7 @@ function makeDeps(
         start: async (input) => {
           options.started?.push(input);
 
-          return "t-new";
+          return { threadId: "t-new", sessionLabel: `openmill / ${input.jobId}` };
         },
       }),
     },

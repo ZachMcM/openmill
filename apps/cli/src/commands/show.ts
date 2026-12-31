@@ -43,6 +43,7 @@ export function showCommand(): Command {
         ["branch", branchLabel(job)],
         ["worktree", job.worktree],
         ...settingFields(job),
+        ["session", job.sessionLabel ?? "-"],
         ["thread", job.threadId ?? "-"],
         ...link,
         ["pr", job.prUrl ?? "-"],

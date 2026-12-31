@@ -151,7 +151,6 @@ export function createClient(socketPath: string) {
         unwrap(api.jobs["suggest-id"].$post({ json })),
       needsInput: (json: NeedsInputRequest) => unwrap(api.jobs["needs-input"].$post({ json })),
       get: (id: string, repo?: string) => unwrap(api.jobs[":id"].$get(jobRequest(id, repo))),
-      open: (id: string, repo?: string) => unwrap(api.jobs[":id"].open.$post(jobRequest(id, repo))),
       cancel: (id: string, repo?: string) =>
         unwrap(api.jobs[":id"].cancel.$post(jobRequest(id, repo))),
       requeue: (id: string, repo?: string) =>

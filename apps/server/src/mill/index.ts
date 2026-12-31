@@ -17,7 +17,6 @@ import {
   type JobState,
   type NeedsInputRequest,
   type NeedsInputResult,
-  type OpenResult,
   type Paths,
   type PruneRequest,
   type PruneResult,
@@ -37,7 +36,6 @@ import {
   cancelJob,
   detectHandFinished,
   listJobsView,
-  openJob,
   requeueJob,
   resolveJob,
   showJob,
@@ -170,10 +168,6 @@ export class Mill {
 
   show(job: Job): JobDetail {
     return showJob(this.ctx.db, job);
-  }
-
-  open(job: Job): Promise<OpenResult> {
-    return openJob(this.ctx, job, this.config.get());
   }
 
   cancel(job: Job): Promise<CancelResult> {

@@ -10,6 +10,7 @@ function job(id: string, parentId: string | null = null, repo = "/repos/app"): J
     reason: null,
     runner: "rex",
     threadId: null,
+    sessionLabel: null,
     threadLink: null,
     prUrl: null,
     prTitle: null,

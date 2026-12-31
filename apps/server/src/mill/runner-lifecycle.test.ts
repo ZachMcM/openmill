@@ -26,12 +26,13 @@ import type { NotificationPayload } from "../notifier/types.ts";
 import type { Runner, SessionLookup, SessionState } from "../runner/types.ts";
 import { SessionWatcher } from "../runner/session-watcher.ts";
 import { createEventBus } from "../sys/events.ts";
-import { cancelJob, openJob } from "./actions.ts";
+import { cancelJob } from "./actions.ts";
 import { addBatch, addJob } from "./add.ts";
 import type { MillDeps } from "./context.ts";
 import { Mill } from "./index.ts";
 import { SESSION_OPEN_REASON, removeWorktreeIfSafe } from "./lifecycle.ts";
 import { applyPrEvents } from "./pr-events.ts";
+import { savePrTitle } from "./pr-title.ts";
 import { launch } from "./session.ts";
 import { makeMillDeps, makeRunner } from "./test-helpers.ts";
 import { applyGoneSession, applySession } from "./session-state.ts";
@@ -497,62 +498,68 @@ describe("add --force", () => {
   });
 });
 
-describe("reopened sessions", () => {
-  it("sends a follow-up to the session an open just reopened", async () => {
+describe("session labels", () => {
+  it("saves sessionLabel when a session is replaced on send, and updates it on PR rename", async () => {
     const job = addStarted({
       state: "queued",
       prUrl: PR_URL,
       baseBranch: "main",
       prBaseBranch: "main",
+      sessionLabel: "openmill / repo/job-1",
     });
-    const reopened = Promise.withResolvers<void>();
-    const sentTo: string[] = [];
     const ctx = makeDeps({
       rex: makeRunner({
-        open: async () => {
-          await reopened.promise;
-
-          return { threadId: "block-2", agentSessionId: "session-2" };
-        },
-        send: async ({ threadId }) => {
-          sentTo.push(threadId);
-
-          return {};
-        },
+        send: async () => ({
+          threadId: "block-2",
+          sessionLabel: "openmill / repo/job-1 (reopened)",
+          agentSessionId: "session-2",
+        }),
+        rename: async (_threadId, label) => `openmill / ${label}`,
       }),
     });
 
-    const opening = openJob(ctx, job, CONFIG);
-
     launch(ctx, job.key, CONFIG);
-    reopened.resolve();
-    await opening;
     await ctx.launches.drain();
 
-    expect(sentTo).toEqual(["block-2"]);
-    expect(getJob(db, job.key)).toMatchObject({
+    const updated = getJob(db, job.key)!;
+
+    expect(updated).toMatchObject({
       threadId: "block-2",
+      sessionLabel: "openmill / repo/job-1 (reopened)",
       agentSessionId: "session-2",
       state: "running",
     });
     expect(latestRun(db, job.key)?.threadId).toBe("block-2");
+
+    savePrTitle(ctx, updated, "Add profiles");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(getJob(db, job.key)).toMatchObject({
+      prTitle: "Add profiles",
+      sessionLabel: "openmill / #42 Add profiles",
+    });
   });
 
-  it("doesn't take a reopened agent's first status for a new turn", async () => {
-    const job = addStarted({ state: "failed" }, { endedAt: new Date() });
-    const firstStatusAt = new Date();
+  it("clears a stale sessionLabel when send replaces threadId without a new label", async () => {
+    const job = addStarted({
+      state: "queued",
+      prUrl: PR_URL,
+      baseBranch: "main",
+      prBaseBranch: "main",
+      sessionLabel: "openmill / old-tab",
+    });
     const ctx = makeDeps({
-      rex: makeRunner({ open: async () => ({ threadId: "block-2" }) }),
+      rex: makeRunner({
+        send: async () => ({ threadId: "block-2" }),
+      }),
     });
 
-    await openJob(ctx, job, CONFIG);
-    await applySession(
-      ctx,
-      job.key,
-      makeSession({ threadId: "block-2", statusUpdatedAt: firstStatusAt }),
-    );
+    launch(ctx, job.key, CONFIG);
+    await ctx.launches.drain();
 
-    expect(getJob(db, job.key)?.state).toBe("failed");
+    expect(getJob(db, job.key)).toMatchObject({
+      threadId: "block-2",
+      sessionLabel: null,
+    });
   });
 });
 
@@ -610,7 +617,7 @@ describe("launches cut short by a crash", () => {
         findSession: async ({ ownedThreadIds }) => {
           owned.push(...ownedThreadIds);
 
-          return "block-1";
+          return { threadId: "block-1", sessionLabel: "openmill / repo/job-1" };
         },
       }),
     );
@@ -619,6 +626,7 @@ describe("launches cut short by a crash", () => {
     expect(getJob(db, job.key)).toMatchObject({
       state: "running",
       threadId: "block-1",
+      sessionLabel: "openmill / repo/job-1",
       agentSessionId: "session-1",
     });
     expect(latestRun(db, job.key)).toMatchObject({

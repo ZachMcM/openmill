@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import {
   FINISHED_STATES,
   HAND_OFF_STATES,
@@ -7,16 +6,13 @@ import {
   canTransition,
   filterJobs,
   isRunner,
-  resolveRepoConfig,
   treeParent,
   type CancelResult,
-  type Config,
   type JobDetail,
   type JobList,
   type JobListQuery,
   type JobState,
   type JobSummary,
-  type OpenResult,
   type RunSummary,
 } from "@openmill/core";
 import {
@@ -28,19 +24,18 @@ import {
   listJobs,
   listRuns,
   updateJob,
-  updateRun,
   type Job,
   type NextRunRecord,
   type Queryable,
   type Run,
 } from "@openmill/db";
 import { ApiError } from "../http/validate.ts";
-import { liveSession, runnerFor } from "../runner/types.ts";
+import { liveSession } from "../runner/types.ts";
 import { gitRoot } from "../sys/git.ts";
-import { sessionRef, type MillDeps } from "./context.ts";
-import { endRun, findPr, sessionGone, transition } from "./lifecycle.ts";
+import type { MillDeps } from "./context.ts";
+import { endRun, findPr, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
-import { graphFor, saveReplacement } from "./session.ts";
+import { graphFor } from "./session.ts";
 import { busy } from "./turns.ts";
 
 export async function listJobsView(
@@ -154,57 +149,6 @@ export function showJob(db: Queryable, job: Job): JobDetail {
   };
 }
 
-export async function openJob(ctx: MillDeps, requested: Job, config: Config): Promise<OpenResult> {
-  const { key } = requested;
-
-  requireThread(ctx, requested);
-
-  return ctx.launches.track(key, async () => {
-    const job = getJob(ctx.db, key) ?? requested;
-    const threadId = requireThread(ctx, job);
-
-    // Reopening would bring back a worktree and branch that were cleaned up after the merge.
-    if (job.state === "merged" && !existsSync(job.worktreePath) && (await sessionGone(ctx, job))) {
-      throw new ApiError(409, `${job.id} is merged and its worktree was removed`);
-    }
-
-    const { hint, ...replacement } = await runnerFor(ctx.runners, job).open({
-      ...sessionRef(job, threadId, latestRun(ctx.db, key)),
-      worktreeSetup: resolveRepoConfig(config, job.repoPath).rex_worktree_setup,
-      isCurrent: () => ownsSession(ctx, job),
-    });
-
-    saveReplacement(ctx, key, threadId, replacement);
-
-    const run = latestRun(ctx.db, key);
-
-    // Otherwise the status a reopened agent starts with would look like a new turn.
-    if (run && replacement.threadId) {
-      updateRun(ctx.db, run.id, { statusAt: new Date() });
-    }
-
-    return { hint: hint ?? null };
-  });
-}
-
-function requireThread(ctx: MillDeps, job: Job): string {
-  if (!job.threadId) {
-    throw new ApiError(409, `${job.id} has no ${RUNNER_LABELS[job.runner]} thread yet`);
-  }
-
-  return job.threadId;
-}
-
-// add --force, prune and a merged PR all drop the session a job had.
-function ownsSession(ctx: MillDeps, { key, threadId, state }: Job): boolean {
-  const current = getJob(ctx.db, key);
-
-  return (
-    current?.threadId === threadId &&
-    (current.state === state || !FINISHED_STATES.includes(current.state as JobState))
-  );
-}
-
 export async function cancelJob(ctx: MillDeps, job: Job): Promise<CancelResult> {
   if (!canTransition(job.state as JobState, "cancelled")) {
     throw new ApiError(409, `${job.id} is ${job.state} and can't be cancelled`);
@@ -273,9 +217,11 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
   const run = latestRun(db, job.key);
 
   if (current && state === "awaiting_push") {
+    const where = current.sessionLabel ?? `openmill show ${job.id}`;
+
     throw new ApiError(
       409,
-      `${job.id} is waiting for a push, and openmill detects it automatically; push ${current.branchName} yourself, or ask the agent to push (openmill open ${job.id})`,
+      `${job.id} is waiting for a push, and openmill detects it automatically; push ${current.branchName} yourself, or ask the agent to push (${where})`,
     );
   }
 
@@ -288,10 +234,12 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
 
   if (state === "needs_input") {
     if (!current.prUrl) {
+      const where = current.sessionLabel ?? `openmill show ${job.id}`;
+
       throw new ApiError(
         409,
         current.threadId
-          ? `${job.id} is waiting for an answer; reply in its ${RUNNER_LABELS[job.runner]} thread (openmill open ${job.id})`
+          ? `${job.id} is waiting for an answer; reply in its ${RUNNER_LABELS[job.runner]} session (${where})`
           : `${job.id} has no open PR yet; open a PR for ${current.branchName} first`,
       );
     }
@@ -366,6 +314,7 @@ function summary(
     reason: job.blockedReason ?? job.waitReason ?? runReason,
     runner: job.runner,
     threadId: job.threadId,
+    sessionLabel: job.sessionLabel,
     threadLink: job.threadLink,
     prUrl: job.prUrl,
     prTitle: job.prTitle,

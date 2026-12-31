@@ -24,7 +24,8 @@ export function notificationPayload(
     reason,
     pr_url: job.prUrl,
     thread_link: job.threadLink,
-    open: `openmill open ${job.id}`,
+    session_label: job.sessionLabel,
+    show: `openmill show ${job.id}`,
   };
 }
 

@@ -1,14 +1,9 @@
 import { RUNNER_LABELS, type JobSummary, type TreeRow } from "@openmill/core";
 import pc from "picocolors";
 import stringWidth from "string-width";
-import {
-  CANCEL_WARNING,
-  isCancellableJob,
-  isOpenableJob,
-  isRequeueableJob,
-} from "../../lib/jobs.ts";
+import { CANCEL_WARNING, isCancellableJob, isRequeueableJob } from "../../lib/jobs.ts";
 
-export type WatchAction = "open-thread" | "open-pr" | "requeue" | "cancel";
+export type WatchAction = "open-pr" | "requeue" | "cancel";
 
 export type WatchKey =
   | { kind: "move"; delta: -1 | 1 }
@@ -149,9 +144,6 @@ export function parseKeys(input: string): WatchKey[] {
         break;
       case "j":
         keys.push({ kind: "move", delta: 1 });
-        break;
-      case "o":
-        keys.push({ kind: "action", action: "open-thread" });
         break;
       case "p":
         keys.push({ kind: "action", action: "open-pr" });
@@ -320,8 +312,6 @@ export function visibleWindow(
 
 export function unavailableReason(job: JobSummary, action: WatchAction): string | null {
   switch (action) {
-    case "open-thread":
-      return isOpenableJob(job) ? null : `${job.id} has no ${RUNNER_LABELS[job.runner]} thread yet`;
     case "open-pr":
       return job.prUrl !== null ? null : `${job.id} has no PR yet`;
     case "requeue":
@@ -330,11 +320,15 @@ export function unavailableReason(job: JobSummary, action: WatchAction): string 
       }
 
       if (job.state === "needs_input") {
-        return `${job.id} is waiting for an answer; open its ${RUNNER_LABELS[job.runner]} thread (o)`;
+        const where = job.sessionLabel ?? `its ${RUNNER_LABELS[job.runner]} session`;
+
+        return `${job.id} is waiting for an answer; reply in ${where}`;
       }
 
       if (job.state === "awaiting_push") {
-        return `${job.id} is waiting for a push; push the branch from git or open the session with o`;
+        const where = job.sessionLabel ?? `its ${RUNNER_LABELS[job.runner]} session`;
+
+        return `${job.id} is waiting for a push; push the branch from git or ask the agent in ${where}`;
       }
 
       return `${job.id} is ${job.state} and can't be requeued`;
@@ -400,7 +394,6 @@ export function formatWatchFooter({
       [
         hint("↑/↓ j/k", "move"),
         hint("i/enter", "details"),
-        hint("o", "thread", isOpenableJob(selected)),
         hint("p", "pr", selected.prUrl !== null),
         hint("r", "requeue", isRequeueableJob(selected)),
         hint("c", "cancel", isCancellableJob(selected)),

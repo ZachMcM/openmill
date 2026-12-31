@@ -57,7 +57,6 @@ const WATCH_HELP = `
 Keys (in a terminal):
   ↑/↓, j/k   select a job
   i, enter   show or hide the selected job's details
-  o          open the selected job's agent thread
   p          open the selected job's PR in the browser
   r          requeue a failed/needs_input job
   c          cancel the selected job (asks to confirm)
@@ -263,19 +262,6 @@ async function watch(options: ListOptions): Promise<void> {
         await openUrl(prUrl);
 
         return { tone: "success", text: `opened PR for ${job.id}` };
-      });
-
-      return;
-    }
-
-    if (action === "open-thread") {
-      runAction(`opening thread for ${job.id}…`, async () => {
-        const { hint } = await activeClient.jobs.open(job.id, job.repo);
-
-        return {
-          tone: "success",
-          text: hint ? `${job.id} is in ${hint}` : `opened thread for ${job.id}`,
-        };
       });
 
       return;

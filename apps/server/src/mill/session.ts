@@ -26,7 +26,7 @@ import {
   type Run,
 } from "@openmill/db";
 import { fetchDefaultBranch, git, remoteBranchExists, withRepoLock } from "../sys/git.ts";
-import { runnerFor, type SessionReplacement } from "../runner/types.ts";
+import { runnerFor, type SessionReplacement, type StartedSession } from "../runner/types.ts";
 import { sessionRef, type MillDeps } from "./context.ts";
 import { fail, send, transition } from "./lifecycle.ts";
 import { interactiveReadyReason } from "./finish-run.ts";
@@ -68,7 +68,7 @@ export function launch(
 
   void ctx.launches.track(key, async () => {
     try {
-      // An open that was already running may have replaced the job's session.
+      // An earlier launch may have replaced the job's session.
       await startRun(ctx, getJob(ctx.db, key) ?? job, run, message, config, onSessionStarted);
     } catch (error) {
       if (latestRun(ctx.db, key)?.id === run.id) {
@@ -163,7 +163,7 @@ async function startRun(
     }
   } else {
     const existingBranch = run.kind !== "feature";
-    const threadId = await runner.start({
+    const started = await runner.start({
       ...setup,
       repoPath: job.repoPath,
       message: text,
@@ -182,7 +182,7 @@ async function startRun(
       effort: run.effort ?? undefined,
     });
 
-    if (!threadId || !attachSession(ctx, job, run, threadId)) {
+    if (!started || !attachSession(ctx, job, run, started)) {
       return;
     }
   }
@@ -192,7 +192,12 @@ async function startRun(
 }
 
 // Saves a run's new session. Returns whether the job is still running it.
-export function attachSession(ctx: MillDeps, job: Job, run: Run, threadId: string): boolean {
+export function attachSession(
+  ctx: MillDeps,
+  job: Job,
+  run: Run,
+  { threadId, sessionLabel }: StartedSession,
+): boolean {
   updateRun(ctx.db, run.id, { threadId });
 
   const current = getJob(ctx.db, job.key);
@@ -202,7 +207,7 @@ export function attachSession(ctx: MillDeps, job: Job, run: Run, threadId: strin
   }
 
   if (current.threadId === null) {
-    updateJob(ctx.db, job.key, { threadId });
+    updateJob(ctx.db, job.key, { threadId, sessionLabel });
   }
 
   if (current.state !== "running") {
@@ -221,13 +226,13 @@ export function attachSession(ctx: MillDeps, job: Job, run: Run, threadId: strin
 }
 
 // Only applies while the job is still on the session the runner replaced.
-export function saveReplacement(
+function saveReplacement(
   ctx: MillDeps,
   key: number,
   replacedThreadId: string,
-  { threadId, agentSessionId }: SessionReplacement,
+  { threadId, sessionLabel, agentSessionId }: SessionReplacement,
 ): void {
-  if (threadId === undefined && agentSessionId === undefined) {
+  if (threadId === undefined && sessionLabel === undefined && agentSessionId === undefined) {
     return;
   }
 
@@ -237,9 +242,13 @@ export function saveReplacement(
 
   const run = latestRun(ctx.db, key);
 
-  updateJob(ctx.db, key, { threadId, agentSessionId });
+  updateJob(ctx.db, key, {
+    threadId,
+    agentSessionId,
+    sessionLabel: threadId !== undefined ? (sessionLabel ?? null) : sessionLabel,
+  });
 
-  if (run) {
+  if (run && threadId !== undefined) {
     updateRun(ctx.db, run.id, { threadId });
   }
 

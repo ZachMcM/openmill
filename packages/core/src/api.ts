@@ -111,6 +111,7 @@ export interface JobSummary {
   reason: string | null;
   runner: RecordedRunner;
   threadId: string | null;
+  sessionLabel: string | null;
   threadLink: string | null;
   prUrl: string | null;
   prTitle: string | null;
@@ -163,10 +164,6 @@ export interface CancelResult {
   state: JobState;
   stillRunning: boolean;
   interrupted: boolean;
-}
-
-export interface OpenResult {
-  hint: string | null;
 }
 
 export const pruneRequestSchema = z.object({

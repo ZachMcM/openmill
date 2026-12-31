@@ -1,9 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AgentName } from "@openmill/core";
-import { ApiError } from "../../http/validate.ts";
 import { gitDirs, restoreWorktree, samePath, withRepoLock } from "../../sys/git.ts";
-import type { OpenInput, Runner, SendInput, SessionReplacement, SessionState } from "../types.ts";
+import type {
+  Runner,
+  SendInput,
+  SessionReplacement,
+  SessionState,
+  StartedSession,
+} from "../types.ts";
 import {
   checkAgentVersion,
   interruptKey,
@@ -173,7 +178,10 @@ export function createRexRunner(
 
   // Gives Rex time to bring the agent back by itself, since reopening too early would put two
   // agents in one worktree.
-  async function isGone({ threadId, isCurrent }: OpenInput): Promise<boolean> {
+  async function isGone({
+    threadId,
+    isCurrent,
+  }: Pick<SendInput, "threadId" | "isCurrent">): Promise<boolean> {
     let found = await inspect(threadId);
 
     if (found !== "restoring") {
@@ -194,30 +202,28 @@ export function createRexRunner(
 
   // Resolves to undefined when isCurrent turns false first.
   async function resume(
-    session: OpenInput,
+    session: SendInput,
     command: string[],
-  ): Promise<{ threadId: string } | "exited" | undefined> {
-    const blockId = await tabs.open(session, command);
+  ): Promise<StartedSession | "exited" | undefined> {
+    const opened = await tabs.open(session, command);
 
-    if (!blockId) {
+    if (!opened) {
       return undefined;
     }
 
-    const started = await hasStarted(blockId);
+    const started = await hasStarted(opened.blockId);
 
     if (started && session.isCurrent()) {
-      return { threadId: blockId };
+      return { threadId: opened.blockId, sessionLabel: opened.sessionLabel };
     }
 
-    await closeTab(blockId);
+    await closeTab(opened.blockId);
 
     return started ? undefined : "exited";
   }
 
   // Resolves to undefined when isCurrent turns false first.
-  async function reopen(
-    session: OpenInput & Partial<Pick<SendInput, "message" | "prompt">>,
-  ): Promise<SessionReplacement | undefined> {
+  async function reopen(session: SendInput): Promise<SessionReplacement | undefined> {
     const { threadId, repoPath, worktreePath, branchName, jobId, message, prompt } = session;
     const agent = requireAgent(session.agent);
     const dirs = await withRepoLock(repoPath, async () => {
@@ -252,13 +258,6 @@ export function createRexRunner(
       }
     }
 
-    if (message === undefined) {
-      throw new ApiError(
-        409,
-        `the Rex tab of ${jobId} is closed and its ${agent} conversation can't be found`,
-      );
-    }
-
     log(`the ${agent} conversation of ${jobId} can't be found, so it starts a new one`);
 
     const { command, agentSessionId } = launchAgent(agent, {
@@ -266,9 +265,22 @@ export function createRexRunner(
       prompt: prompt && prompt !== message ? `${prompt}\n\n${message}` : message,
       sessionId: randomUUID(),
     });
-    const blockId = await tabs.open(session, command);
+    const opened = await tabs.open(session, command);
 
-    return blockId ? { threadId: blockId, agentSessionId: agentSessionId ?? null } : undefined;
+    return opened
+      ? {
+          threadId: opened.blockId,
+          sessionLabel: opened.sessionLabel,
+          agentSessionId: agentSessionId ?? null,
+        }
+      : undefined;
+  }
+
+  async function describeBlock(blockId: string): Promise<StartedSession> {
+    return {
+      threadId: blockId,
+      sessionLabel: await tabs.describeTab(blockId).catch(() => null),
+    };
   }
 
   return {
@@ -322,7 +334,9 @@ export function createRexRunner(
 
       input.onAgentSession(agentSessionId ?? null);
 
-      return tabs.open(input, command);
+      const opened = await tabs.open(input, command);
+
+      return opened && { threadId: opened.blockId, sessionLabel: opened.sessionLabel };
     },
 
     async findSession({ worktreePath, ownedThreadIds, ...tab }) {
@@ -347,13 +361,13 @@ export function createRexRunner(
         }
 
         if (found !== "restoring") {
-          return blockId;
+          return describeBlock(blockId);
         }
 
         restoring ??= blockId;
       }
 
-      return restoring;
+      return restoring ? describeBlock(restoring) : undefined;
     },
 
     async send(session) {
@@ -393,34 +407,6 @@ export function createRexRunner(
       }
 
       return found;
-    },
-
-    async open(session) {
-      const { jobId, threadId } = session;
-
-      // A tab that can't be read, such as one running something else, can still be focused.
-      if (!(await isGone(session).catch(() => false))) {
-        return {
-          hint: await tabs.focus(threadId).catch((error: unknown) => {
-            throw isNotFound(error)
-              ? new ApiError(409, `the Rex tab of ${jobId} is closed`)
-              : error;
-          }),
-        };
-      }
-
-      const replacement = await reopen(session);
-
-      if (!replacement?.threadId) {
-        throw new ApiError(409, `${jobId} changed while its Rex tab was reopening; try again`);
-      }
-
-      try {
-        return { ...replacement, hint: await tabs.focus(replacement.threadId) };
-      } catch (error) {
-        await closeTab(replacement.threadId);
-        throw error;
-      }
     },
 
     rename: tabs.rename,

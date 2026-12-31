@@ -40,11 +40,6 @@ export function jobRoutes(mill: Mill) {
 
       return c.json(mill.show(job));
     })
-    .post("/:id/open", validate("query", jobQuerySchema), async (c) => {
-      const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);
-
-      return c.json(await mill.open(job));
-    })
     .post("/:id/cancel", validate("query", jobQuerySchema), async (c) => {
       const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);
 

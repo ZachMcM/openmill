@@ -16,6 +16,7 @@ import {
   listJobs,
   listRuns,
   setPrTitle,
+  setSessionLabel,
   updateJob,
 } from "./queries.ts";
 
@@ -446,4 +447,43 @@ test("migrates v10 jobs without a pending question, and keeps one across a resta
 
   updateJob(db, 1, { pendingInputReason: null });
   expect(getJob(db, 1)?.pendingInputReason).toBeNull();
+});
+
+test("migrates v12 jobs to add sessionLabel and round-trips it", () => {
+  const path = join(dir, "openmill.db");
+  const v12 = new DatabaseSync(path);
+
+  for (const migration of migrations.slice(0, 12)) {
+    v12.exec(migration);
+  }
+
+  v12.exec(`
+    PRAGMA user_version = 12;
+    INSERT INTO jobs (id, repoPath, branchName, worktreePath, runner, state, threadId, updatedAt)
+      VALUES ('auth', '/repo', 'openmill/auth', '/worktrees/auth', 'rex', 'running', 'block-1', 1000);
+  `);
+  v12.close();
+
+  db = openDb(path);
+  expect(userVersion(db)).toBe(migrations.length);
+  expect(getJob(db, 1)).toMatchObject({
+    id: "auth",
+    threadId: "block-1",
+    sessionLabel: null,
+    updatedAt: new Date(1000),
+  });
+
+  setSessionLabel(db, 1, "openmill / #42 Add auth");
+  expect(getJob(db, 1)).toMatchObject({
+    sessionLabel: "openmill / #42 Add auth",
+    updatedAt: new Date(1000),
+  });
+
+  updateJob(db, 1, { sessionLabel: "openmill / repo/auth" });
+  db.close();
+  db = openDb(path);
+  expect(getJob(db, 1)?.sessionLabel).toBe("openmill / repo/auth");
+
+  updateJob(db, 1, { sessionLabel: null });
+  expect(getJob(db, 1)?.sessionLabel).toBeNull();
 });

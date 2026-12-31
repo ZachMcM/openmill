@@ -14,6 +14,7 @@ export function formatDetail(job: JobSummary, detail: JobDetail | undefined): st
     ...(job.prTitle ? [["title", job.prTitle] as const] : []),
     ["runner", detail ? settingsLabel(detail) : `${RUNNER_LABELS[job.runner]} / ${loading}`],
     ["deps", job.dependsOn.join(", ") || "-"],
+    ...(job.sessionLabel || job.threadId ? [["session", job.sessionLabel ?? "-"] as const] : []),
     ...(job.threadId ? [["thread", job.threadId] as const] : []),
     ...(job.threadLink ? [["threadLink", job.threadLink] as const] : []),
     ["worktree", detail?.worktree ?? loading],
