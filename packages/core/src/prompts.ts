@@ -6,9 +6,11 @@ export const DEFAULT_FEATURE_PROMPT = `Implement the task above and open it as a
 
 1. Read the repository's guidance first: AGENTS.md, CLAUDE.md, and CONTRIBUTING.md wherever they exist. Follow it over these instructions when they disagree.
 2. Inspect the codebase before making changes. When details are left open, choose a clean design that fits existing conventions.
-3. Implement the change cleanly and stay within scope.
+3. Implement the change in logical, independently reviewable steps. Stay within scope and keep related tests with the implementation.
 4. Run the repository's checks until they pass.
-5. Commit, push the branch, and open a draft PR against the PR base above. Never mark it ready for review, merge it, or deploy.
+5. Review and verify the full change before committing.
+6. Organize the changes into focused commits. A single commit is appropriate for a cohesive change.
+7. Push the branch and open a draft PR against the PR base above. Never mark it ready for review, merge it, or deploy.
 
 If an ambiguity or missing access blocks you, stop and write a clear question as a normal message. A human may answer in this session.`;
 
