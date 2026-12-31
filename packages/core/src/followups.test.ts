@@ -343,9 +343,12 @@ describe("editTurnOutcome", () => {
     expect(editTurnOutcome({ ...clean, progressed: true })).toBe("done");
   });
 
-  it("asks a human when edits are uncommitted or unpushed", () => {
+  it("waits for a push once everything is committed, and asks a human before that", () => {
+    const unpushed = { ...clean, progressed: true, unpushed: true };
+
+    expect(editTurnOutcome(unpushed)).toBe("awaiting_push");
+    expect(editTurnOutcome({ ...unpushed, dirty: true })).toBe("needs_input");
     expect(editTurnOutcome({ ...clean, dirty: true })).toBe("needs_input");
-    expect(editTurnOutcome({ ...clean, progressed: true, unpushed: true })).toBe("needs_input");
   });
 });
 

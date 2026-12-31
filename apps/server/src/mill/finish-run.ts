@@ -18,7 +18,7 @@ import { adoptPr } from "./pr-events.ts";
 
 const NO_DRAFT_REASON = "the agent stopped without opening a draft PR";
 const UNPUSHED_REASON = "the agent stopped without pushing its changes";
-const EDIT_UNPUSHED_REASON = "the agent stopped with uncommitted or unpushed edits";
+const UNCOMMITTED_REASON = "the agent stopped with uncommitted changes";
 
 const EXITED_REASON = "the agent exited";
 
@@ -72,8 +72,10 @@ export async function finishRun(
 
     if (outcome === "done") {
       transition(ctx, job.key, { from: ["running"], to: "done", fields: { blockedReason: null } });
+    } else if (outcome === "awaiting_push") {
+      awaitPush(ctx, job.key);
     } else {
-      await stopShort(EDIT_UNPUSHED_REASON);
+      await stopShort(UNCOMMITTED_REASON);
     }
 
     return;
@@ -97,7 +99,7 @@ export async function finishRun(
     return;
   }
 
-  const outcome: FollowupOutcome = await readOutcome(ctx, job, run, (branch) =>
+  const outcome = await readOutcome(ctx, job, run, (branch) =>
     followupOutcome(branch, run.gate === "closed"),
   );
 
@@ -197,12 +199,12 @@ function askUser(ctx: MillDeps, job: Job, run: Run | undefined): boolean {
   return !!reason && waitForInput(ctx, job, run, reason, reason);
 }
 
-async function readOutcome<T extends string>(
+async function readOutcome(
   ctx: MillDeps,
   job: Job,
   run: Run | undefined,
-  decide: (branch: BranchState) => T | "needs_input",
-): Promise<T | "needs_input"> {
+  decide: (branch: BranchState) => FollowupOutcome,
+): Promise<FollowupOutcome> {
   try {
     await withRepoLock(job.repoPath, () =>
       git(job.worktreePath, ["fetch", "origin", job.branchName]),

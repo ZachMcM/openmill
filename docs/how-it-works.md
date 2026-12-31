@@ -164,6 +164,10 @@ Whether a follow-up pushes automatically depends on [`review_push` and `ci_push`
 If [`followup_attempts`](./configuration.md) runs in a row (3 by default) fail to resolve the same
 threads, review, or checks, the job moves to `needs_input` and notifies you.
 
+You can also message the agent yourself once its PR is open. If that turn ends with commits it didn't
+push, the job moves to `awaiting_push` too, and to `done` once you push or discard them. If it ends
+with uncommitted changes, the job moves to `needs_input`.
+
 ## Stacked PRs and restacking
 
 Jobs queued with `--deps` branch from their parent's branch and open their draft PR targeting the
@@ -185,8 +189,8 @@ changes, or the branch has commits that aren't on `origin`, and logs the reason 
 
 ## Notifications
 
-openmill sends native desktop notifications when a PR is opened, checks pass, a gated follow-up is
-ready to push, follow-up attempts are exhausted, or a job fails or needs input. On macOS,
+openmill sends native desktop notifications when a PR is opened, checks pass, committed changes are
+waiting for a push, follow-up attempts are exhausted, or a job fails or needs input. On macOS,
 notifications come from `~/.openmill/Openmill.app` and clicking a banner opens the PR, if the job
 has one. Use `openmill open <id>` to get to the tab. On Linux, notifications use `notify-send -a
 openmill -i <icon>`. See [Installation](./installation.md) for setup details.
@@ -199,7 +203,7 @@ openmill -i <icon>`. See [Installation](./installation.md) for setup details.
 | `blocked`       | A dependency is `failed`, `needs_input`, `cancelled`, or `closed`                                     |
 | `running`       | The agent is running a turn                                                                           |
 | `needs_input`   | The agent needs an answer, stopped without finishing, never started, or ran out of follow-up attempts |
-| `awaiting_push` | A gated follow-up committed changes and is waiting for you to push them                               |
+| `awaiting_push` | The agent committed changes and they are waiting to be pushed                                         |
 | `done`          | The draft PR is open and the server is watching it                                                    |
 | `failed`        | The run hit an error; run `openmill requeue <id>` to retry                                            |
 | `merged`        | The PR merged; openmill removes the worktree unless it holds unpushed work                            |
