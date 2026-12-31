@@ -354,8 +354,8 @@ async function branchBase(
   job: Job,
   config: Config,
 ): Promise<{ baseBranch: string; prBaseBranch: string }> {
-  const parent = liveStackParent(repoGraph(ctx.db, job.repoPath), job.id, (id) =>
-    findJob(ctx.db, job.repoPath, id),
+  const parent = liveStackParent(repoGraph(ctx.db, job.repoId), job.id, (id) =>
+    findJob(ctx.db, job.repoId, id),
   );
 
   if (parent) {
@@ -390,7 +390,7 @@ export function graphFor(
     const job = byKey.get(jobKey);
     const dep = byKey.get(dependsOnKey);
 
-    if (job && dep && graph.has(job.id)) {
+    if (job && dep && graph.has(job.id) && graph.has(dep.id)) {
       graph.get(job.id)?.push(dep.id);
     }
   }
@@ -398,11 +398,11 @@ export function graphFor(
   return graph;
 }
 
-export function repoGraph(db: Queryable, repoPath: string): Map<string, string[]> {
+export function repoGraph(db: Queryable, repoId: string): Map<string, string[]> {
   const jobs = listJobs(db);
 
   return graphFor(
-    jobs.filter((job) => job.repoPath === repoPath),
+    jobs.filter((job) => job.repoId === repoId),
     new Map(jobs.map((job) => [job.key, job])),
     listDependencies(db),
   );

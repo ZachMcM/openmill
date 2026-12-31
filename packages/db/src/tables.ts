@@ -12,6 +12,7 @@ export const jobs: Table<Job> = {
   columns: {
     key: "integer",
     id: "text",
+    repoId: "text",
     repoPath: "text",
     targetKind: "text",
     targetRef: "text",
@@ -38,6 +39,9 @@ export const jobs: Table<Job> = {
     rexSessionId: "text",
     nextRun: "json",
     restack: "json",
+    workerId: "text",
+    workerName: "text",
+    pendingAction: "text",
     createdAt: "timestamp",
     updatedAt: "timestamp",
   },

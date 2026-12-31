@@ -284,6 +284,7 @@ describe("addBatch", () => {
     const ctx = makeMillDeps({ db });
     const running = insertJob(db, {
       id: "running-1",
+      repoId: repo,
       repoPath: repo,
       targetKind: "prompt",
       targetRef: "already running",
@@ -302,6 +303,7 @@ describe("addBatch", () => {
     // Job 0 wants force re-queue of running-1, but Job 1 fails conflict check -> running-1's run stays open.
     const started2 = insertJob(db, {
       id: "running-2",
+      repoId: repo,
       repoPath: repo,
       targetKind: "prompt",
       targetRef: "also running",
@@ -562,6 +564,7 @@ describe("addBatch", () => {
 
     insertJob(db, {
       id: "job",
+      repoId: repo,
       repoPath: repo,
       targetKind: "prompt",
       targetRef: "Do the work",
@@ -642,5 +645,25 @@ describe("addBatch", () => {
     await add({ runner: "rex", agent: "claude", model: "opus", effort: "high" });
     await add({ agent: "codex" });
     expect(stored()).toMatchObject({ runner: "rex", agent: "codex", model: null, effort: null });
+  });
+
+  it("stamps canonical repoId and worker identity on inserted jobs", async () => {
+    const repo = createRepo();
+
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/Acme/App.git"], {
+      cwd: repo,
+    });
+
+    const ctx = makeMillDeps({ db, workerId: "worker-uuid-1" });
+
+    await addJob(ctx, promptReq(repo, { id: "auth" }), { ...CONFIG, workerName: "studio" });
+
+    expect(listJobs(db)[0]).toMatchObject({
+      id: "auth",
+      repoId: "github.com/acme/app",
+      repoPath: repo,
+      workerId: "worker-uuid-1",
+      workerName: "studio",
+    });
   });
 });

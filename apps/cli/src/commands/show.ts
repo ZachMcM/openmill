@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import pc from "picocolors";
 import { resolveJob } from "../lib/job-picker.ts";
-import { branchLabel } from "../lib/jobs.ts";
+import { branchLabel, workerLabel } from "../lib/jobs.ts";
 import { formatFields, formatRuns } from "../lib/output.ts";
 import { settingFields } from "../lib/settings.ts";
 import { state } from "../lib/ui.ts";
@@ -36,6 +36,7 @@ export function showCommand(): Command {
       const fields: Array<[string, string]> = [
         ["id", pc.bold(job.id)],
         ["repo", job.repo],
+        ["worker", workerLabel(job)],
         ["target", targetLabel],
         ...mode,
         ["deps", job.dependsOn.join(", ") || "-"],

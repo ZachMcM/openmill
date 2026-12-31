@@ -20,6 +20,8 @@ export type TargetKindRecord =
 // Jobs written by older versions can hold "t3", which no longer has a runner.
 export type RunnerRecord = "t3" | "rex";
 
+export type PendingActionRecord = "cancel" | "prune";
+
 // Databases written by older versions can also hold "open", which counts as no gate.
 export type GateRecord = "closed";
 
@@ -59,6 +61,7 @@ export interface RunResultRecord {
 export interface Job {
   key: number;
   id: string;
+  repoId: string;
   repoPath: string;
   targetKind: TargetKindRecord;
   targetRef: string | null;
@@ -90,13 +93,16 @@ export interface Job {
   rexSessionId: string | null;
   nextRun: NextRunRecord | null;
   restack: RestackRecord | null;
+  workerId: string | null;
+  workerName: string | null;
+  pendingAction: PendingActionRecord | null;
   createdAt: Date;
   updatedAt: Date;
 }
 
-// The runner is required because the column still defaults to "t3".
+// repoId and runner are required because their columns still carry migration defaults.
 export type NewJob = Partial<Job> &
-  Pick<Job, "id" | "repoPath" | "targetKind" | "branchName" | "worktreePath" | "runner">;
+  Pick<Job, "id" | "repoId" | "repoPath" | "targetKind" | "branchName" | "worktreePath" | "runner">;
 
 export interface Run {
   id: number;

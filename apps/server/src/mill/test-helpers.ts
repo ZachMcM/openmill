@@ -31,6 +31,7 @@ type MillDepsOverrides = Partial<Omit<MillDeps, "db" | "github">> & {
 export function makeMillDeps({ github, ...overrides }: MillDepsOverrides): MillDeps {
   return {
     paths: resolvePaths(join(tmpdir(), "openmill-test-home")),
+    workerId: "test-worker",
     runners: {
       rex: makeRunner({ validateSettings: validateRexSettings }),
     },

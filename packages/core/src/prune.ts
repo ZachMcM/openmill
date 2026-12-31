@@ -9,7 +9,7 @@ export interface PruneFilter {
 interface PrunableJob {
   key: number;
   state: string;
-  repoPath: string;
+  repoId: string;
   updatedAt: Date;
 }
 
@@ -32,7 +32,7 @@ export function selectPrunable<T extends PrunableJob>(
       !FINISHED_STATES.includes(job.state as JobState) ||
       !states.includes(job.state as JobState) ||
       (before && job.updatedAt.getTime() >= before.getTime()) ||
-      (repo && job.repoPath !== repo)
+      (repo && job.repoId !== repo)
     ) {
       continue;
     }

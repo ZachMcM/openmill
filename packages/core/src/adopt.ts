@@ -1,17 +1,14 @@
 import type { ParsedValue } from "./config.ts";
+import { parseGitRemote, type RemoteRef } from "./repo.ts";
 import { slugify, validateJobId } from "./targets.ts";
+
+export { parseGitRemote, type RemoteRef };
 
 export interface PrRef {
   host: string;
   owner: string;
   name: string;
   number: number;
-}
-
-export interface RemoteRef {
-  host: string;
-  owner: string;
-  name: string;
 }
 
 export type AdoptTarget =
@@ -82,40 +79,6 @@ export function parsePrUrl(raw: string): PrRef | undefined {
 
 function canonicalPrUrl(ref: PrRef): string {
   return `https://${ref.host}/${ref.owner}/${ref.name}/pull/${ref.number}`;
-}
-
-export function parseGitRemote(raw: string): RemoteRef | undefined {
-  const trimmed = raw.trim();
-
-  if (trimmed === "") {
-    return undefined;
-  }
-
-  const scpMatch = /^(?:[^@\s]+@)?([^:/\s]+):([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(trimmed);
-
-  if (scpMatch) {
-    const [, host, owner, name] = scpMatch as unknown as [string, string, string, string];
-
-    return { host, owner, name };
-  }
-
-  const url = URL.parse(trimmed);
-
-  if (!url || !url.hostname) {
-    return undefined;
-  }
-
-  const segments = url.pathname.split("/").filter(Boolean);
-
-  if (segments.length !== 2) {
-    return undefined;
-  }
-
-  const [owner, rawName] = segments as [string, string];
-  const name = rawName.replace(/\.git$/, "");
-  const host = url.protocol === "http:" || url.protocol === "https:" ? url.host : url.hostname;
-
-  return name === "" ? undefined : { host, owner, name };
 }
 
 export function sameRepository(remote: RemoteRef, pr: PrRef): boolean {

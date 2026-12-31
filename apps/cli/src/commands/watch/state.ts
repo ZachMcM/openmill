@@ -46,8 +46,8 @@ export function initialWatchState(): WatchViewState {
   };
 }
 
-export function jobKey(job: Pick<JobSummary, "id" | "repo">): string {
-  return `${job.repo}\0${job.id}`;
+export function jobKey(job: Pick<JobSummary, "id" | "repoId">): string {
+  return `${job.repoId}\0${job.id}`;
 }
 
 export function selectedJob(

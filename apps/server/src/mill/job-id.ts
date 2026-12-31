@@ -8,12 +8,12 @@ import {
   type AddRequest,
 } from "@openmill/core";
 import { listJobs, type Job, type Queryable } from "@openmill/db";
-import { listJobBranchIds } from "../sys/git.ts";
+import { listJobBranchIds, resolveRepoId } from "../sys/git.ts";
 
-export function jobsById(db: Queryable, repoPath: string): Map<string, Job> {
+export function jobsById(db: Queryable, repoId: string): Map<string, Job> {
   return new Map(
     listJobs(db)
-      .filter((job) => job.repoPath === repoPath)
+      .filter((job) => job.repoId === repoId)
       .map((job) => [job.id, job]),
   );
 }
@@ -23,8 +23,11 @@ export async function suggestJobId(
   repoPath: string,
   target: AddRequest["target"],
 ): Promise<string> {
-  const branchIds = await listJobBranchIds(repoPath);
-  const existing = jobsById(db, repoPath);
+  const [branchIds, repoId] = await Promise.all([
+    listJobBranchIds(repoPath),
+    resolveRepoId(repoPath),
+  ]);
+  const existing = jobsById(db, repoId);
   const taken = new Set([...existing.keys(), ...branchIds]);
 
   return resolveDerivedId(target, undefined, existing, taken);

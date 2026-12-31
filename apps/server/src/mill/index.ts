@@ -40,8 +40,9 @@ import { repoRoot } from "../http/validate.ts";
 import { createNotify, type Notify } from "../notifier/index.ts";
 import { SessionWatcher } from "../runner/session-watcher.ts";
 import { unavailableRunnerReason, type Runners } from "../runner/types.ts";
-import type { ConfigReader } from "../sys/config-store.ts";
+import { resolveWorkerName, type ConfigReader } from "../sys/config-store.ts";
 import type { EventBus } from "../sys/events.ts";
+import { resolveRepoId } from "../sys/git.ts";
 import {
   awaitsHandOff,
   cancelJob,
@@ -63,7 +64,7 @@ import { fail } from "./lifecycle.ts";
 import { applyMergeable, applyPrEvents } from "./pr-events.ts";
 import { savePrTitle } from "./pr-title.ts";
 import { pruneJobs } from "./prune.ts";
-import { recoverLaunch } from "./recover.ts";
+import { backfillLegacyJobs, recoverLaunch } from "./recover.ts";
 import { graphFor, launch } from "./session.ts";
 import { applyGoneSession, applySession } from "./session-state.ts";
 import { recheckAt } from "./turns.ts";
@@ -74,6 +75,7 @@ export interface MillOptions {
   db: Db;
   paths: Paths;
   config: ConfigReader;
+  workerId: string;
   runners: Runners;
   github: GitHub;
   events: EventBus;
@@ -94,10 +96,18 @@ export class Mill {
   private handOffCheck: Promise<void> | undefined;
   private closed = false;
 
-  constructor({ config, log = () => {}, debug = () => {}, events, ...options }: MillOptions) {
+  constructor({
+    config,
+    workerId,
+    log = () => {},
+    debug = () => {},
+    events,
+    ...options
+  }: MillOptions) {
     this.config = config;
     this.ctx = {
       ...options,
+      workerId,
       log,
       notifier:
         options.notifier ??
@@ -194,7 +204,7 @@ export class Mill {
     const filter = {
       states,
       before: before === undefined ? undefined : new Date(before),
-      repo: repo === undefined ? undefined : await repoRoot(repo),
+      repo: repo === undefined ? undefined : await resolveRepoId(await repoRoot(repo)),
     };
     const result = await pruneJobs(this.ctx, this.followups, filter, dryRun);
 
@@ -227,12 +237,15 @@ export class Mill {
     const config = this.config.get();
     const jobs = listJobs(db);
     const byKey = new Map(jobs.map((job) => [job.key, job]));
-    const repos = Map.groupBy(jobs, (job) => job.repoPath);
+    const repos = Map.groupBy(jobs, (job) => job.repoId);
     const edges = listDependencies(db);
     const candidates: Job[] = [];
 
-    for (const [repoPath, repoJobs] of repos) {
-      const repoSlots = resolveRepoConfig(config, repoPath).concurrency - countRunning(repoJobs);
+    for (const [, repoJobs] of repos) {
+      const repoPath = repoJobs[0]?.repoPath;
+      const repoSlots =
+        (repoPath ? resolveRepoConfig(config, repoPath).concurrency : config.concurrency) -
+        countRunning(repoJobs);
       const graph = graphFor(repoJobs, byKey, edges);
       const byId = new Map(repoJobs.map((job) => [job.id, job]));
       const states = new Map<string, SchedulableJob>(
@@ -327,8 +340,10 @@ export class Mill {
       });
   }
 
-  reconcile(): void {
+  async reconcile(): Promise<void> {
     const { db } = this.ctx;
+
+    await backfillLegacyJobs(db, this.ctx.workerId, resolveWorkerName(this.config.get()));
 
     for (const job of listJobs(db)) {
       if (job.state === "running") {

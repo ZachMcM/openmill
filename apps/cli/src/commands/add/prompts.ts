@@ -24,6 +24,7 @@ import {
   CLEAR,
   RUNNER_OPTIONS,
   configValidator,
+  readConfigSnapshot,
   selectValue,
   type ResetOption,
   type SelectOption,
@@ -233,7 +234,7 @@ export async function promptAdd(
   options: AddOptions,
   jobs: JobSummary[],
 ): Promise<{ resolved: ResolvedTargetInput; options: AddOptions }> {
-  const { config: global, repo } = await client.config.get(resolve(options.repo ?? process.cwd()));
+  const { config: global, repo } = await readConfigSnapshot(resolve(options.repo ?? process.cwd()));
   const config = repo?.resolved ?? global;
   const { runner } = resolveExecution(config, { runner: options.runner });
   const kind = answer(

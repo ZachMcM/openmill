@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import type { BranchState } from "@openmill/core";
+import { canonicalRepoId, type BranchState } from "@openmill/core";
 import { exec } from "./exec.ts";
 
 interface WorktreeInfo {
@@ -141,6 +141,10 @@ export async function remoteOriginUrl(repo: string): Promise<string | undefined>
   } catch {
     return undefined;
   }
+}
+
+export async function resolveRepoId(repoPath: string): Promise<string> {
+  return canonicalRepoId(await remoteOriginUrl(repoPath), repoPath);
 }
 
 export async function fetchDefaultBranch(repo: string): Promise<string> {

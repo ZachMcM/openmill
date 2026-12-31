@@ -9,7 +9,7 @@ export interface JobFilter {
 
 interface FilterableJob {
   state: string;
-  repoPath: string;
+  repoId: string;
   updatedAt: Date;
 }
 
@@ -19,7 +19,7 @@ export function filterJobs<T extends FilterableJob>(
 ): { jobs: T[]; hidden: number } {
   const matching = jobs.filter(
     (job) =>
-      (!since || job.updatedAt.getTime() >= since.getTime()) && (!repo || job.repoPath === repo),
+      (!since || job.updatedAt.getTime() >= since.getTime()) && (!repo || job.repoId === repo),
   );
 
   if (states) {

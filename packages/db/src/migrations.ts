@@ -163,4 +163,13 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE jobs ADD COLUMN sessionLabel text;
   `,
+  `
+  ALTER TABLE jobs ADD COLUMN repoId text NOT NULL DEFAULT '';
+  UPDATE jobs SET repoId = repoPath WHERE repoId = '';
+  DROP INDEX jobs_repo_id;
+  CREATE UNIQUE INDEX jobs_repo_id ON jobs (repoId, id);
+  ALTER TABLE jobs ADD COLUMN workerId text;
+  ALTER TABLE jobs ADD COLUMN workerName text;
+  ALTER TABLE jobs ADD COLUMN pendingAction text;
+  `,
 ];

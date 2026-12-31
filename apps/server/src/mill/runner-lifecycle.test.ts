@@ -85,6 +85,7 @@ function makeDeps(runners: MillDeps["runners"], { pr }: { pr?: DiscoveredPr } = 
 function addStarted(job: Partial<NewJob> = {}, run: Partial<NewRun> = {}): Job {
   const inserted = insertJob(db, {
     id: "job-1",
+    repoId: repo,
     repoPath: repo,
     targetKind: "prompt",
     targetRef: "fix the bug",
@@ -751,7 +752,7 @@ describe("session labels", () => {
       events: createEventBus(),
     });
 
-    mill.reconcile();
+    await mill.reconcile();
     await mill.close();
 
     expect(described).toEqual(["block-live"]);
@@ -797,7 +798,7 @@ describe("launches cut short by a crash", () => {
       events: createEventBus(),
     });
 
-    mill.reconcile();
+    await mill.reconcile();
     await mill.close();
   }
 
@@ -886,7 +887,7 @@ it("sends reconcile failures to the injected notifier, not the desktop", async (
     notifier: (payload) => sent.push(payload),
   });
 
-  mill.reconcile();
+  await mill.reconcile();
   await mill.close();
 
   expect(sent).toMatchObject([{ event: "failed", job: "job-1" }]);

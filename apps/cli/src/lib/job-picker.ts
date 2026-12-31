@@ -54,7 +54,7 @@ async function pickJob(client: Client, command: PickCommand): Promise<JobSummary
     return undefined;
   }
 
-  const multiRepo = new Set(jobs.map((job) => job.repo)).size > 1;
+  const multiRepo = new Set(jobs.map((job) => job.repoId)).size > 1;
 
   return answer(
     await p.select({
@@ -78,7 +78,9 @@ export async function resolveJob(
   }
 
   const client = await connect();
-  const job = id === undefined ? await pickJob(client, command) : { id, repo: process.cwd() };
+  const picked = id === undefined ? await pickJob(client, command) : undefined;
+  const job: JobRef | undefined =
+    id === undefined ? picked && { ...picked, repo: picked.repoId } : { id, repo: process.cwd() };
 
   return job && { client, job };
 }

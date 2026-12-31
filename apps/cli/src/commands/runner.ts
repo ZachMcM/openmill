@@ -4,12 +4,13 @@ import {
   RUNNERS,
   isAgent,
   resolveExecution,
+  resolvePaths,
   type AgentName,
   type Config,
   type RunnerName,
 } from "@openmill/core";
+import { readConfig, writeRunnerSettings } from "@openmill/server/config";
 import { Argument, Command, Option } from "commander";
-import { connect } from "../lib/connect.ts";
 import { formatFields } from "../lib/output.ts";
 import { pickAgent, pickRunner, selectAgent, todoReminder, type Picked } from "../lib/runners.ts";
 import { reportRemoved, settingFields, warnProblem } from "../lib/settings.ts";
@@ -37,9 +38,8 @@ async function switchRunner(requested: RunnerName, options: RunnerOptions): Prom
   const interactive = isInteractive();
   const pickedRunner = await pickRunner(requested, interactive);
   const runner = pickedRunner.value;
-
-  const client = await connect();
-  const { config: current } = await client.config.get();
+  const configPath = resolvePaths().config;
+  const current = await readConfig(configPath);
   let pickedAgent: Picked<AgentName> | undefined;
 
   if (runner === "rex") {
@@ -47,12 +47,7 @@ async function switchRunner(requested: RunnerName, options: RunnerOptions): Prom
   }
 
   const agent = pickedAgent?.value;
-
-  const { config } = await client.runner.set({
-    runner,
-    agent,
-    allowMissing: pickedRunner.todo !== undefined,
-  });
+  const config = await writeRunnerSettings(configPath, { runner, agent });
 
   console.log(`new jobs run in ${RUNNER_LABELS[runner]}${agent ? ` with ${agent}` : ""}`);
   reportRemoved({ config: current }, { config }, runner === current.runner ? "agent" : "runner");
@@ -84,7 +79,7 @@ export function runnerCommand(): Command {
         return;
       }
 
-      const { config } = await (await connect()).config.get();
+      const config = await readConfig(resolvePaths().config);
 
       console.log(formatFields(settingFields(config)));
       warnProblem(config);

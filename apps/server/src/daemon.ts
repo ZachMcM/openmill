@@ -5,7 +5,7 @@ import { createAdaptorServer } from "@hono/node-server";
 import { resolvePaths } from "@openmill/core";
 import { openDb } from "@openmill/db";
 import { createApp } from "./http/app.ts";
-import { createConfigStore, type ConfigStore } from "./sys/config-store.ts";
+import { createConfigStore, readOrCreateWorkerId, type ConfigStore } from "./sys/config-store.ts";
 import { createEventBus } from "./sys/events.ts";
 import { ghCli } from "./github/client.ts";
 import { Mill } from "./mill/index.ts";
@@ -37,7 +37,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   try {
     db = openDb(paths.db);
-    config = await createConfigStore(paths.config, { onChange: () => mill.schedule() });
+    config = await createConfigStore(paths.config, {
+      onChange: () => mill.schedule(),
+      signal: shutdown.signal,
+      log: options.log,
+    });
+    const workerId = await readOrCreateWorkerId(paths.workerId);
+
     runners = {
       rex: createRexRunner(paths.rexSession, options.log, shutdown.signal),
     };
@@ -45,6 +51,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       db,
       paths,
       config,
+      workerId,
       runners,
       github: ghCli,
       events,
@@ -52,6 +59,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       debug: process.env.OPENMILL_DEBUG ? options.log : undefined,
     });
   } catch (error) {
+    shutdown.abort();
     rmSync(paths.pid, { force: true });
     throw error;
   }
@@ -74,8 +82,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   const server = createAdaptorServer({
     fetch: createApp(mill, {
-      config,
-      runners,
       events,
       version: options.version,
       shutdown: shutdown.signal,
@@ -84,7 +90,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }) as Server;
 
   await listen(server, paths.socket);
-  mill.reconcile();
+  await mill.reconcile();
 
   return { closed: closed.promise, close };
 }

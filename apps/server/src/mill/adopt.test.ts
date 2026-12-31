@@ -322,6 +322,7 @@ describe("adoptJob", () => {
 
     insertJob(db, {
       id: "parent",
+      repoId: repo,
       repoPath: repo,
       targetKind: "prompt",
       targetRef: "parent",

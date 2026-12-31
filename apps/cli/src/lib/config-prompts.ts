@@ -10,11 +10,25 @@ import {
   parseConfigValue,
   parseRepoConfigValue,
   resolvePaths,
+  resolveRepoConfig,
+  type Config,
   type ConfigKey,
+  type RepoConfig,
   type RepoConfigKey,
+  type ResolvedRepoConfig,
 } from "@openmill/core";
+import { readConfig } from "@openmill/server/config";
 import { run } from "./system.ts";
 import { answer } from "./ui.ts";
+
+export interface LocalConfigSnapshot {
+  config: Config;
+  repo?: {
+    path: string;
+    overrides: RepoConfig;
+    resolved: ResolvedRepoConfig;
+  };
+}
 
 export interface SelectOption<T extends string = string> {
   value: T;
@@ -111,4 +125,38 @@ export interface RepoOption {
 
 export function repoPath({ repo }: RepoOption): string | undefined {
   return repo === undefined ? undefined : resolve(repo);
+}
+
+export async function resolveGitRoot(dir: string): Promise<string> {
+  const result = await run("git", ["-C", resolve(dir), "rev-parse", "--show-toplevel"]);
+
+  if (!result.ok) {
+    throw new Error(`${dir} is not inside a git repository`);
+  }
+
+  return resolve(result.stdout.trim());
+}
+
+export function configSnapshot(config: Config, path?: string): LocalConfigSnapshot {
+  if (path === undefined) {
+    return { config };
+  }
+
+  return {
+    config,
+    repo: {
+      path,
+      overrides: config.repos?.[path] ?? {},
+      resolved: resolveRepoConfig(config, path),
+    },
+  };
+}
+
+export async function readConfigSnapshot(repo?: string): Promise<LocalConfigSnapshot> {
+  const [config, path] = await Promise.all([
+    readConfig(resolvePaths().config),
+    repo === undefined ? undefined : resolveGitRoot(repo),
+  ]);
+
+  return configSnapshot(config, path);
 }

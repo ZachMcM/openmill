@@ -35,7 +35,7 @@ import {
 } from "@openmill/db";
 import { ApiError } from "../http/validate.ts";
 import { liveSession, runnerFor } from "../runner/types.ts";
-import { gitRoot } from "../sys/git.ts";
+import { gitRoot, resolveRepoId } from "../sys/git.ts";
 import { sessionRef, type MillDeps } from "./context.ts";
 import { endRun, findPr, sessionGone, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
@@ -46,16 +46,18 @@ export async function listJobsView(
   db: Queryable,
   { since, state, repo, all }: JobListQuery,
 ): Promise<JobList> {
-  const repoPath = repo
-    ? await gitRoot(repo).catch(() => {
-        throw new ApiError(400, `${repo} is not a git repository`);
-      })
+  const repoId = repo
+    ? await resolveRepoId(
+        await gitRoot(repo).catch(() => {
+          throw new ApiError(400, `${repo} is not a git repository`);
+        }),
+      )
     : undefined;
   const allJobs = listJobs(db);
   const { jobs, hidden } = filterJobs(allJobs, {
     since: since === undefined ? undefined : new Date(since),
     states: state === undefined ? undefined : [state].flat(),
-    repo: repoPath,
+    repo: repoId,
     all: all === "true",
   });
   const runs = latestRuns(
@@ -81,7 +83,7 @@ function jobLinks(
   const listedKeys = new Set(listed.map((job) => job.key));
   const links = new Map<number, JobLinks>();
 
-  for (const jobs of Map.groupBy(allJobs, (job) => job.repoPath).values()) {
+  for (const jobs of Map.groupBy(allJobs, (job) => job.repoId).values()) {
     // Only this repo's jobs, since another repo can have a job with the same ID.
     const byKey = new Map(jobs.map((job) => [job.key, job]));
     const graph = graphFor(jobs, byKey, edges);
@@ -116,10 +118,18 @@ export async function resolveJob(db: Queryable, id: string, repo?: string): Prom
   }
 
   const root = repo ? await gitRoot(repo).catch(() => undefined) : undefined;
-  const match = matches.find((job) => job.repoPath === root);
+  const repoId = root ? await resolveRepoId(root) : undefined;
+  const match =
+    repoId !== undefined
+      ? (matches.find((job) => job.repoId === repoId) ??
+        matches.find((job) => job.repoPath === root))
+      : repo !== undefined
+        ? (matches.find((job) => job.repoId === repo) ??
+          matches.find((job) => job.repoPath === repo))
+        : undefined;
 
   if (!match) {
-    const repos = matches.map((job) => job.repoPath).join(", ");
+    const repos = matches.map((job) => job.repoId).join(", ");
 
     throw new ApiError(
       409,
@@ -395,9 +405,13 @@ function summary(
   return {
     id: job.id,
     repo: job.repoPath,
+    repoId: job.repoId,
     state: job.state,
     reason: job.blockedReason ?? job.waitReason ?? runReason,
     runner: job.runner,
+    workerId: job.workerId,
+    workerName: job.workerName,
+    pendingAction: job.pendingAction,
     threadId: job.threadId,
     sessionLabel: job.sessionLabel,
     threadLink: job.threadLink,

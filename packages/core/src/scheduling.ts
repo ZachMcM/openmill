@@ -9,7 +9,7 @@ export function fastLaneInterval(requestsPerTick: number): number {
 
 export interface StackedJob {
   key: number;
-  repoPath: string;
+  repoId: string;
   branchName: string;
   prBaseBranch: string | null;
   state: string;
@@ -17,7 +17,7 @@ export interface StackedJob {
 
 export function stackedOn(job: StackedJob, parent: StackedJob): boolean {
   return (
-    job.repoPath === parent.repoPath &&
+    job.repoId === parent.repoId &&
     job.key !== parent.key &&
     job.prBaseBranch === parent.branchName &&
     job.state !== "merged" &&

@@ -14,12 +14,18 @@ import {
 } from "./state.ts";
 
 function makeJob(overrides: Partial<JobSummary> = {}): JobSummary {
+  const repo = overrides.repo ?? "/repos/app";
+
   return {
     id: "eng-1",
-    repo: "/repos/app",
+    repo,
+    repoId: overrides.repoId ?? repo,
     state: "running",
     reason: null,
     runner: "rex",
+    workerId: null,
+    workerName: null,
+    pendingAction: null,
     threadId: "thr_1",
     sessionLabel: null,
     threadLink: null,

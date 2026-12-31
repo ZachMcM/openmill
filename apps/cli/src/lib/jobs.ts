@@ -23,7 +23,7 @@ import { columnWidths, fitLastColumn, hyperlink, spareWidth, table, truncate } f
 import { age, state } from "./ui.ts";
 
 const HEADER = ["JOB", "STATE", "PR", "UPDATED", "REASON"];
-const PR_COLUMN = HEADER.indexOf("PR");
+const HEADER_WITH_WORKER = ["JOB", "STATE", "WORKER", "PR", "UPDATED", "REASON"];
 
 export interface ListOptions {
   since?: string;
@@ -42,6 +42,11 @@ export interface ListFlags {
 export interface FormatJobsOptions {
   selected?: JobSummary;
   window?: { start: number; end: number };
+  showWorker?: boolean;
+}
+
+export function workerLabel(job: Pick<JobSummary, "workerName" | "workerId">): string {
+  return job.workerName ?? job.workerId ?? "-";
 }
 
 export function isCancellableJob(job: JobSummary): boolean {
@@ -116,17 +121,35 @@ function prCell(prUrl: string | null): string {
 }
 
 // Titles only get the room every other column leaves, so they shorten before anything else does.
-function addTitles(jobs: JobRow[], cells: string[][], reserved: number): string[][] {
-  const numberWidth = columnWidths(HEADER, cells)[PR_COLUMN] ?? 0;
-  const prWidth = numberWidth + Math.max(0, spareWidth(HEADER, cells, reserved));
+function addTitles(
+  header: string[],
+  jobs: JobRow[],
+  cells: string[][],
+  reserved: number,
+): string[][] {
+  const prColumn = header.indexOf("PR");
+  const numberWidth = columnWidths(header, cells)[prColumn] ?? 0;
+  const prWidth = numberWidth + Math.max(0, spareWidth(header, cells, reserved));
 
   return cells.map((row, index) => {
-    const number = row[PR_COLUMN] ?? "";
+    const number = row[prColumn] ?? "";
     const title = jobs[index]?.job.prTitle;
     const room = prWidth - stringWidth(number) - 1;
 
-    return title && room > 1 ? row.with(PR_COLUMN, `${number} ${truncate(title, room)}`) : row;
+    return title && room > 1 ? row.with(prColumn, `${number} ${truncate(title, room)}`) : row;
   });
+}
+
+function shouldShowWorker(jobs: readonly JobSummary[], force = false): boolean {
+  if (force) {
+    return true;
+  }
+
+  const workers = new Set(
+    jobs.map((job) => job.workerId).filter((id): id is string => id !== null),
+  );
+
+  return workers.size > 1;
 }
 
 function jobCell({ job, prefix, hiddenParent }: JobRow, selected: boolean): string {
@@ -135,20 +158,29 @@ function jobCell({ job, prefix, hiddenParent }: JobRow, selected: boolean): stri
   return `${pc.dim(prefix)}${id}${hiddenParent === null ? "" : pc.dim(` ← ${hiddenParent}`)}`;
 }
 
-function formatTable(rows: readonly TreeRow[], { selected, window }: FormatJobsOptions): string {
+function formatTable(
+  rows: readonly TreeRow[],
+  { selected, window, showWorker }: FormatJobsOptions,
+): string {
   const jobs = rows.filter(isJobRow);
+  const withWorker = shouldShowWorker(
+    jobs.map((row) => row.job),
+    showWorker,
+  );
+  const header = withWorker ? HEADER_WITH_WORKER : HEADER;
   const cells = jobs.map((row) => [
     jobCell(row, row.job === selected),
     state(row.job.state),
+    ...(withWorker ? [workerLabel(row.job)] : []),
     prCell(row.job.prUrl),
     age(row.job.updatedAt),
     (row.job.reason ?? "").replace(/\s+/g, " ").trim(),
   ]);
   // Two for the marker, and one kept free because watch clears from the cursor after each row.
   const reserved = selected ? 3 : 0;
-  const [header = "", ...jobLines] = table(
-    HEADER,
-    fitLastColumn(HEADER, addTitles(jobs, cells, reserved), reserved),
+  const [headerLine = "", ...jobLines] = table(
+    header,
+    fitLastColumn(header, addTitles(header, jobs, cells, reserved), reserved),
   ).split("\n");
   const lines: string[] = [];
 
@@ -159,7 +191,10 @@ function formatTable(rows: readonly TreeRow[], { selected, window }: FormatJobsO
     lines.push(selected ? `${marker} ${line}` : line);
   }
 
-  return [selected ? `  ${header}` : header, ...lines.slice(window?.start, window?.end)].join("\n");
+  return [
+    selected ? `  ${headerLine}` : headerLine,
+    ...lines.slice(window?.start, window?.end),
+  ].join("\n");
 }
 
 export function formatJobs({ jobs, hidden }: JobList, options: FormatJobsOptions = {}): string {

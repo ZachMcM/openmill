@@ -7,9 +7,7 @@ import type {
   JobListQuery,
   JobsEvent,
   NeedsInputRequest,
-  PromptKind,
   PruneRequest,
-  RunnerSetRequest,
 } from "@openmill/core";
 import type { AppType } from "./app.ts";
 import { createSseParser } from "./sse.ts";
@@ -156,24 +154,6 @@ export function createClient(socketPath: string) {
       requeue: (id: string, repo?: string) =>
         unwrap(api.jobs[":id"].requeue.$post(jobRequest(id, repo))),
       prune: (json: PruneRequest) => unwrap(api.jobs.prune.$post({ json })),
-    },
-    config: {
-      get: (repo?: string) => unwrap(api.config.$get({ query: { repo } })),
-      set: (key: string, value: string | null, repo?: string) =>
-        unwrap(api.config[":key"].$put({ param: { key }, query: { repo }, json: { value } })),
-      unset: (key: string, repo?: string) =>
-        unwrap(api.config[":key"].$delete({ param: { key }, query: { repo } })),
-    },
-    runner: {
-      set: (json: RunnerSetRequest) => unwrap(api.runner.$put({ json })),
-    },
-    prompts: {
-      get: (kind: PromptKind, repo?: string) =>
-        unwrap(api.prompts[":kind"].$get({ param: { kind }, query: { repo } })),
-      set: (kind: PromptKind, value: string, repo?: string) =>
-        unwrap(api.prompts[":kind"].$put({ param: { kind }, query: { repo }, json: { value } })),
-      unset: (kind: PromptKind, repo?: string) =>
-        unwrap(api.prompts[":kind"].$delete({ param: { kind }, query: { repo } })),
     },
     events: {
       stream: (query: JobListQuery, options: StreamOptions) =>

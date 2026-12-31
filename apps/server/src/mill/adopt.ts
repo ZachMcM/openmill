@@ -20,6 +20,7 @@ import {
 import { insertJob, listJobs, setDependencies, type Job } from "@openmill/db";
 import type { ViewedPr } from "../github/client.ts";
 import { ApiError } from "../http/validate.ts";
+import { resolveWorkerName } from "../sys/config-store.ts";
 import { errorDetail } from "../sys/exec.ts";
 import {
   branchExists,
@@ -28,6 +29,7 @@ import {
   gitRoot,
   remoteBranchExists,
   remoteOriginUrl,
+  resolveRepoId,
   withRepoLock,
 } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
@@ -43,6 +45,7 @@ export async function adoptJob(
   const { db, paths } = ctx;
   const requestedId = validateOptionalId(request.id);
   const repoPath = await resolveMainRepo(request.repo);
+  const repoId = await resolveRepoId(repoPath);
   const repoConfig = resolveRepoConfig(config, repoPath);
   const settings = resolveRunnerSettings(ctx.runners, repoConfig, [request]);
 
@@ -56,14 +59,14 @@ export async function adoptJob(
   const target = await resolveTarget(request.repo, request.target);
   const resolved = await resolveBranchOrPr(ctx, repoPath, target);
   const { branch, pr, defaultBranch } = resolved;
-  const existing = listJobs(db).filter((job) => job.repoPath === repoPath);
+  const existing = listJobs(db).filter((job) => job.repoId === repoId);
 
   assertNotAlreadyTracked(existing, branch, pr);
 
   const byId = new Map(existing.map((job) => [job.id, job]));
   const id = resolveAdoptedId(requestedId, branch, pr, byId);
   const dependsOn = resolveDependencies(request.dependsOn, existing, pr);
-  const graph = repoGraph(ctx.db, repoPath);
+  const graph = repoGraph(ctx.db, repoId);
 
   graph.set(id, dependsOn);
 
@@ -94,9 +97,12 @@ export async function adoptJob(
   const state: JobState = pr ? "done" : "needs_input";
   const blockedReason = pr ? null : `waiting for an open PR on ${branch}`;
 
+  const workerName = resolveWorkerName(config);
+
   db.transaction((tx) => {
     const row = insertJob(tx, {
       id,
+      repoId,
       repoPath,
       targetKind: pr ? "pr" : "branch",
       targetRef: pr ? pr.url : branch,
@@ -106,6 +112,8 @@ export async function adoptJob(
       requestedBase: request.base ?? null,
       branchName: branch,
       worktreePath: worktreePath(paths, repoPath, id),
+      workerId: ctx.workerId,
+      workerName,
       ...settings.value,
       rexSessionId,
       state,
