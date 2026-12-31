@@ -4,7 +4,11 @@ import { fallbackIdPrefix } from "@openmill/core";
 import { ApiClientError, type Client } from "@openmill/server/client";
 import { Command } from "commander";
 import pc from "picocolors";
-import { addExecutionOptions, executionOptions } from "../../lib/agent-option.ts";
+import {
+  addExecutionOptions,
+  executionOptions,
+  type ExecutionFlags,
+} from "../../lib/agent-option.ts";
 import { connect } from "../../lib/connect.ts";
 import { warnUnusableAgents } from "../../lib/settings.ts";
 import { collectOption, resolveTargetInput, type ResolvedTargetInput } from "../../lib/target.ts";
@@ -12,8 +16,7 @@ import { answer, Cancelled, isInteractive, spin } from "../../lib/ui.ts";
 import { addBatchFromInput } from "./batch.ts";
 import { promptAdd, type AddOptions } from "./prompts.ts";
 
-interface AddCommandOptions extends AddOptions {
-  provider?: string;
+interface AddCommandOptions extends Omit<AddOptions, "agent">, ExecutionFlags {
   batch?: string;
 }
 

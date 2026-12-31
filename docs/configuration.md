@@ -10,19 +10,15 @@ Schema give autocomplete and inline validation automatically.
 
 ## Minimal config
 
-T3 Code needs only a runner. Its project settings pick the agent, model, and effort:
-
-```json
-{ "runner": "t3" }
-```
-
-Rex also needs an agent, which uses its own default model and effort:
+New jobs need an agent, which uses its own default model and effort:
 
 ```json
 { "runner": "rex", "agent": "codex" }
 ```
 
-`openmill runner t3` and `openmill runner rex --agent codex` write these for you.
+`openmill runner rex --agent codex` writes this for you. If you write it by hand, include the
+`runner`. Without one, openmill reads the file as [an old T3 Code config](#coming-from-t3-code) and
+ignores its `agent`, `model`, and `effort`.
 
 ## Example config
 
@@ -64,46 +60,39 @@ Rex also needs an agent, which uses its own default model and effort:
 
 ## Global keys
 
-| Key                 | Default | Meaning                                                                                        |
-| ------------------- | ------- | ---------------------------------------------------------------------------------------------- |
-| `setupComplete`     | `false` | Set to `true` after `openmill install` completes so future updates skip the wizard             |
-| `runner`            | `t3`    | Where new jobs run, `t3` or `rex`. Change it with `openmill runner`, not `openmill config set` |
-| `agent`             | unset   | Default agent for new jobs. Required on Rex. On T3 Code, it needs a `model`                    |
-| `model`             | unset   | Default model for new jobs                                                                     |
-| `effort`            | unset   | Default effort for new jobs. On T3 Code, it needs an `agent` and a `model`                     |
-| `concurrency`       | `2`     | Maximum jobs running at once. `needs_input` jobs don't count                                   |
-| `notify_desktop`    | `true`  | Enable native desktop notifications (`Openmill.app` on macOS, `notify-send` on Linux)          |
-| `trusted_bots`      | `[]`    | Bot GitHub logins whose reviews and comments trigger follow-ups                                |
-| `review_push`       | `wait`  | `wait` or `auto` for pushes from review follow-ups and conflict reconciliation runs            |
-| `ci_push`           | `auto`  | `wait` or `auto` for pushes from CI follow-ups                                                 |
-| `followup_attempts` | `3`     | Consecutive follow-up or conflict runs on the same issue before moving to `needs_input`        |
-| `prompts`           | `{}`    | Global instruction overrides for `feature` and `followup` runs                                 |
-| `repos`             | `{}`    | Per-repo overrides keyed by absolute git repository root path                                  |
+| Key                 | Default | Meaning                                                                                 |
+| ------------------- | ------- | --------------------------------------------------------------------------------------- |
+| `setupComplete`     | `false` | Set to `true` after `openmill install` completes so future updates skip the wizard      |
+| `runner`            | `rex`   | Where new jobs run. `rex` is the only runner                                            |
+| `agent`             | unset   | Default agent for new jobs. Without one, each job needs `--agent`                       |
+| `model`             | unset   | Default model for new jobs                                                              |
+| `effort`            | unset   | Default effort for new jobs                                                             |
+| `concurrency`       | `2`     | Maximum jobs running at once. `needs_input` jobs don't count                            |
+| `notify_desktop`    | `true`  | Enable native desktop notifications (`Openmill.app` on macOS, `notify-send` on Linux)   |
+| `trusted_bots`      | `[]`    | Bot GitHub logins whose reviews and comments trigger follow-ups                         |
+| `review_push`       | `wait`  | `wait` or `auto` for pushes from review follow-ups and conflict reconciliation runs     |
+| `ci_push`           | `auto`  | `wait` or `auto` for pushes from CI follow-ups                                          |
+| `followup_attempts` | `3`     | Consecutive follow-up or conflict runs on the same issue before moving to `needs_input` |
+| `prompts`           | `{}`    | Global instruction overrides for `feature` and `followup` runs                          |
+| `repos`             | `{}`    | Per-repo overrides keyed by absolute git repository root path                           |
 
 ## Runner, agent, model, and effort
 
 These four settings are separate, flat keys. They mean the same thing in `config.json`, in batch JSON,
 and as flags on `openmill add` and `openmill adopt`.
 
-| Setting  | T3 Code                                                                 | Rex                                                 |
-| -------- | ----------------------------------------------------------------------- | --------------------------------------------------- |
-| `agent`  | Optional. `claude`, `codex`, `agy`, or any T3 Code provider instance ID | Required. `claude`, `codex`, `pi`, `grok`, or `agy` |
-| `model`  | Required with an agent. Leave it out without one                        | Optional                                            |
-| `effort` | Optional. Needs an agent and a model                                    | Optional                                            |
+| Setting  | Value                                                                             |
+| -------- | --------------------------------------------------------------------------------- |
+| `runner` | `rex`, the only runner                                                            |
+| `agent`  | Required, here or on each job. `claude`, `codex`, `pi`, `grok`, or `agy`          |
+| `model`  | Optional. Any model name the agent accepts. Without one, the agent uses its own   |
+| `effort` | Optional. Any effort level the agent accepts. Without one, the agent uses its own |
 
-Whatever you leave out uses the native default. On T3 Code that's the project's settings, and on Rex
-it's the agent's own. openmill doesn't keep a list of models or check their names. It passes `model`
-and `effort` along as you typed them, so use the names your runner or agent accepts.
+openmill doesn't keep a list of models or check their names. It passes `model` and `effort` along as
+you typed them.
 
-To use a second Claude account or another custom provider in T3 Code, pass its provider instance ID as
-the agent:
-
-```sh
-openmill add docs/auth.md --runner t3 --agent claude-work --model claude-opus-5-6
-```
-
-openmill checks the combination when you add a job and rejects one the runner can't use.
-`openmill config set` only warns, because you may still be setting the other keys.
+openmill rejects a job that ends up without an agent. `openmill config set` only warns, because you
+may still be setting the other keys.
 
 ### Inheriting and resetting
 
@@ -116,7 +105,6 @@ Settings come from these places, and later ones win:
 
 A setting you leave out is inherited, with these exceptions:
 
-- Changing the **runner** clears the inherited agent, model, and effort.
 - Changing the **agent** clears the inherited model and effort.
 - Changing the **model** keeps the effort.
 
@@ -135,8 +123,8 @@ this config, jobs in `app` run Codex with its default model and effort, not `opu
 }
 ```
 
-To go back to the native default without changing the runner or agent, use `null` in JSON or `default`
-on the command line. This works for `agent`, `model`, and `effort`:
+To go back to the agent's own default without changing the agent, use `null` in JSON or `default` on
+the command line. This works for `agent`, `model`, and `effort`:
 
 ```sh
 openmill add docs/auth.md --model default        # one job without the configured model
@@ -144,9 +132,9 @@ openmill config set effort default --repo .      # saves null, so the repo ignor
 openmill config unset effort --repo .            # removes the key, so the repo inherits it again
 ```
 
-`openmill config set`, `openmill config unset`, and `openmill runner` follow the same rules when they
-edit the file. If you change a runner or agent, they also remove the settings saved for the old one in
-the same place, and say which. Set the keys in the order runner, agent, model, effort. A global change
+`openmill config set`, `openmill config unset`, and `openmill runner` follow the same rules when
+they edit the file. If you change an agent, they also remove the model and effort saved for the old
+one in the same place, and say which. Set the agent before the model and effort. A global change
 doesn't touch repo entries, so if a repo sets only a `model`, set its `agent` too.
 
 ## Per-repo overrides
@@ -164,8 +152,8 @@ defaults. A repo entry can override:
 - `followup_attempts`
 - `prompts` (`feature` and `followup`)
 
-Set a repo's runner with `openmill config set runner <t3|rex> --repo <path>`. The global runner is
-still changed with `openmill runner`.
+`openmill config set runner rex --repo <path>` sets a repo's runner. The global one is set with
+`openmill runner`.
 
 ## Rex worktree setup
 
@@ -203,8 +191,6 @@ command gets the server's environment plus:
   Requeue the job to run setup again.
 - **Generated files.** Make sure git ignores whatever the command creates. Otherwise openmill treats
   the worktree as having uncommitted changes, which blocks follow-ups and cleanup.
-- **Rex only.** T3 Code creates its own worktrees and has its own setup scripts, so its jobs ignore
-  this key.
 
 The command can only come from your own `config.json`. openmill never reads one from the repo,
 because then any branch you check out could run code on your machine. A command that runs the repo's
@@ -220,7 +206,7 @@ openmill config get concurrency
 openmill config set concurrency 3
 openmill config unset concurrency
 openmill config set review_push auto --repo .
-openmill config set runner rex --repo .
+openmill config set agent codex --repo .
 openmill config set model opus --repo .
 openmill config set trusted_bots "coderabbitai[bot],copilot-pull-request-reviewer[bot]" --repo .
 ```
@@ -262,15 +248,28 @@ everywhere:
 | `"provider"` in batch JSON               | `"agent"`. A batch that still has `provider` is rejected   |
 | `provider` in `openmill show --json`     | `agent`                                                    |
 
-Existing jobs keep their settings. Check these if you already have a config:
+## Coming from T3 Code
 
-- **T3 Code jobs now use `agent`.** They used to ignore it. If you have `agent` set without a `model`,
-  new T3 Code jobs are rejected. Set a model, or run `openmill config set agent default`.
-- **T3 Code provider instance IDs still work.** `claude` and `agy` are now short for T3 Code's
-  `claudeAgent` and `antigravity`, and any other name is passed through. `claudeAgent` and `claude`
-  start the same agent, but openmill treats switching between them as changing the agent.
-- **Settings no longer follow you to another runner or agent.** For example, if T3 Code is your
-  default, `--runner rex` needs `--agent` too.
+Earlier versions ran jobs in T3 Code by default. New jobs can't use it, and `t3` is rejected as a
+runner everywhere: `openmill runner`, `--runner`, batch JSON, and config.
+
+openmill cleans up an old `config.json` when it reads it, and saves the result the next time it
+writes the file:
+
+- If the global `runner` is `t3` or missing, it becomes `rex`, and the global `agent`, `model`, and
+  `effort` are removed. Repos that don't set `runner` were on T3 Code too, so theirs are also
+  removed.
+- If a repo's `runner` is `t3`, its `runner`, `agent`, `model`, and `effort` are removed, so it
+  inherits the global ones.
+- An `agent` that isn't one of the supported names, such as a T3 Code provider instance ID, is
+  removed with the `model` and `effort` beside it.
+
+Rex settings and every other key stay as they are. openmill doesn't pick an agent for you, so set
+one with `openmill config set agent <name>`.
+
+T3 Code jobs stay in `openmill ls --all` and `openmill show`, with the agent and model they ran
+with. You can't requeue a failed one. Add its target again with the same `--id` and `--force` to
+start it over in Rex.
 
 See [CLI reference](./cli.md), [Usage](./usage.md), [Installation](./installation.md), and
 [How it works](./how-it-works.md).

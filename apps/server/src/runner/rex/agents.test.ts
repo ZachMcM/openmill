@@ -1,3 +1,4 @@
+import type { AgentName, ExecutionSettings } from "@openmill/core";
 import { describe, expect, it } from "vitest";
 import { launchAgent, requireAgent, resumeAgent, validateRexSettings } from "./agents.ts";
 
@@ -9,14 +10,19 @@ const input = {
 };
 
 describe("validateRexSettings", () => {
-  const settings = { runner: "rex" as const, agent: "claude", model: null, effort: null };
+  const settings: ExecutionSettings = {
+    runner: "rex",
+    agent: "claude",
+    model: null,
+    effort: null,
+  };
 
   it("needs a known agent and leaves model and effort optional", () => {
     expect(validateRexSettings(settings)).toBeUndefined();
     expect(validateRexSettings({ ...settings, model: "opus" })).toBeUndefined();
     expect(validateRexSettings({ ...settings, effort: "high" })).toBeUndefined();
     expect(validateRexSettings({ ...settings, agent: null })).toMatch(/pass --agent/);
-    expect(validateRexSettings({ ...settings, agent: "claudeAgent" })).toMatch(
+    expect(validateRexSettings({ ...settings, agent: "claudeAgent" as AgentName })).toMatch(
       /"claudeAgent".*claude, codex/,
     );
   });

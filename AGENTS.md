@@ -1,8 +1,8 @@
 # AGENTS.md
 
-openmill is a local job runner for coding agents. Jobs run in T3 Code or Rex. The CLI queues GitHub
-issue, Linear, Jira, or Notion URLs, local markdown files, or inline prompts, and a background
-server drives each job through a T3 Code thread or Rex tab to a draft PR.
+openmill is a local job runner for coding agents. Jobs run in Rex. The CLI queues GitHub issue,
+Linear, Jira, or Notion URLs, local markdown files, or inline prompts, and a background server
+drives each job through a Rex tab to a draft PR.
 
 ## Layout
 
@@ -59,8 +59,8 @@ Review `skills/openmill/SKILL.md` when queueing, dependency, or lifecycle comman
   30-second backup check.
 - **Runners.** A job stores its runner when it is added, and everything after that uses the job's
   runner, never the config setting. Runner-specific behavior belongs behind the `Runner` interface.
-  For a Rex job, `threadId` is the block ID. T3 Code calls an agent a provider, and
-  `runner/t3.ts` translates openmill's agent names to its instance IDs.
+  `RUNNERS` lists the ones new jobs can use, which is only Rex for now. `RecordedRunner` adds T3
+  Code, which only jobs from older versions have. For a Rex job, `threadId` is the block ID.
 - **Server factories.** Pass static daemon objects (`db`, `runners`, `github`, the config store)
   directly. Use function parameters for outbound events, named `on<Event>`, and for narrow policy or
   projection hooks that cross a domain boundary, such as `recheckAt` and `targets`.

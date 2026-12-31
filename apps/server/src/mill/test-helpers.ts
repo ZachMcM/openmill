@@ -4,7 +4,6 @@ import { resolvePaths } from "@openmill/core";
 import type { Db } from "@openmill/db";
 import type { GitHub } from "../github/client.ts";
 import { validateRexSettings } from "../runner/rex/agents.ts";
-import { validateT3Settings } from "../runner/t3.ts";
 import type { Runner } from "../runner/types.ts";
 import type { MillDeps } from "./context.ts";
 import { createLaunchTracker } from "./launches.ts";
@@ -36,7 +35,7 @@ export function makeMillDeps({ github, ...overrides }: MillDepsOverrides): MillD
   return {
     paths: resolvePaths(join(tmpdir(), "openmill-test-home")),
     runners: {
-      t3: makeRunner({ validateSettings: validateT3Settings }),
+      t3: makeRunner(),
       rex: makeRunner({ validateSettings: validateRexSettings }),
     },
     github: {

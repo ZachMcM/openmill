@@ -41,8 +41,8 @@ export function parseOption<T>(parse: (value: string) => ParsedValue<T>) {
 }
 
 // On the command line, "default" clears an inherited setting.
-export function clearableValue(value: string): string | null {
-  return value.trim() === "default" ? null : value;
+export function clearableValue<T extends string>(value: T): Exclude<T, "default"> | null {
+  return value.trim() === "default" ? null : (value as Exclude<T, "default">);
 }
 
 export function parseDeps(raw: string[] | undefined): string[] {

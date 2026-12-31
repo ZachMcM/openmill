@@ -496,16 +496,17 @@ describe("add --force", () => {
   it("doesn't re-queue a T3 Code job while its launch is being recovered", async () => {
     const job = addStarted({ runner: "t3", threadId: null });
     const lookup = Promise.withResolvers<undefined>();
-    const ctx = makeDeps({ t3: makeRunner({ findSession: () => lookup.promise }) });
+    const ctx = makeDeps({
+      t3: makeRunner({ findSession: () => lookup.promise }),
+      rex: makeRunner(),
+    });
 
     recoverLaunch(ctx, job, () => {});
-    await expect(addJob(ctx, forced(), { ...CONFIG, runner: "t3" })).rejects.toThrow(
-      /still starting/,
-    );
+    await expect(addJob(ctx, forced(), CONFIG)).rejects.toThrow(/still starting/);
 
     lookup.resolve(undefined);
     await ctx.launches.drain();
-    await addJob(ctx, forced(), { ...CONFIG, runner: "t3" });
+    await addJob(ctx, forced(), CONFIG);
     expect(getJob(db, job.key)?.state).toBe("queued");
   });
 

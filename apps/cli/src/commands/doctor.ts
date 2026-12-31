@@ -88,18 +88,6 @@ async function checkTool(label: string, verify: () => Promise<string>): Promise<
   }
 }
 
-async function checkT3(): Promise<Check[]> {
-  const t3 = await checkTool("t3", () => verifyRunner("t3"));
-
-  return t3.level === "pass" ? [t3, ...(await checkT3Project())] : [t3];
-}
-
-async function checkRex(agent: string | null | undefined): Promise<Check[]> {
-  const rex = await checkTool("rex", () => verifyRunner("rex"));
-
-  return agent ? [rex, await checkTool(agent, () => verifyAgent(agent))] : [rex];
-}
-
 async function unfinishedJobs(): Promise<JobSummary[]> {
   try {
     return (await localClient().jobs.list()).jobs;
@@ -109,15 +97,13 @@ async function unfinishedJobs(): Promise<JobSummary[]> {
 }
 
 async function checkRunners(config: Config): Promise<Check[]> {
-  const { runner } = config;
+  const { runner, agent } = config;
   const problem = settingsProblem(config);
   const others = [...countByRunner(await unfinishedJobs())].filter(([name]) => name !== runner);
-  const needed = [runner, ...others.map(([name]) => name)];
-  const checks = await Promise.all(
-    needed.map((name) =>
-      name === "t3" ? checkT3() : checkRex(runner === "rex" ? config.agent : null),
-    ),
-  );
+  const checks = await Promise.all([
+    checkTool(runner, () => verifyRunner(runner)),
+    ...(agent ? [checkTool(agent, () => verifyAgent(agent))] : []),
+  ]);
 
   return [
     {
@@ -125,40 +111,9 @@ async function checkRunners(config: Config): Promise<Check[]> {
       label: "runner",
       detail: [RUNNER_LABELS[runner], ...others.map((other) => unfinishedOn(...other))].join(", "),
     },
-    ...checks.flat(),
+    ...checks,
     ...(problem ? [{ level: "warn" as const, label: "settings", detail: problem }] : []),
   ];
-}
-
-async function checkT3Project(): Promise<Check[]> {
-  const repo = await run("git", ["rev-parse", "--show-toplevel"]);
-
-  if (!repo.ok) {
-    return [];
-  }
-
-  const root = repo.stdout.trim();
-  const threads = await run("t3", ["thread", "list", "--project", root, "--json"]);
-
-  if (threads.ok) {
-    return [{ level: "pass", label: "T3 Code project", detail: root }];
-  }
-
-  return [
-    { level: "warn", label: "T3 Code project", detail: t3ProjectProblem(threads.stderr, root) },
-  ];
-}
-
-function t3ProjectProblem(stderr: string, root: string): string {
-  if (stderr.includes("No running T3 Code server")) {
-    return "T3 Code isn't running, start it before queuing jobs";
-  }
-
-  if (stderr.includes("No T3 Code project matches")) {
-    return `this repo isn't a T3 Code project yet, run t3 project add ${root}`;
-  }
-
-  return stderr.trim().split("\n")[0] || "t3 thread list failed";
 }
 
 async function checkConfig(paths: Paths): Promise<Check[]> {

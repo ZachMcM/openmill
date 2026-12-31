@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { isRecord, RUNNER_LABELS, type ExecutionSettings } from "@openmill/core";
+import { isRecord, RUNNER_LABELS } from "@openmill/core";
 import { ApiError } from "../http/validate.ts";
 import { exec, type ExecOptions } from "../sys/exec.ts";
 import { prepareBranchForNewThread, withRepoLock } from "../sys/git.ts";
@@ -35,22 +35,6 @@ export function effortOptionKey(provider: string): string {
 // The t3 CLI can't rename a thread, but T3 Code gives its agents a tool that can.
 const RENAME_NOTE =
   "Thread name: once this branch has a PR, name this thread `#<number> <title>`, using the PR's number and its title as written. Do it right after you open the draft PR, or first thing if the PR is already open. Call the `t3_thread_update` tool with `action: 'rename'` and the name as `title`, and leave out `threadId`. If you don't have that tool, skip this.";
-
-export function validateT3Settings({
-  agent,
-  model,
-  effort,
-}: ExecutionSettings): string | undefined {
-  if (agent !== null && model === null) {
-    return `T3 Code needs a model to use the agent "${agent}"; pass --model <name>, or --agent default to use the T3 Code project's defaults`;
-  }
-
-  if (effort !== null && agent === null) {
-    return `T3 Code needs an agent and a model to use the effort "${effort}"; pass --agent <name> and --model <name>, or --effort default to use the model's default`;
-  }
-
-  return undefined;
-}
 
 type StartArgsInput = Omit<
   StartThreadInput,
@@ -193,7 +177,7 @@ export function createT3Runner(worktreesDir: string, run: Exec = exec): Runner {
   return {
     displayName: RUNNER_LABELS.t3,
     renameNote: RENAME_NOTE,
-    validateSettings: validateT3Settings,
+    validateSettings: () => "openmill no longer starts jobs in T3 Code",
 
     async ready() {
       try {

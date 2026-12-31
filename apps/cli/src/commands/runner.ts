@@ -70,7 +70,7 @@ async function switchRunner(requested: RunnerName, options: RunnerOptions): Prom
 
   for (const [other, count] of countByRunner(jobs)) {
     if (other !== runner) {
-      console.log(pc.dim(`${unfinishedOn(other, count)} will finish there`));
+      console.log(pc.dim(`${unfinishedOn(other, count)} will stay there`));
     }
   }
 

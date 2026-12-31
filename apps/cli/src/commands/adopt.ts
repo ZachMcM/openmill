@@ -1,19 +1,18 @@
 import { resolve } from "node:path";
-import { parseAdoptTarget, validateJobId, type ExecutionOverrides } from "@openmill/core";
+import { parseAdoptTarget, validateJobId } from "@openmill/core";
 import { Command } from "commander";
 import pc from "picocolors";
-import { addExecutionOptions, executionOptions } from "../lib/agent-option.ts";
+import { addExecutionOptions, executionOptions, type ExecutionFlags } from "../lib/agent-option.ts";
 import { connect } from "../lib/connect.ts";
 import { warnUnusableAgents } from "../lib/settings.ts";
 import { collectOption, parseDeps } from "../lib/target.ts";
 import { spin, state } from "../lib/ui.ts";
 
-interface AdoptOptions extends ExecutionOverrides {
+interface AdoptOptions extends ExecutionFlags {
   id?: string;
   deps: string[];
   repo?: string;
   base?: string;
-  provider?: string;
 }
 
 export function adoptCommand(): Command {

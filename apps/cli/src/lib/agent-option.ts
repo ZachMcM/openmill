@@ -4,40 +4,47 @@ import {
   parseAgent,
   parseEffort,
   parseModel,
+  type AgentName,
   type ExecutionOverrides,
+  type ParsedValue,
 } from "@openmill/core";
 import { Option, type Command } from "commander";
 import { clearableValue, parseOption } from "./target.ts";
 import { warn } from "./ui.ts";
 
-interface ExecutionFlags extends ExecutionOverrides {
-  provider?: string;
+type AgentFlag = AgentName | "default";
+
+export interface ExecutionFlags extends Omit<ExecutionOverrides, "agent"> {
+  agent?: AgentFlag;
+  provider?: AgentFlag;
 }
 
 const EXECUTION_HELP = `
 Runner, agent, model, and effort:
   Each one you leave out comes from the repo's config, then the global config.
-  Another runner drops the configured agent, model, and effort. Another agent drops the
-  model and effort. Another model keeps the effort. "default" clears a configured value.
-  Rex needs an agent. T3 Code uses its project defaults without one, needs a model with an
-  agent, and needs both with an effort.`;
+  Every job needs an agent. Another agent drops the configured model and effort. Another
+  model keeps the effort. "default" clears a configured value.`;
+
+function parseAgentFlag(value: string): ParsedValue<AgentFlag> {
+  return clearableValue(value) === null ? { ok: true, value: "default" } : parseAgent(value);
+}
 
 export function addExecutionOptions(command: Command, work: string): Command {
   return command
     .addOption(new Option("--runner <name>", `where ${work} run`).choices(RUNNERS))
     .option(
       "--agent <name>",
-      `agent for ${work}: ${AGENTS.join(", ")}, or any provider instance ID on T3 Code`,
-      parseOption(parseAgent),
+      `agent for ${work}: ${AGENTS.join(", ")}`,
+      parseOption(parseAgentFlag),
     )
     .addOption(
       new Option("--provider <name>", "deprecated, use --agent")
-        .argParser(parseOption(parseAgent))
+        .argParser(parseOption(parseAgentFlag))
         .conflicts("agent"),
     )
     .option(
       "--model <name>",
-      `model for ${work}, passed as is to the runner or agent`,
+      `model for ${work}, passed as is to the agent`,
       parseOption(parseModel),
     )
     .option("--effort <level>", `effort for ${work}`, parseOption(parseEffort))

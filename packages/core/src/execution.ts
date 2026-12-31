@@ -1,9 +1,15 @@
-import type { RunnerName } from "./config.ts";
+import {
+  isAgent,
+  isRunner,
+  type AgentName,
+  type RecordedRunner,
+  type RunnerName,
+} from "./config.ts";
 
-// Null means the runner's or agent's own default.
+// A null model or effort means the agent's own default.
 export interface ExecutionSettings {
   runner: RunnerName;
-  agent: string | null;
+  agent: AgentName | null;
   model: string | null;
   effort: string | null;
 }
@@ -12,6 +18,22 @@ export interface ExecutionSettings {
 export type ExecutionOverrides = Partial<ExecutionSettings>;
 
 type ExecutionBase = ExecutionOverrides & Pick<ExecutionSettings, "runner">;
+
+// What re-adding an unstarted job starts from, or undefined when it was saved for a runner or agent
+// that can't be used any more.
+export function savedExecution({
+  runner,
+  agent,
+  model,
+  effort,
+}: Pick<ExecutionSettings, "model" | "effort"> & {
+  runner: RecordedRunner;
+  agent: string | null;
+}): ExecutionSettings | undefined {
+  return isRunner(runner) && (agent === null || isAgent(agent))
+    ? { runner, agent, model, effort }
+    : undefined;
+}
 
 // Applies layers from lowest to highest precedence. An agent belongs to its runner, and a model and
 // effort belong to their agent, so a layer that changes one drops what it inherited below it.

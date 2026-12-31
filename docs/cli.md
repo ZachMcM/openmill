@@ -14,29 +14,28 @@ Rex jobs open in the session where you run `add`, including interactive prompts 
 using `--force` replaces the saved session. If the pane or session is unavailable, jobs use the
 shared `openmill` session. See [Rex jobs](./usage.md#rex-jobs).
 
-| Flag                  | Description                                                                                                                                                                       |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--id <id>`           | Job ID (auto-derived if omitted)                                                                                                                                                  |
-| `--deps <id...>`      | One or more dependency job IDs to stack on top of                                                                                                                                 |
-| `-p, --prompt <text>` | Inline prompt target                                                                                                                                                              |
-| `--interactive`       | Create a stacked worktree and start the agent without the automatic PR workflow                                                                                                   |
-| `--repo <path>`       | Target repo (defaults to the git root of the current directory)                                                                                                                   |
-| `--base <branch>`     | Override the base branch for this job                                                                                                                                             |
-| `--runner <t3\|rex>`  | Where this job runs. Defaults to the repo's runner, then the global one                                                                                                           |
-| `--agent <name>`      | Agent for this job: `claude`, `codex`, `pi`, `grok`, or `agy`, or any provider instance ID on T3 Code. Required on Rex if none is configured. `default` clears the configured one |
-| `--provider <name>`   | Deprecated alias for `--agent`                                                                                                                                                    |
-| `--model <name>`      | Model for this job, passed as is to the runner or agent. Required with an agent on T3 Code. `default` clears the configured one                                                   |
-| `--effort <level>`    | Effort for this job. Needs an agent and a model on T3 Code. `default` clears the configured one                                                                                   |
-| `--force`             | Replace an existing job with the same ID from scratch                                                                                                                             |
-| `--batch <path>`      | Queue multiple jobs and their `deps` from a JSON file, or `-` to read stdin                                                                                                       |
+| Flag                  | Description                                                                                                                        |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `--id <id>`           | Job ID (auto-derived if omitted)                                                                                                   |
+| `--deps <id...>`      | One or more dependency job IDs to stack on top of                                                                                  |
+| `-p, --prompt <text>` | Inline prompt target                                                                                                               |
+| `--interactive`       | Create a stacked worktree and start the agent without the automatic PR workflow                                                    |
+| `--repo <path>`       | Target repo (defaults to the git root of the current directory)                                                                    |
+| `--base <branch>`     | Override the base branch for this job                                                                                              |
+| `--runner <rex>`      | Where this job runs. Defaults to the repo's runner, then the global one                                                            |
+| `--agent <name>`      | Agent for this job: `claude`, `codex`, `pi`, `grok`, or `agy`. Required if none is configured. `default` clears the configured one |
+| `--provider <name>`   | Deprecated alias for `--agent`                                                                                                     |
+| `--model <name>`      | Model for this job, passed as is to the agent. `default` clears the configured one                                                 |
+| `--effort <level>`    | Effort for this job. `default` clears the configured one                                                                           |
+| `--force`             | Replace an existing job with the same ID from scratch                                                                              |
+| `--batch <path>`      | Queue multiple jobs and their `deps` from a JSON file, or `-` to read stdin                                                        |
 
-If you pass another runner, the job doesn't inherit the configured agent, model, or effort. If you
-pass another agent, it doesn't inherit the model or effort. See [Inheriting and
+If you pass another agent, the job doesn't inherit the model or effort. See [Inheriting and
 resetting](./configuration.md#inheriting-and-resetting).
 
 In a terminal, `openmill add` with no target asks what to queue. It shows the settings the job would
-get and lets you change them. It only insists on an answer when Rex has no agent, or when a T3 Code
-agent has no model. Without a terminal, those cases are errors that name the flag to pass.
+get and lets you change them. It only insists on an answer when no agent is configured. Without a
+terminal, that's an error that names the flag to pass.
 
 `--batch` accepts either a JSON array of job objects or an object with a `jobs` array and optional
 defaults (`repo`, `base`, `runner`, `agent`, `model`, `effort`, `force`). Each job object supports
@@ -57,22 +56,21 @@ number (`42` or `#42`), or a branch name. Omit `target` to adopt the current bra
 
 When `target` resolves to an open same-repo PR, the job starts in `done` and openmill begins
 watching it right away. When `target` is a branch with no open PR yet, the job starts in
-`needs_input` and moves to `done` once you open a PR on that branch. On T3 Code, openmill attaches
-an existing thread if it's on the PR's branch. Otherwise, and always on Rex, openmill starts an
-agent on `origin/<branch>` when a follow-up or conflicting restack needs one. Rex jobs remember
-the session where you run `adopt`, just as they do for `add`.
+`needs_input` and moves to `done` once you open a PR on that branch. openmill starts an agent on
+`origin/<branch>` when a follow-up or conflicting restack needs one. Rex jobs remember the session
+where you run `adopt`, just as they do for `add`.
 
-| Flag                 | Description                                                                                       |
-| -------------------- | ------------------------------------------------------------------------------------------------- |
-| `--id <id>`          | Job ID (auto-derived from the branch or PR if omitted)                                            |
-| `--deps <id...>`     | Dependency job IDs to stack on top of (comma-separated or repeated)                               |
-| `--repo <path>`      | Target repo (defaults to the git root of the current directory)                                   |
-| `--base <branch>`    | Base branch when adopting a branch with no open PR and no `--deps`                                |
-| `--runner <t3\|rex>` | Where follow-ups and restacks run. Defaults to the repo's runner, then the global one             |
-| `--agent <name>`     | Agent for follow-ups and restacks, with the same values as [`openmill add`](#openmill-add-target) |
-| `--provider <name>`  | Deprecated alias for `--agent`                                                                    |
-| `--model <name>`     | Model for follow-ups and restacks. Required with an agent on T3 Code                              |
-| `--effort <level>`   | Effort for follow-ups and restacks. Needs an agent and a model on T3 Code                         |
+| Flag                | Description                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------------- |
+| `--id <id>`         | Job ID (auto-derived from the branch or PR if omitted)                                            |
+| `--deps <id...>`    | Dependency job IDs to stack on top of (comma-separated or repeated)                               |
+| `--repo <path>`     | Target repo (defaults to the git root of the current directory)                                   |
+| `--base <branch>`   | Base branch when adopting a branch with no open PR and no `--deps`                                |
+| `--runner <rex>`    | Where follow-ups and restacks run. Defaults to the repo's runner, then the global one             |
+| `--agent <name>`    | Agent for follow-ups and restacks, with the same values as [`openmill add`](#openmill-add-target) |
+| `--provider <name>` | Deprecated alias for `--agent`                                                                    |
+| `--model <name>`    | Model for follow-ups and restacks                                                                 |
+| `--effort <level>`  | Effort for follow-ups and restacks                                                                |
 
 ### `openmill ls`
 
@@ -118,7 +116,7 @@ In an interactive terminal, select a job and run single-key actions without leav
 | ------------------ | -------------------------------------------------------------- |
 | `↑` / `↓`, `j`/`k` | Move selection up or down                                      |
 | `i`, `enter`       | Show or hide the selected job's details                        |
-| `o`                | Open the selected job's T3 Code thread or Rex tab              |
+| `o`                | Open the selected job's Rex tab                                |
 | `p`                | Open the selected job's pull request in your browser           |
 | `r`                | Requeue a `failed` job, or a `needs_input` job with an open PR |
 | `c`                | Cancel the selected job (prompts `[y/N]` to confirm)           |
@@ -158,23 +156,23 @@ If the latest run hasn't ended, `TIME` shows the job's state, such as `running` 
 
 ### `openmill open <id>`
 
-Open the job's T3 Code thread, or focus its Rex tab. For Rex, it also prints the session and tab
-name. If the Rex tab is closed, openmill reopens the same conversation in a new tab without starting
-a turn. It uses the job's saved session if available, otherwise the shared `openmill` session.
-That can take up to 30 seconds right after Rex restarts.
+Focus the job's Rex tab, and print the session and tab name. If the Rex tab is closed, openmill
+reopens the same conversation in a new tab without starting a turn. It uses the job's saved session
+if available, otherwise the shared `openmill` session. That can take up to 30 seconds right after
+Rex restarts.
 
 ### `openmill cancel <id>`
 
-Cancel the job in openmill. On Rex, this also interrupts the agent's turn and leaves its tab open,
-except that it closes a Pi tab that is waiting for an answer. openmill can't interrupt a T3 Code
-turn, so if one is still running, it prints the thread link and you stop it in T3 Code. The job
-picker asks for confirmation when a job is running. `openmill cancel <id>` doesn't.
+Cancel the job in openmill. This also interrupts the agent's turn and leaves its tab open, except
+that it closes a Pi tab that is waiting for an answer. The job picker asks for confirmation when a
+job is running. `openmill cancel <id>` doesn't.
 
 ### `openmill requeue <id>`
 
 Requeue a `failed` job, or return a `needs_input` job with an open PR to `done`. It returns an error
 for an `awaiting_push` job. Push the branch yourself or ask the agent to push it, and openmill
-detects the push. See [Follow-ups and push gates](./how-it-works.md#follow-ups-and-push-gates).
+detects the push. A failed job from [T3 Code](./configuration.md#coming-from-t3-code) can't be
+requeued. See [Follow-ups and push gates](./how-it-works.md#follow-ups-and-push-gates).
 
 ### `openmill prune`
 
@@ -208,13 +206,13 @@ openmill config set <key> <value> [--repo <path>]
 openmill config unset <key> [--repo <path>]
 ```
 
-`config list --repo` says where each value comes from, including when the repo's own runner or agent
-clears a global one. For `agent`, `model`, and `effort`, `config set <key> default` saves `null`, which
+`config list --repo` says where each value comes from, including when the repo's own agent clears a
+global one. For `agent`, `model`, and `effort`, `config set <key> default` saves `null`, which
 clears the inherited value, and `config unset <key>` goes back to inheriting it.
 
-Changing `runner` or `agent` also removes the settings saved for the old one, and warns if the runner
-needs another setting. The global `runner` is read-only here. Change it with
-[`openmill runner`](#openmill-runner-t3rex).
+Changing `agent` also removes the `model` and `effort` saved for the old one. `config set` warns if
+new jobs would have no agent. The global `runner` is read-only here. Change it with [`openmill
+runner`](#openmill-runner-rex).
 
 On a terminal, `openmill config` (or `openmill config set` with no arguments) opens an editor that
 lists every key with its current value. Pick a key, change it, and pick another or choose `Done`.
@@ -244,27 +242,25 @@ built-in default, a global override, or a repo override. `openmill prompt set` a
 
 ## Runner command
 
-### `openmill runner [t3|rex]`
+### `openmill runner [rex]`
 
-Show or change where new jobs run by default. With no argument, it prints the global runner,
-agent, model, and effort. Repos with their own `runner` or `agent` keep them. Change those with
-`openmill config set runner <t3|rex> --repo <path>`.
+Show or change where new jobs run by default. With no argument, it prints the global runner, agent,
+model, and effort. Repos with their own `runner` or `agent` keep them. Change those with `openmill
+config set <key> <value> --repo <path>`.
 
 | Flag             | Description                                                                                     |
 | ---------------- | ----------------------------------------------------------------------------------------------- |
 | `--agent <name>` | Default agent: `claude`, `codex`, `pi`, `grok`, or `agy`. Only works with `openmill runner rex` |
 
-Switching runners removes the global `agent`, `model`, and `effort`, because they belonged to the
-old one. T3 Code needs nothing else. For Rex, pass `--agent` or pick an agent when asked. If you're
-already on Rex with an agent, it doesn't ask. Set an agent for T3 Code with
-`openmill config set agent`. The command checks the runner, and for Rex the agent and its version,
-before it saves anything:
+`openmill runner rex` asks for an agent if none is configured and you don't pass `--agent`. It
+checks Rex, the agent, and the agent's version before it saves anything:
 
-- In a terminal, a failed check lets you choose another or continue and install it later.
+- In a terminal, a failed check lets you try again, choose another agent, or continue and install it
+  later.
 - Without a terminal, a failed check exits with code 1 and saves nothing.
 
 The change applies to new jobs right away. Unfinished jobs stay on the runner they were added with,
-and the command says how many there are. See [Usage](./usage.md#choosing-a-runner).
+and the command says how many there are. See [Usage](./usage.md#choosing-an-agent).
 
 ## Skill command
 
@@ -304,14 +300,14 @@ Show whether the background server is running, its PID, version, and Unix socket
 
 ### `openmill server stop`
 
-Stop the background server cleanly. Running agents keep going in T3 Code or Rex, and openmill picks
-them back up when the server starts again.
+Stop the background server cleanly. Running agents keep going in Rex, and openmill picks them back
+up when the server starts again.
 
 ### `openmill install`
 
-Run the setup wizard to configure the runner, concurrency, workflow prompts, the optional [agent
-skill](#openmill-skill-action), and the macOS `Openmill.app` helper. It requires Node, `git`, and
-`gh`. If the runner or Rex agent isn't usable, the wizard asks what to do. With `--yes`, without a
+Run the setup wizard to configure the default agent, concurrency, workflow prompts, the optional
+[agent skill](#openmill-skill-action), and the macOS `Openmill.app` helper. It requires Node, `git`,
+and `gh`. If Rex or the agent isn't usable, the wizard asks what to do. With `--yes`, without a
 terminal, or when setup is already complete, it warns and finishes with exit code 0.
 
 | Flag            | Description                                              |
@@ -325,10 +321,9 @@ Check prerequisites and setup: Node version, `git`, the current repo's `origin` 
 `gh auth status`, the runner, `config.json`, `Openmill.app` on macOS, and whether the server is
 running. Prints the socket and log paths. Exits with code 1 if any check fails.
 
-The runner check covers the global runner, not per-repo overrides. If the server is running, it also
-covers any other runner that unfinished jobs still use. If Rex is the global runner, it checks the
-default agent and its version too. It warns if new jobs would be rejected because Rex has no agent,
-or a T3 Code agent has no model.
+The runner check covers Rex, the global default agent, and the agent's version, not per-repo
+overrides. It warns if no agent is configured. If the server is running, it also says how many
+unfinished jobs are still on T3 Code.
 
 ### `openmill update`
 

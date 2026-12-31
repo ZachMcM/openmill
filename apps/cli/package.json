@@ -6,8 +6,7 @@
     "agents",
     "automation",
     "claude",
-    "pull-requests",
-    "t3-code"
+    "pull-requests"
   ],
   "homepage": "https://github.com/ZachMcM/openmill#readme",
   "bugs": "https://github.com/ZachMcM/openmill/issues",

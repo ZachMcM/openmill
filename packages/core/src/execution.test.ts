@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
+import type { RunnerName } from "./config.ts";
 import { resolveExecution, type ExecutionOverrides, type ExecutionSettings } from "./execution.ts";
 
+// Only one runner can be selected today, but the rules cover more.
+const other = "other" as RunnerName;
 const base: ExecutionSettings = { runner: "rex", agent: "claude", model: "opus", effort: "high" };
 
 it.each<[string, ExecutionOverrides[], Partial<ExecutionSettings>]>([
@@ -8,8 +11,8 @@ it.each<[string, ExecutionOverrides[], Partial<ExecutionSettings>]>([
   ["treats undefined as left out", [{ agent: undefined, model: undefined }], {}],
   [
     "clears the rest when the runner changes",
-    [{ runner: "t3" }],
-    { runner: "t3", agent: null, model: null, effort: null },
+    [{ runner: other }],
+    { runner: other, agent: null, model: null, effort: null },
   ],
   [
     "clears the model and effort when the agent changes",
@@ -27,8 +30,8 @@ it.each<[string, ExecutionOverrides[], Partial<ExecutionSettings>]>([
   ],
   [
     "applies settings from the same layer after a reset",
-    [{ runner: "t3", agent: "claude", effort: "low" }],
-    { runner: "t3", model: null, effort: "low" },
+    [{ runner: other, agent: "claude", effort: "low" }],
+    { runner: other, model: null, effort: "low" },
   ],
   [
     "applies settings from the same layer after an agent change",
@@ -50,8 +53,8 @@ it.each<[string, ExecutionOverrides[], Partial<ExecutionSettings>]>([
 });
 
 it("treats setting an agent where there was none as a change", () => {
-  expect(resolveExecution({ runner: "t3", model: "opus" }, { agent: "claude" })).toEqual({
-    runner: "t3",
+  expect(resolveExecution({ runner: other, model: "opus" }, { agent: "claude" })).toEqual({
+    runner: other,
     agent: "claude",
     model: null,
     effort: null,

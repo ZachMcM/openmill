@@ -5,6 +5,7 @@ import {
   REQUEUEABLE_STATES,
   canTransition,
   filterJobs,
+  isRunner,
   resolveRepoConfig,
   treeParent,
   type CancelResult,
@@ -300,6 +301,13 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
     ctx.onSchedule();
 
     return "done";
+  }
+
+  if (!isRunner(current.runner)) {
+    throw new ApiError(
+      409,
+      `${job.id} ran in ${runnerLabel(ctx.runners, current)}, which openmill no longer starts jobs in; add its target again with --id ${job.id} --force to start over`,
+    );
   }
 
   const nextRun = run && run.kind !== "feature" ? resumeOf(run) : null;
