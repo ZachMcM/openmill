@@ -407,7 +407,7 @@ test("migrates v9 jobs and runs from provider to agent without losing what a res
     rexSessionId: "session-1",
     nextRun: { kind: "followup", startSha: "abc", resume: true },
   });
-  expect(getJob(db, 3)).toMatchObject({ agent: null, threadId: null });
+  expect(getJob(db, 3)).toMatchObject({ agent: null, threadId: null, inputRequest: null });
   expect(listDependencies(db)).toEqual([[2, 1]]);
   expect(listRuns(db, 1)).toMatchObject([
     { agent: "codex", model: "gpt-5", runnerRunId: "r-0", result: { status: "done" } },

@@ -13,6 +13,8 @@ export interface ThreadState {
   latestRunId: string | null;
   pendingRequestCount: number;
   pendingRequestReason?: string;
+  // Set while a sign-in request is too new to count as pending. The agent isn't working on a turn.
+  signingIn?: boolean;
   pendingBackgroundTasks: number;
   branch: string | null;
   worktreePath: string | null;

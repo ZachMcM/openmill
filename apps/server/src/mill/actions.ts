@@ -36,6 +36,7 @@ import { ApiError } from "../http/validate.ts";
 import { liveThread, runnerFor, runnerLabel } from "../runner/types.ts";
 import { gitRoot } from "../sys/git.ts";
 import { sessionRef, type MillDeps } from "./context.ts";
+import { settleInputRequest } from "./input-request.ts";
 import { endRun, findPr, sessionGone, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
 import { graphFor, saveReplacement } from "./session.ts";
@@ -176,6 +177,11 @@ export async function openJob(ctx: MillDeps, requested: Job, config: Config): Pr
 
     const run = latestRun(ctx.db, key);
 
+    // The turn that asked for a decision ended with the session that was replaced.
+    if (replacement.threadId) {
+      settleInputRequest(ctx, key);
+    }
+
     // Otherwise the status a reopened agent starts with would look like a new turn.
     if (run && replacement.threadId) {
       updateRun(ctx.db, run.id, { statusAt: new Date() });
@@ -258,6 +264,13 @@ async function interruptSession(ctx: MillDeps, job: Job, run: Run | undefined): 
 
 export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
   const { db } = ctx;
+
+  if (getJob(db, job.key)?.inputRequest) {
+    throw new ApiError(
+      409,
+      `${job.id} is waiting for your decision; reply in its ${runnerLabel(ctx.runners, job)} thread (openmill open ${job.id}), or run openmill ack ${job.id} if its PR needs no changes`,
+    );
+  }
 
   if ((await detectHandFinished(ctx, [job])).has(job.key)) {
     ctx.onSchedule();
@@ -360,7 +373,8 @@ function summary(
     id: job.id,
     repo: job.repoPath,
     state: job.state,
-    reason: job.blockedReason ?? runReason,
+    reason: job.inputRequest?.reason ?? job.blockedReason ?? runReason,
+    awaitingDecision: job.inputRequest !== null,
     runner: job.runner,
     threadId: job.threadId,
     threadLink: job.threadLink,

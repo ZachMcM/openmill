@@ -57,6 +57,14 @@ export interface RunResultRecord {
   midTurn?: boolean;
 }
 
+// A decision the agent asked a human for with openmill needs-input.
+export interface InputRequestRecord {
+  reason: string;
+  requestedAt: number;
+  // Whether the turn that asked has ended, so the next one can only be the user's reply.
+  settled: boolean;
+}
+
 export interface Job {
   key: number;
   id: string;
@@ -75,6 +83,8 @@ export interface Job {
   effort: string | null;
   state: string;
   blockedReason: string | null;
+  // Only set while the job is in needs_input.
+  inputRequest: InputRequestRecord | null;
   prUrl: string | null;
   prTitle: string | null;
   threadId: string | null;

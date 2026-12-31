@@ -154,4 +154,7 @@ export const migrations: readonly string[] = [
   ALTER TABLE jobs RENAME COLUMN provider TO agent;
   ALTER TABLE runs RENAME COLUMN provider TO agent;
   `,
+  `
+  ALTER TABLE jobs ADD COLUMN inputRequest text;
+  `,
 ];

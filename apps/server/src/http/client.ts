@@ -4,6 +4,7 @@ import type {
   AddBatchRequest,
   AddRequest,
   AdoptRequest,
+  InputRequest,
   JobListQuery,
   JobsEvent,
   PromptKind,
@@ -152,6 +153,8 @@ export function createClient(socketPath: string) {
       open: (id: string, repo?: string) => unwrap(api.jobs[":id"].open.$post(jobRequest(id, repo))),
       cancel: (id: string, repo?: string) =>
         unwrap(api.jobs[":id"].cancel.$post(jobRequest(id, repo))),
+      needsInput: (json: InputRequest) => unwrap(api.jobs["needs-input"].$post({ json })),
+      ack: (id: string, repo?: string) => unwrap(api.jobs[":id"].ack.$post(jobRequest(id, repo))),
       requeue: (id: string, repo?: string) =>
         unwrap(api.jobs[":id"].requeue.$post(jobRequest(id, repo))),
       prune: (json: PruneRequest) => unwrap(api.jobs.prune.$post({ json })),

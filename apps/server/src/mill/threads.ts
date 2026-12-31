@@ -6,23 +6,24 @@ import {
   updateRun,
   type Job,
   type NewJob,
-  type NewRun,
   type Run,
 } from "@openmill/db";
 import { runnerLabel, type ThreadState } from "../runner/types.ts";
-import { branchState, isAncestor, samePath } from "../sys/git.ts";
+import { branchState, samePath } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
 import {
   adoptBranchPr,
   finishRun,
   refreshAfterRun,
+  resumeRun,
   waitForInput,
+  wasDiscarded,
   type RefreshPr,
 } from "./finish-run.ts";
-import { agentRebasedOnto, completeFollowup } from "./followups.ts";
+import { completeFollowup } from "./followups.ts";
+import { applyInputRequest, settleInputRequest } from "./input-request.ts";
 import {
   endRun,
-  inEditTurn,
   inSession,
   isSessionOpenReason,
   notify,
@@ -118,6 +119,11 @@ export async function applyGoneSession(
 
       return;
     case "needs_input":
+      if (job.inputRequest) {
+        settleInputRequest(ctx, job.key);
+        break;
+      }
+
       if (isSessionOpenReason(job.blockedReason)) {
         leaveOpenSession(ctx, key);
 
@@ -234,26 +240,6 @@ async function onAwaitingPush(
   await onRunning(ctx, { ...job, state: "running" }, updated, thread, refreshPr);
 }
 
-// A clean branch with nothing left to push can also mean the user threw the run's commits away.
-async function wasDiscarded(job: Job, run: Run): Promise<boolean> {
-  if (!run.startSha) {
-    return false;
-  }
-
-  if (await isAncestor(job.worktreePath, "HEAD", run.startSha)) {
-    return true;
-  }
-
-  // The remote can move during the run, so a reset can also land on a commit past startSha.
-  const restack = run.restack ?? job.restack;
-
-  return (
-    run.kind === "restack" &&
-    restack !== null &&
-    (await agentRebasedOnto(job, restack, run.startSha)) === undefined
-  );
-}
-
 async function completeIfPushed(
   ctx: MillDeps,
   job: Job,
@@ -367,6 +353,12 @@ async function onNeedsInput(
   thread: ThreadState,
   refreshPr: RefreshPr,
 ): Promise<void> {
+  if (job.inputRequest) {
+    await applyInputRequest(ctx, job, run, thread, refreshPr);
+
+    return;
+  }
+
   if (isSessionOpenReason(job.blockedReason)) {
     if (!busy(thread) && thread.pendingRequestCount === 0) {
       if (run) {
@@ -393,13 +385,7 @@ async function onNeedsInput(
 
   if (busy(thread)) {
     if (run) {
-      const runnerRunId = thread.activeRunId ?? thread.latestRunId;
-
-      updateRun(ctx.db, run.id, {
-        ...statusFields(thread),
-        ...(!inEditTurn(job, run) ? { result: null } : {}),
-        ...(runnerRunId ? { runnerRunId } : {}),
-      });
+      resumeRun(ctx, job, run, thread);
     }
 
     transition(ctx, job.key, { from: ["needs_input"], to: "running" });
@@ -408,14 +394,7 @@ async function onNeedsInput(
   }
 
   if (run && answeredTurnEnded(run, thread) && thread.pendingBackgroundTasks === 0) {
-    const fields: Partial<NewRun> = {
-      ...statusFields(thread),
-      ...(!inEditTurn(job, run) ? { result: null } : {}),
-      runnerRunId: thread.latestRunId,
-    };
-    const updated: Run = { ...run, ...fields };
-
-    updateRun(ctx.db, run.id, fields);
+    const updated = resumeRun(ctx, job, run, thread);
 
     if (transition(ctx, job.key, { from: ["needs_input"], to: "running" })) {
       await finishRun(ctx, { ...job, state: "running" }, updated, thread, refreshPr);

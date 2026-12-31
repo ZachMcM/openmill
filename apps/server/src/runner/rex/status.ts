@@ -90,7 +90,12 @@ export function ownsStatus(status: unknown, pid: number): boolean {
 
 type Turn = Pick<
   ThreadState,
-  "status" | "statusUpdatedAt" | "pendingRequestCount" | "pendingRequestReason" | "error"
+  | "status"
+  | "statusUpdatedAt"
+  | "pendingRequestCount"
+  | "pendingRequestReason"
+  | "signingIn"
+  | "error"
 >;
 
 function readTurn(records: StatusRecord[], now: number): Turn {
@@ -103,6 +108,7 @@ function readTurn(records: StatusRecord[], now: number): Turn {
       status: "running",
       statusUpdatedAt: blocked.updated_at,
       pendingRequestCount: settling ? 0 : 1,
+      ...(settling ? { signingIn: true } : {}),
       ...(blocked.msg && !settling ? { pendingRequestReason: blocked.msg } : {}),
       error: null,
     };

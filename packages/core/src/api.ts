@@ -94,11 +94,28 @@ export interface AdoptResult {
   threadId: string | null;
 }
 
+export const inputRequestSchema = z.object({
+  // Any path inside the job's worktree.
+  path: z.string().min(1),
+  reason: z.string().trim().min(1, "must not be empty"),
+});
+
+export type InputRequest = z.infer<typeof inputRequestSchema>;
+
+export interface InputRequestResult {
+  id: string;
+  state: JobState;
+  reason: string;
+  prUrl: string | null;
+}
+
 export interface JobSummary {
   id: string;
   repo: string;
   state: string;
   reason: string | null;
+  // Whether the agent asked for a decision that nobody has answered or acknowledged yet.
+  awaitingDecision: boolean;
   runner: RecordedRunner;
   threadId: string | null;
   threadLink: string | null;

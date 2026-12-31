@@ -8,6 +8,7 @@ function job(id: string, parentId: string | null = null, repo = "/repos/app"): J
     repo,
     state: "queued",
     reason: null,
+    awaitingDecision: false,
     runner: "t3",
     threadId: null,
     threadLink: null,

@@ -275,7 +275,7 @@ export class ThreadWatcher {
 
       const now = Date.now();
       const idling = thread !== "gone" && justWentIdle(thread, now);
-      const seen = `${job.state} ${idling} ${JSON.stringify(thread)}`;
+      const seen = `${job.state} ${JSON.stringify(job.inputRequest)} ${idling} ${JSON.stringify(thread)}`;
 
       if (
         job.state === "running" ||

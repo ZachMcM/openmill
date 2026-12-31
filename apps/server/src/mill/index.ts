@@ -11,6 +11,8 @@ import {
   type AdoptRequest,
   type AdoptResult,
   type CancelResult,
+  type InputRequest,
+  type InputRequestResult,
   type JobDetail,
   type JobList,
   type JobListQuery,
@@ -46,6 +48,7 @@ import { adoptJob } from "./adopt.ts";
 import type { MillDeps } from "./context.ts";
 import type { RefreshPr } from "./finish-run.ts";
 import { createFollowupRunner, type FollowupRunner } from "./followups.ts";
+import { acknowledgeRequest, requestInput } from "./input-request.ts";
 import { createLaunchTracker } from "./launches.ts";
 import { fail } from "./lifecycle.ts";
 import { applyMergeable, applyPrEvents } from "./pr-events.ts";
@@ -172,6 +175,14 @@ export class Mill {
 
   cancel(job: Job): Promise<CancelResult> {
     return cancelJob(this.ctx, job);
+  }
+
+  requestInput(request: InputRequest): Promise<InputRequestResult> {
+    return requestInput(this.ctx, request);
+  }
+
+  acknowledge(job: Job): Promise<JobState> {
+    return acknowledgeRequest(this.ctx, job, (current) => this.watcher.refresh(current));
   }
 
   requeue(job: Job): Promise<JobState> {

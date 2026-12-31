@@ -1,4 +1,5 @@
 import {
+  FINISHED_STATES,
   SESSION_STATES,
   canTransition,
   notificationFor,
@@ -35,12 +36,15 @@ interface Transition {
   from?: readonly JobState[];
   to: JobState;
   fields?: Partial<NewJob>;
+  // Set only when a human answered or acknowledged the job's input request. Nothing else but a
+  // finished job can end the wait.
+  resolvesRequest?: boolean;
 }
 
 export function transition(
   ctx: MillDeps,
   key: number,
-  { from, to, fields = {} }: Transition,
+  { from, to, fields = {}, resolvesRequest = false }: Transition,
 ): Job | undefined {
   const job = getJob(ctx.db, key);
   const state = job?.state as JobState | undefined;
@@ -49,7 +53,11 @@ export function transition(
     return undefined;
   }
 
-  updateJob(ctx.db, key, { ...fields, state: to });
+  if (job.inputRequest && !resolvesRequest && !FINISHED_STATES.includes(to)) {
+    return undefined;
+  }
+
+  updateJob(ctx.db, key, { inputRequest: null, ...fields, state: to });
   ctx.onChange();
 
   return job;
@@ -70,6 +78,14 @@ export function inEditTurn(job: Job, run: Run | undefined): boolean {
 }
 
 export function finish(ctx: MillDeps, key: number, prUrl: string): boolean {
+  // The PR is worth tracking right away, but the job isn't done until someone answers the agent.
+  if (getJob(ctx.db, key)?.inputRequest) {
+    updateJob(ctx.db, key, { prUrl });
+    ctx.onChange();
+
+    return true;
+  }
+
   const previous = transition(ctx, key, { to: "done", fields: { prUrl, blockedReason: null } });
 
   if (previous && previous.prUrl === null) {
@@ -82,7 +98,7 @@ export function finish(ctx: MillDeps, key: number, prUrl: string): boolean {
 export function fail(ctx: MillDeps, key: number, run: Run | undefined, reason: string): void {
   const job = getJob(ctx.db, key);
 
-  if (!job || !SESSION_STATES.includes(job.state as JobState)) {
+  if (!job || job.inputRequest || !SESSION_STATES.includes(job.state as JobState)) {
     return;
   }
 

@@ -2,6 +2,7 @@ import {
   addBatchRequestSchema,
   addRequestSchema,
   adoptRequestSchema,
+  inputRequestSchema,
   jobListQuerySchema,
   jobQuerySchema,
   pruneRequestSchema,
@@ -21,6 +22,9 @@ export function jobRoutes(mill: Mill) {
     )
     .post("/adopt", validate("json", adoptRequestSchema), async (c) =>
       c.json(await mill.adopt(c.req.valid("json"))),
+    )
+    .post("/needs-input", validate("json", inputRequestSchema), async (c) =>
+      c.json(await mill.requestInput(c.req.valid("json"))),
     )
     .post("/suggest-id", validate("json", suggestIdSchema), async (c) =>
       c.json({ id: await mill.suggestId(c.req.valid("json")) }),
@@ -45,6 +49,11 @@ export function jobRoutes(mill: Mill) {
       const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);
 
       return c.json(await mill.cancel(job));
+    })
+    .post("/:id/ack", validate("query", jobQuerySchema), async (c) => {
+      const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);
+
+      return c.json({ state: await mill.acknowledge(job) });
     })
     .post("/:id/requeue", validate("query", jobQuerySchema), async (c) => {
       const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);
