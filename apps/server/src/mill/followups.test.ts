@@ -54,6 +54,7 @@ function addStackedJob(id: string, base: string): Job {
     targetKind: "prompt",
     branchName: id,
     worktreePath,
+    runner: "rex",
     baseBranch: `origin/${base}`,
     prBaseBranch: base,
     prUrl: `https://github.com/org/repo/pull/${id}`,

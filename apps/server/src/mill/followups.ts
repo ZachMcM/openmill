@@ -84,7 +84,8 @@ export function createFollowupRunner(ctx: MillDeps, config: ConfigReader): Follo
 
         notifyReady(ctx, job);
 
-        if (preparing.has(job.key)) {
+        // A job whose runner is gone is history, so its branch and worktree stay as they are.
+        if (preparing.has(job.key) || !ctx.runners[job.runner]) {
           continue;
         }
 

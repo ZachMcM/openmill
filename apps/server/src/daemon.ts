@@ -10,7 +10,6 @@ import { createEventBus } from "./sys/events.ts";
 import { ghCli } from "./github/client.ts";
 import { Mill } from "./mill/index.ts";
 import { createRexRunner } from "./runner/rex/index.ts";
-import { createT3Runner } from "./runner/t3.ts";
 import type { Runners } from "./runner/types.ts";
 
 export interface ServerOptions {
@@ -40,7 +39,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     db = openDb(paths.db);
     config = await createConfigStore(paths.config, { onChange: () => mill.schedule() });
     runners = {
-      t3: createT3Runner(paths.worktreesDir),
       rex: createRexRunner(paths.rexSession, options.log, shutdown.signal),
     };
     mill = new Mill({

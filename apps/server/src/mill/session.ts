@@ -299,7 +299,6 @@ function buildPrompt(
   const push = run.gate !== "closed";
   const branch = job.branchName;
   const restack = run.restack ?? job.restack;
-  const { renameNote } = runnerFor(ctx.runners, job);
 
   if (run.kind === "followup" && run.trigger && job.prUrl) {
     return buildFollowupPrompt({
@@ -310,7 +309,6 @@ function buildPrompt(
       checks: run.trigger.checks,
       changesRequestedReviewId: run.trigger.changesRequestedReviewId,
       push,
-      renameNote,
       instructions: resolvePrompt(config, "followup", job.repoPath).text,
     });
   }
@@ -326,7 +324,7 @@ function buildPrompt(
   }
 
   if (job.interactive) {
-    return buildInteractivePrompt({ target, branch, prBaseBranch, renameNote });
+    return buildInteractivePrompt({ target, branch, prBaseBranch });
   }
 
   if (!target) {
@@ -337,7 +335,6 @@ function buildPrompt(
     target,
     branch,
     prBaseBranch,
-    renameNote,
     instructions: resolvePrompt(config, "feature", job.repoPath).text,
   });
 }

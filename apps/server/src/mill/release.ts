@@ -4,7 +4,7 @@ import type { ApiError } from "../http/validate.ts";
 import { errorDetail } from "../sys/exec.ts";
 import { findBranchWorktree, git, removalRisk, removeWorktree, withRepoLock } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
-import { closeSession, sessionRisk } from "./lifecycle.ts";
+import { closeSession } from "./lifecycle.ts";
 
 export interface Requeue {
   job: Job;
@@ -87,16 +87,6 @@ async function releaseBlocker(ctx: MillDeps, requeue: Requeue): Promise<string |
 
   if (!switchesRunner(requeue)) {
     return undefined;
-  }
-
-  const runner = ctx.runners[job.runner];
-
-  if (runner && !runner.close) {
-    const risk = await sessionRisk(ctx, job);
-
-    if (risk) {
-      return `${job.id} can't move to another runner because ${risk}; stop it in ${runner.displayName} first`;
-    }
   }
 
   return withRepoLock(job.repoPath, async () => (await branchHold(job)).reason);

@@ -19,9 +19,9 @@ function makeJob(overrides: Partial<JobSummary> = {}): JobSummary {
     repo: "/repos/app",
     state: "running",
     reason: null,
-    runner: "t3",
+    runner: "rex",
     threadId: "thr_1",
-    threadLink: "t3://thread/thr_1",
+    threadLink: null,
     prUrl: "https://github.com/org/app/pull/1",
     prTitle: null,
     dependsOn: [],
@@ -246,10 +246,13 @@ describe("unavailableReason", () => {
   it("reports missing thread or PR", () => {
     const queued = makeJob({ state: "queued", threadId: null, threadLink: null, prUrl: null });
 
-    expect(unavailableReason(queued, "open-thread")).toContain("no T3 Code thread");
+    expect(unavailableReason(queued, "open-thread")).toContain("no Rex thread");
     expect(unavailableReason(queued, "open-pr")).toContain("no PR");
     expect(
-      unavailableReason(makeJob({ threadId: null, threadLink: "t3://x" }), "open-thread"),
+      unavailableReason(
+        makeJob({ threadId: null, threadLink: "https://example.com/thread" }),
+        "open-thread",
+      ),
     ).toBeNull();
   });
 
@@ -259,7 +262,7 @@ describe("unavailableReason", () => {
       unavailableReason(makeJob({ state: "needs_input", prUrl: "https://gh/1" }), "requeue"),
     ).toBeNull();
     expect(unavailableReason(makeJob({ state: "needs_input", prUrl: null }), "requeue")).toContain(
-      "open its T3 Code thread",
+      "open its Rex thread",
     );
     expect(unavailableReason(makeJob({ state: "running" }), "requeue")).toContain(
       "can't be requeued",

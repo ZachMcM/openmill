@@ -289,6 +289,7 @@ describe("addBatch", () => {
       targetRef: "already running",
       branchName: "openmill/running-1",
       worktreePath: "/tmp/wt-running-1",
+      runner: "rex",
       state: "running",
       threadId: "t-1",
     });
@@ -306,6 +307,7 @@ describe("addBatch", () => {
       targetRef: "also running",
       branchName: "openmill/running-2",
       worktreePath: "/tmp/wt-running-2",
+      runner: "rex",
       state: "running",
       threadId: "t-2",
     });

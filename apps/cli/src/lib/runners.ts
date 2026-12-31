@@ -5,8 +5,6 @@ import {
   supportedAgentVersion,
   unsupportedAgent,
   type AgentName,
-  type JobSummary,
-  type RecordedRunner,
   type RunnerName,
 } from "@openmill/core";
 import { requireRex } from "@openmill/server";
@@ -146,18 +144,4 @@ export function todoReminder(...picks: Array<Picked<unknown> | undefined>): stri
   return todos.length > 0
     ? `Before you add jobs, ${todos.join(" and ")}. Run ${pc.bold("openmill doctor")} to check.`
     : undefined;
-}
-
-export function countByRunner(jobs: readonly JobSummary[]): Map<RecordedRunner, number> {
-  const counts = new Map<RecordedRunner, number>();
-
-  for (const { runner } of jobs) {
-    counts.set(runner, (counts.get(runner) ?? 0) + 1);
-  }
-
-  return counts;
-}
-
-export function unfinishedOn(runner: RecordedRunner, count: number): string {
-  return `${count} unfinished ${count === 1 ? "job" : "jobs"} on ${RUNNER_LABELS[runner]}`;
 }

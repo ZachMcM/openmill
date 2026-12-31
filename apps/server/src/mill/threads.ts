@@ -21,10 +21,10 @@ import {
 } from "./finish-run.ts";
 import { agentRebasedOnto, completeFollowup } from "./followups.ts";
 import {
+  SESSION_OPEN_REASON,
   endRun,
   inEditTurn,
   inSession,
-  isSessionOpenReason,
   notify,
   threadBusy,
   transition,
@@ -118,7 +118,7 @@ export async function applyGoneSession(
 
       return;
     case "needs_input":
-      if (isSessionOpenReason(job.blockedReason)) {
+      if (job.blockedReason === SESSION_OPEN_REASON) {
         leaveOpenSession(ctx, key);
 
         return;
@@ -367,7 +367,7 @@ async function onNeedsInput(
   thread: ThreadState,
   refreshPr: RefreshPr,
 ): Promise<void> {
-  if (isSessionOpenReason(job.blockedReason)) {
+  if (job.blockedReason === SESSION_OPEN_REASON) {
     if (!busy(thread) && thread.pendingRequestCount === 0) {
       if (run) {
         updateRun(ctx.db, run.id, statusFields(thread));

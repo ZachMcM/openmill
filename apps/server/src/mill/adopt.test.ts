@@ -355,6 +355,7 @@ describe("adoptJob", () => {
       targetRef: "parent",
       branchName: "openmill/parent",
       worktreePath: join(repo, "..", "wt-parent"),
+      runner: "rex",
       state: "done",
       prUrl: "https://github.com/org/repo/pull/19",
       prBaseBranch: "main",

@@ -29,23 +29,6 @@ If it finds one, the job keeps running in it. Otherwise the job fails, and you c
 When concurrency slots are limited, queued follow-ups and restacks start ahead of new feature jobs,
 though a repo with two or more free slots keeps one for a new job that's ready to start.
 
-### T3 Code
-
-New jobs can't use T3 Code. This is how openmill still follows the ones added by earlier versions.
-It launched a T3 Code thread, which created the worktree:
-
-```sh
-t3 thread start --json ...
-```
-
-A poller runs `t3 thread list --project <path> --json` every 2.5 seconds to watch thread status, or
-every 15 seconds when all of a repo's jobs are `done`.
-
-A thread is named after the job ID, or `#<number> <title>` if the job already has a PR. The `t3` CLI
-can't rename a thread, so the prompt asks the agent to do it with T3 Code's `t3_thread_update` tool
-right after it opens the PR. Follow-up prompts ask again. The name can go stale if the PR's title
-changes between turns.
-
 ### Rex
 
 For `add` and `adopt`, the CLI sends the calling pane's `REX_BLOCK` to the background server.
@@ -223,6 +206,5 @@ openmill -i <icon>`. See [Installation](./installation.md) for setup details.
   queued again.
 - If closing a tab fails partway through `openmill add --batch --force`, the tabs already closed stay
   closed and openmill doesn't re-queue any of the jobs.
-- openmill can't interrupt the turn of an old T3 Code job. Stop it in T3 Code.
 
 See [Usage](./usage.md), [CLI reference](./cli.md), and [Configuration](./configuration.md).

@@ -151,9 +151,6 @@ export interface JobDetail extends JobSummary {
 
 export interface CancelResult {
   state: JobState;
-  runner: RecordedRunner;
-  threadId: string | null;
-  threadLink: string | null;
   stillRunning: boolean;
   interrupted: boolean;
 }

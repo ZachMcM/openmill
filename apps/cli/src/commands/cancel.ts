@@ -2,7 +2,7 @@ import * as p from "@clack/prompts";
 import { Command } from "commander";
 import pc from "picocolors";
 import { resolveJob } from "../lib/job-picker.ts";
-import { CANCEL_WARNINGS, cancelNote } from "../lib/jobs.ts";
+import { CANCEL_WARNING, cancelNote } from "../lib/jobs.ts";
 import { answer, state } from "../lib/ui.ts";
 
 export function cancelCommand(): Command {
@@ -21,7 +21,7 @@ export function cancelCommand(): Command {
       if (job.state === "running") {
         const ok = answer(
           await p.confirm({
-            message: `${job.id} is running. ${CANCEL_WARNINGS[job.runner]} Cancel it?`,
+            message: `${job.id} is running. ${CANCEL_WARNING} Cancel it?`,
             initialValue: false,
           }),
         );

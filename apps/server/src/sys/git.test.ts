@@ -4,12 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  branchExists,
   fetchBranch,
   findBranchWorktree,
   openNewBranch,
   openPublishedBranch,
-  prepareBranchForNewThread,
   removalRisk,
   restoreWorktree,
 } from "./git.ts";
@@ -111,36 +109,6 @@ describe("removalRisk", () => {
 
     expect(head).toBe(tip);
     expect(run(remoteWt, "rev-parse", "HEAD")).toBe(tip);
-  });
-
-  it("prepares a clean local branch or openmill-owned worktree for a new T3 thread", async () => {
-    const ownedDir = join(root, "openmill-worktrees");
-    const ownedWt = join(ownedDir, "job");
-    const adoptedBranch = "feat/clean";
-
-    run(repo, "worktree", "add", "-q", "-b", adoptedBranch, ownedWt, "main");
-    commit(ownedWt, "published");
-    run(ownedWt, "push", "-q", "origin", adoptedBranch);
-
-    await prepareBranchForNewThread(repo, adoptedBranch, ownedDir);
-    expect(existsSync(ownedWt)).toBe(false);
-    expect(await branchExists(repo, adoptedBranch)).toBe(false);
-
-    // Refuses to touch a worktree outside openmill's worktrees directory.
-    run(worktree, "push", "-q", "origin", branch);
-    await expect(prepareBranchForNewThread(repo, branch, ownedDir)).rejects.toThrow(
-      /checked out at/,
-    );
-
-    // Refuses to drop a local branch with unpushed commits.
-    run(repo, "checkout", "-q", "-b", "feat/unpushed");
-    commit(repo, "local-only");
-    run(repo, "checkout", "-q", "main");
-    run(repo, "push", "-q", "origin", "main:refs/heads/feat/unpushed");
-
-    await expect(prepareBranchForNewThread(repo, "feat/unpushed", ownedDir)).rejects.toThrow(
-      /1 local commits not on origin/,
-    );
   });
 
   it("catches a published branch up with origin without losing local work", async () => {

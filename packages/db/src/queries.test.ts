@@ -34,6 +34,7 @@ function addJob(id: string, overrides: Partial<Parameters<typeof insertJob>[1]> 
     targetRef: `${id}.md`,
     branchName: `openmill/${id}`,
     worktreePath: `/worktrees/${id}`,
+    runner: "rex",
     ...overrides,
   });
 }

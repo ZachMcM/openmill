@@ -32,7 +32,6 @@ import type { MillDeps } from "./context.ts";
 import { Mill } from "./index.ts";
 import { SESSION_OPEN_REASON, removeWorktreeIfSafe } from "./lifecycle.ts";
 import { applyPrEvents } from "./pr-events.ts";
-import { recoverLaunch } from "./recover.ts";
 import { launch } from "./session.ts";
 import { makeMillDeps, makeRunner } from "./test-helpers.ts";
 import { applyGoneSession, applyThread } from "./threads.ts";
@@ -493,31 +492,10 @@ describe("add --force", () => {
     expect(getJob(db, job.key)).toMatchObject({ state: "running", threadId: "block-1" });
   });
 
-  it("doesn't re-queue a T3 Code job while its launch is being recovered", async () => {
-    const job = addStarted({ runner: "t3", threadId: null });
-    const lookup = Promise.withResolvers<undefined>();
-    const ctx = makeDeps({
-      t3: makeRunner({ findSession: () => lookup.promise }),
-      rex: makeRunner(),
-    });
-
-    recoverLaunch(ctx, job, () => {});
-    await expect(addJob(ctx, forced(), CONFIG)).rejects.toThrow(/still starting/);
-
-    lookup.resolve(undefined);
-    await ctx.launches.drain();
-    await addJob(ctx, forced(), CONFIG);
-    expect(getJob(db, job.key)?.state).toBe("queued");
-  });
-
-  it("moves a T3 Code job to openmill's worktree once its session is idle and its branch is safe", async () => {
+  it("moves a T3 Code job to Rex once its branch is safe to free", async () => {
     const job = addStarted({ runner: "t3", state: "failed" });
-    let thread = makeThread({ status: "running" });
-    const ctx = makeDeps({ t3: makeRunner({ show: async () => thread }), rex: makeRunner() });
+    const ctx = makeDeps({ rex: makeRunner() });
 
-    await expect(addJob(ctx, forced(), CONFIG)).rejects.toThrow(/stop it in Test runner first/);
-
-    thread = makeThread();
     writeFileSync(join(worktree, "file.txt"), "unsaved\n");
     await expect(addJob(ctx, forced(), CONFIG)).rejects.toThrow(worktree);
     expect(getJob(db, job.key)).toMatchObject({ runner: "t3", state: "failed" });
@@ -540,7 +518,7 @@ describe("add --force", () => {
     git(repo, "worktree", "move", worktree, elsewhere);
     addStarted({ runner: "t3", state: "failed" });
 
-    const ctx = makeDeps({ t3: makeRunner(), rex: makeRunner() });
+    const ctx = makeDeps({ rex: makeRunner() });
 
     await expect(addJob(ctx, forced(), CONFIG)).rejects.toThrow(elsewhere);
     expect(existsSync(elsewhere)).toBe(true);

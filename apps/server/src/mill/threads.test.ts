@@ -52,7 +52,7 @@ function makeThread(overrides: Partial<ThreadState> = {}): ThreadState {
   return {
     threadId: "t-1",
     title: "job-1",
-    link: "https://app.t3.codes/threads/p/t-1",
+    link: "https://example.com/threads/t-1",
     status: "failed",
     activeRunId: null,
     latestRunId: "run:1",
@@ -77,6 +77,7 @@ function addFailedJob(
     targetRef: "fix the bug",
     branchName: "openmill/job-1",
     worktreePath: "/worktrees/job-1",
+    runner: "rex",
     state: "failed",
     threadId: "t-1",
     prUrl: null,
@@ -105,6 +106,7 @@ describe("failed thread recovery", () => {
       targetRef: "fix",
       branchName: "openmill/job-2",
       worktreePath: "/worktrees/job-2",
+      runner: "rex",
       state: "failed",
       threadId: null,
     });
@@ -211,7 +213,7 @@ describe("failed thread recovery", () => {
   });
 
   it("does not treat a prior idle turn as newer when the failed run has no runnerRunId", async () => {
-    const job = addFailedJob(null, "t3 thread send failed");
+    const job = addFailedJob(null, "rex send failed");
     const ctx = makeDeps();
 
     await applyThread(
@@ -224,7 +226,7 @@ describe("failed thread recovery", () => {
     expect(listRuns(db, job.key)).toHaveLength(1);
     expect(latestRun(db, job.key)?.result).toEqual({
       status: "failed",
-      reason: "t3 thread send failed",
+      reason: "rex send failed",
     });
   });
 });
@@ -237,6 +239,7 @@ function addSessionJob(state: "running" | "needs_input") {
     targetRef: "fix the bug",
     branchName: "openmill/job-1",
     worktreePath: "/worktrees/job-1",
+    runner: "rex",
     state,
     interactive: true,
     threadId: "t-1",
@@ -259,13 +262,10 @@ function addSessionJob(state: "running" | "needs_input") {
 const idleThread = makeThread({ status: "completed", error: null });
 
 describe("session left open by a user", () => {
-  it.each([
-    SESSION_OPEN_REASON,
-    "someone is still using the job's T3 Code thread; follow-ups start when it settles",
-  ])("returns the job to done once the thread settles: %s", async (blockedReason) => {
+  it("returns the job to done once the thread settles", async () => {
     const job = addSessionJob("needs_input");
 
-    updateJob(db, job.key, { prUrl: PR_URL, blockedReason });
+    updateJob(db, job.key, { prUrl: PR_URL, blockedReason: SESSION_OPEN_REASON });
     await applyThread(makeDeps(), job.key, idleThread);
 
     expect(getJob(db, job.key)).toMatchObject({ state: "done", blockedReason: null });
@@ -384,6 +384,7 @@ function addAwaitingPushJob(worktreePath: string, startSha: string) {
     targetRef: "fix the bug",
     branchName: "openmill/job-1",
     worktreePath,
+    runner: "rex",
     state: "awaiting_push",
     threadId: "t-1",
     prUrl: PR_URL,
@@ -639,7 +640,7 @@ describe("awaiting_push", () => {
     expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null });
   });
 
-  it("completes the follow-up when the branch is pushed from T3 Code and the thread settles", async () => {
+  it("completes the follow-up when the branch is pushed by hand and the thread settles", async () => {
     const { worktreePath, startSha } = createRepoWithUnpushedCommit();
     const job = addAwaitingPushJob(worktreePath, startSha);
 

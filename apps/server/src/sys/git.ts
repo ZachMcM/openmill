@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { BranchState } from "@openmill/core";
 import { exec } from "./exec.ts";
 
@@ -346,57 +346,6 @@ export async function gitDirs(worktree: string): Promise<{ gitDir: string; gitCo
   ).split("\n");
 
   return { gitDir, gitCommonDir };
-}
-
-function isInsideDir(parent: string, child: string): boolean {
-  const rel = relative(canonicalPath(parent), canonicalPath(child));
-
-  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-}
-
-// Clears an openmill-owned temporary worktree or clean local ref so the runner can check out the branch.
-export async function prepareBranchForNewThread(
-  repo: string,
-  branch: string,
-  worktreesDir: string,
-): Promise<void> {
-  await fetchOriginHead(repo, branch);
-
-  const checkedOut = await findBranchWorktree(repo, branch);
-
-  if (checkedOut) {
-    if (!isInsideDir(worktreesDir, checkedOut)) {
-      throw new Error(
-        `${branch} is checked out at ${checkedOut}; switch branches there so openmill can open a worktree for it`,
-      );
-    }
-
-    const risk = await removalRisk(repo, checkedOut, branch, undefined);
-
-    if (risk) {
-      throw new Error(risk);
-    }
-
-    await removeWorktree(repo, checkedOut, branch);
-
-    return;
-  }
-
-  if (await branchExists(repo, branch)) {
-    const count = await git(repo, [
-      "rev-list",
-      "--count",
-      `refs/heads/${branch}`,
-      "--not",
-      "--remotes=origin",
-    ]);
-
-    if (count !== "0") {
-      throw new Error(`${branch} has ${count} local commits not on origin`);
-    }
-
-    await exec("git", ["branch", "-D", branch], repo);
-  }
 }
 
 export async function fastForward(

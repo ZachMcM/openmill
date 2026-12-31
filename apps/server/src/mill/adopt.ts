@@ -416,7 +416,7 @@ async function findMatchingThread(
       (thread.branch === branch || (prUrl !== null && thread.linkedPullRequestUrl === prUrl)),
   );
 
-  // T3 Code lists threads without their branch, and a thread can link another branch's PR.
+  // A listing can leave out the branch, and a thread can link another branch's PR.
   for (const candidate of candidates) {
     const shown = await runner
       .show(candidate.threadId)

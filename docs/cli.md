@@ -259,8 +259,8 @@ checks Rex, the agent, and the agent's version before it saves anything:
   later.
 - Without a terminal, a failed check exits with code 1 and saves nothing.
 
-The change applies to new jobs right away. Unfinished jobs stay on the runner they were added with,
-and the command says how many there are. See [Usage](./usage.md#choosing-an-agent).
+The change applies to new jobs right away. Unfinished jobs stay on the runner they were added with.
+See [Usage](./usage.md#choosing-an-agent).
 
 ## Skill command
 
@@ -322,8 +322,7 @@ Check prerequisites and setup: Node version, `git`, the current repo's `origin` 
 running. Prints the socket and log paths. Exits with code 1 if any check fails.
 
 The runner check covers Rex, the global default agent, and the agent's version, not per-repo
-overrides. It warns if no agent is configured. If the server is running, it also says how many
-unfinished jobs are still on T3 Code.
+overrides. It warns if no agent is configured.
 
 ### `openmill update`
 
