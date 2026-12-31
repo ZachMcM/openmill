@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { BranchState } from "@openmill/core";
 import { exec } from "./exec.ts";
@@ -110,6 +110,27 @@ export async function currentBranch(dir: string): Promise<string | undefined> {
   } catch {
     return undefined;
   }
+}
+
+// HEAD is detached during a rebase, so git keeps the name of the branch being rebased in its git dir.
+export async function checkedOutBranch(worktree: string): Promise<string | undefined> {
+  const branch = await currentBranch(worktree);
+
+  if (branch) {
+    return branch;
+  }
+
+  const { gitDir } = await gitDirs(worktree);
+
+  for (const state of ["rebase-merge", "rebase-apply"]) {
+    const head = await readFile(join(gitDir, state, "head-name"), "utf8").catch(() => undefined);
+
+    if (head) {
+      return head.trim().replace(/^refs\/heads\//, "");
+    }
+  }
+
+  return undefined;
 }
 
 export async function remoteOriginUrl(repo: string): Promise<string | undefined> {

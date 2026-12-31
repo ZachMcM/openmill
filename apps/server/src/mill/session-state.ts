@@ -19,8 +19,11 @@ import {
   type RefreshPr,
 } from "./finish-run.ts";
 import { agentRebasedOnto, completeFollowup } from "./followups.ts";
+import { dropStaleQuestion } from "./input-request.ts";
 import {
-  SESSION_OPEN_REASON,
+  answeredFields,
+  awaitsAnswer,
+  awaitsOpenSession,
   endRun,
   inEditTurn,
   inSession,
@@ -69,18 +72,17 @@ export async function applySession(
 
       return;
     case "done":
-      if (job.prUrl && busy(session)) {
-        if (run && !run.endedAt) {
-          endRun(ctx, run, run.result ?? { status: "done" });
-        }
-
-        if (run) {
-          updateRun(ctx.db, run.id, statusFields(session));
-        }
-
-        transition(ctx, key, { from: ["done"], to: "running", fields: { blockedReason: null } });
-      }
+      await onDone(ctx, job, run, session, refreshPr);
   }
+}
+
+// Whether a done job's agent asked a question in a turn that ended before openmill saw it working.
+function askedUnseen(job: Job, run: Run | undefined, session: SessionState): boolean {
+  return (
+    job.pendingInputReason !== null &&
+    !hasOpenWork(session) &&
+    (run === undefined || hasNewerTurn(run, session))
+  );
 }
 
 export async function applyGoneSession(
@@ -97,6 +99,22 @@ export async function applyGoneSession(
 
   const run = latestRun(ctx.db, key);
 
+  // The agent asked a question, and its session closed before openmill saw the turn.
+  if (
+    job.pendingInputReason !== null &&
+    !awaitsAnswer(job) &&
+    transition(ctx, key, {
+      from: ["needs_input", "awaiting_push", "done", "failed"],
+      to: "running",
+    })
+  ) {
+    const asking = job.state === "failed" ? resumeFailedRun(ctx, job, run) : run;
+
+    await finishRun(ctx, { ...job, state: "running" }, asking, "gone", refreshPr);
+
+    return;
+  }
+
   switch (job.state) {
     case "running":
       await finishRun(ctx, job, run, "gone", refreshPr);
@@ -109,7 +127,7 @@ export async function applyGoneSession(
 
       return;
     case "needs_input":
-      if (job.blockedReason === SESSION_OPEN_REASON) {
+      if (awaitsOpenSession(job)) {
         leaveOpenSession(ctx, key);
 
         return;
@@ -186,6 +204,10 @@ async function onAwaitingPush(
     }
 
     if (!hasNewerTurn(run, session)) {
+      if (job.pendingInputReason !== null && !(await dropStaleQuestion(ctx, job, run))) {
+        return;
+      }
+
       await completeIfPushed(ctx, job, run, refreshPr, session);
 
       return;
@@ -245,8 +267,11 @@ async function completeIfPushed(
 
   await refreshAfterRun(ctx, job, run, refreshPr);
 
+  const current = getJob(ctx.db, job.key);
+
   if (
-    getJob(ctx.db, job.key)?.state !== "awaiting_push" ||
+    current?.state !== "awaiting_push" ||
+    current.pendingInputReason !== null ||
     latestRun(ctx.db, job.key)?.id !== run.id
   ) {
     return;
@@ -268,6 +293,33 @@ async function completeIfPushed(
 
   endRun(ctx, updated, { status: "done" });
   await completeFollowup(ctx, job.key, updated);
+}
+
+// A failed run is over, so its work goes on in a new one. A feature run whose PR is open has nothing
+// left to track, so the turn counts as an edit instead.
+function resumeFailedRun(
+  ctx: MillDeps,
+  job: Job,
+  run: Run | undefined,
+  session?: SessionState,
+): Run | undefined {
+  if (job.prUrl !== null && (run === undefined || run.kind === "feature")) {
+    return run && session ? syncRun(ctx.db, run, session) : run;
+  }
+
+  return insertRun(ctx.db, {
+    jobKey: job.key,
+    agent: run?.agent ?? job.agent ?? null,
+    model: run?.model ?? job.model ?? null,
+    effort: run?.effort ?? job.effort ?? null,
+    kind: run?.kind ?? "feature",
+    trigger: run?.trigger ?? null,
+    gate: run?.gate ?? null,
+    startSha: run?.startSha ?? null,
+    restack: run?.restack ?? null,
+    threadId: job.threadId,
+    ...(session ? statusFields(session) : {}),
+  });
 }
 
 async function onFailed(
@@ -295,30 +347,58 @@ async function onFailed(
     return;
   }
 
-  let resumed: Run | undefined;
-
-  if (job.prUrl !== null && (run === undefined || run.kind === "feature")) {
-    if (run) {
-      resumed = syncRun(ctx.db, run, session);
-    }
-  } else {
-    resumed = insertRun(ctx.db, {
-      jobKey: job.key,
-      agent: run?.agent ?? job.agent ?? null,
-      model: run?.model ?? job.model ?? null,
-      effort: run?.effort ?? job.effort ?? null,
-      kind: run?.kind ?? "feature",
-      trigger: run?.trigger ?? null,
-      gate: run?.gate ?? null,
-      startSha: run?.startSha ?? null,
-      restack: run?.restack ?? null,
-      threadId: job.threadId,
-      ...statusFields(session),
-    });
-  }
+  const resumed = resumeFailedRun(ctx, job, run, session);
 
   if (!hasOpenWork(session)) {
     await finishRun(ctx, { ...job, state: "running" }, resumed, session, refreshPr);
+  }
+}
+
+async function onDone(
+  ctx: MillDeps,
+  job: Job,
+  run: Run | undefined,
+  session: SessionState,
+  refreshPr: RefreshPr,
+): Promise<void> {
+  if (!job.prUrl) {
+    return;
+  }
+
+  if (!busy(session) && !askedUnseen(job, run, session)) {
+    if (job.pendingInputReason !== null && (await dropStaleQuestion(ctx, job, run))) {
+      ctx.onSchedule();
+    }
+
+    return;
+  }
+
+  if (run && !run.endedAt) {
+    endRun(ctx, run, run.result ?? { status: "done" });
+  }
+
+  if (run) {
+    updateRun(ctx.db, run.id, statusFields(session));
+  }
+
+  if (
+    !transition(ctx, job.key, {
+      from: ["done"],
+      to: "running",
+      fields: { blockedReason: null },
+    })
+  ) {
+    return;
+  }
+
+  if (!busy(session)) {
+    await finishRun(
+      ctx,
+      { ...job, state: "running" },
+      latestRun(ctx.db, job.key),
+      session,
+      refreshPr,
+    );
   }
 }
 
@@ -329,7 +409,7 @@ async function onNeedsInput(
   session: SessionState,
   refreshPr: RefreshPr,
 ): Promise<void> {
-  if (job.blockedReason === SESSION_OPEN_REASON) {
+  if (awaitsOpenSession(job)) {
     if (!busy(session) && session.pendingRequestCount === 0) {
       if (run) {
         updateRun(ctx.db, run.id, statusFields(session));
@@ -361,12 +441,19 @@ async function onNeedsInput(
       });
     }
 
-    transition(ctx, job.key, { from: ["needs_input"], to: "running" });
+    transition(ctx, job.key, {
+      from: ["needs_input"],
+      to: "running",
+      fields: answeredFields(job),
+    });
 
     return;
   }
 
-  if (run && hasNewerTurn(run, session) && session.pendingBackgroundTasks === 0) {
+  // An agent that was only restored also reports idle, which must not count as an answer.
+  const onlyIdle = awaitsAnswer(job) && session.status === "idle";
+
+  if (run && !onlyIdle && hasNewerTurn(run, session) && session.pendingBackgroundTasks === 0) {
     const fields: Partial<NewRun> = {
       ...statusFields(session),
       ...(!inEditTurn(job, run) ? { result: null } : {}),
@@ -375,7 +462,13 @@ async function onNeedsInput(
 
     updateRun(ctx.db, run.id, fields);
 
-    if (transition(ctx, job.key, { from: ["needs_input"], to: "running" })) {
+    if (
+      transition(ctx, job.key, {
+        from: ["needs_input"],
+        to: "running",
+        fields: answeredFields(job),
+      })
+    ) {
       await finishRun(ctx, { ...job, state: "running" }, updated, session, refreshPr);
     }
 

@@ -4,6 +4,7 @@ import {
   adoptRequestSchema,
   jobListQuerySchema,
   jobQuerySchema,
+  needsInputRequestSchema,
   pruneRequestSchema,
   suggestIdSchema,
 } from "@openmill/core";
@@ -24,6 +25,9 @@ export function jobRoutes(mill: Mill) {
     )
     .post("/suggest-id", validate("json", suggestIdSchema), async (c) =>
       c.json({ id: await mill.suggestId(c.req.valid("json")) }),
+    )
+    .post("/needs-input", validate("json", needsInputRequestSchema), async (c) =>
+      c.json(await mill.requestInput(c.req.valid("json"))),
     )
     .post("/prune", validate("json", pruneRequestSchema), async (c) =>
       c.json(await mill.prune(c.req.valid("json"))),

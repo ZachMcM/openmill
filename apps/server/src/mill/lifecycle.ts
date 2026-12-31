@@ -1,4 +1,5 @@
 import {
+  FINISHED_STATES,
   RUNNER_LABELS,
   SESSION_STATES,
   canTransition,
@@ -43,7 +44,14 @@ export function transition(
     return undefined;
   }
 
-  updateJob(ctx.db, key, { ...fields, state: to });
+  // A question never carries over to a new run, or past the end of its own.
+  const dropsQuestion = state === "queued" || to === "failed" || FINISHED_STATES.includes(to);
+
+  updateJob(ctx.db, key, {
+    ...(dropsQuestion ? { pendingInputReason: null } : {}),
+    ...fields,
+    state: to,
+  });
   ctx.onChange();
 
   return job;
@@ -52,8 +60,31 @@ export function transition(
 export function inSession(job: Job): boolean {
   return (
     SESSION_STATES.includes(job.state as JobState) &&
-    !(job.state === "needs_input" && job.blockedReason !== null)
+    !(job.state === "needs_input" && job.blockedReason !== null && job.pendingInputReason === null)
   );
+}
+
+// Whether the user has been asked the agent's question. A question asked since then clears
+// blockedReason, so it isn't mistaken for the one being answered.
+export function awaitsAnswer(job: Job): boolean {
+  return (
+    job.state === "needs_input" && job.pendingInputReason !== null && job.blockedReason !== null
+  );
+}
+
+// Whether openmill stopped because the session was open. An agent's question can read the same.
+export function awaitsOpenSession(job: Job): boolean {
+  return job.blockedReason === SESSION_OPEN_REASON && job.pendingInputReason === null;
+}
+
+// The fields to set when a needs_input job moves on.
+export function answeredFields(job: Job): Partial<NewJob> {
+  return { blockedReason: null, ...(awaitsAnswer(job) ? { pendingInputReason: null } : {}) };
+}
+
+// Whether openmill can start its own work on the job.
+export function canStartWork(job: Job | undefined): boolean {
+  return job?.state === "done" && job.pendingInputReason === null;
 }
 
 export function inEditTurn(job: Job, run: Run | undefined): boolean {
@@ -97,6 +128,7 @@ export function fail(ctx: MillDeps, key: number, run: Run | undefined, reason: s
 
 export function needsInput(ctx: MillDeps, key: number, reason: string, exhausted = false): void {
   if (
+    canStartWork(getJob(ctx.db, key)) &&
     transition(ctx, key, { from: ["done"], to: "needs_input", fields: { blockedReason: reason } })
   ) {
     notify(ctx, key, "done", "needs_input", reason, exhausted);

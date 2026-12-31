@@ -41,6 +41,14 @@ export async function finishRun(
     return;
   }
 
+  if (askUser(ctx, job, run)) {
+    if (job.prUrl === null) {
+      await adoptBranchPr(ctx, job);
+    }
+
+    return;
+  }
+
   const stopShort = async (reason: string) => {
     if (session !== "gone") {
       waitForInput(ctx, job, run, reason);
@@ -140,12 +148,18 @@ function onSameSession(ctx: MillDeps, job: Job): boolean {
   return getJob(ctx.db, job.key)?.threadId === job.threadId;
 }
 
-function pauseForInput(ctx: MillDeps, job: Job, run: Run | undefined, reason: string): boolean {
+function pauseForInput(
+  ctx: MillDeps,
+  job: Job,
+  run: Run | undefined,
+  reason: string,
+  blockedReason: string | null = null,
+): boolean {
   if (
     !transition(ctx, job.key, {
       from: ["running"],
       to: "needs_input",
-      fields: { blockedReason: null },
+      fields: { blockedReason },
     })
   ) {
     return false;
@@ -158,10 +172,27 @@ function pauseForInput(ctx: MillDeps, job: Job, run: Run | undefined, reason: st
   return true;
 }
 
-export function waitForInput(ctx: MillDeps, job: Job, run: Run | undefined, reason: string): void {
-  if (pauseForInput(ctx, job, run, reason)) {
+export function waitForInput(
+  ctx: MillDeps,
+  job: Job,
+  run: Run | undefined,
+  reason: string,
+  blockedReason: string | null = null,
+): boolean {
+  const paused = pauseForInput(ctx, job, run, reason, blockedReason);
+
+  if (paused) {
     notify(ctx, job.key, "running", "needs_input", reason);
   }
+
+  return paused;
+}
+
+// Hands the user the question the agent recorded with needs-input, if there is one.
+function askUser(ctx: MillDeps, job: Job, run: Run | undefined): boolean {
+  const reason = getJob(ctx.db, job.key)?.pendingInputReason;
+
+  return !!reason && waitForInput(ctx, job, run, reason, reason);
 }
 
 async function readOutcome<T extends string>(

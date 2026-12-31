@@ -84,6 +84,27 @@ a desktop notification. openmill won't send it another turn on its own. Go to it
 openmill picks it up and moves the job to `done`. A `needs_input` job doesn't count against
 `concurrency`.
 
+### Questions from the agent
+
+An agent can open a draft PR and still need a decision from you. So that the PR doesn't move the job
+to `done` and hide the question, the agent explains it in the session, runs [`openmill needs-input
+"<reason>"`](./cli.md#openmill-needs-input-reason), and stops. The command only saves the reason.
+When the turn ends, the job moves to `needs_input` and you get a notification with the reason.
+
+While the job waits, openmill still finds and watches its PR, and jobs stacked on it can start.
+Follow-ups and restacks of the job itself wait. Reply in the session with `openmill open <id>`. The
+job goes back to `running`, and when that turn ends it finishes the usual way, including any push
+gate. If no reply is needed, `openmill requeue <id>` drops the question and moves a job with an open
+PR to `done`.
+
+The question is also dropped if the turn ends in an error, the PR merges or closes, or you cancel
+the job or replace it with `--force`.
+
+Before you install a version of openmill without `needs-input`, answer or requeue the jobs waiting
+on a question. Older versions don't resume those jobs when you reply. If one of them finishes such a
+job anyway, openmill drops the leftover question after you upgrade again, or asks it once more if
+the session has closed or restarted.
+
 ## PR watching
 
 Once a job has an open draft PR, the PR watcher tracks it through three layers:
@@ -190,6 +211,9 @@ openmill -i <icon>`. See [Installation](./installation.md) for setup details.
 - openmill's Rex runner has only been tested on macOS.
 - After Rex restarts, a `needs_input` job can switch to `running` and back, which can repeat its
   notification.
+- openmill counts any new work by the agent as your reply to its question, including work the agent
+  starts on its own. If openmill misses a reply entirely, such as while its server is stopped, and the
+  agent then only reports that it's idle, the job keeps waiting until the next reply.
 - After Rex restarts, a job whose agent didn't come back can take about a minute to fail.
 - If a resumed agent exits before it reports a status, openmill treats the conversation as lost. A
   follow-up then starts a new conversation with the original prompt, and `openmill open` returns an

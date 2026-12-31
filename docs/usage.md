@@ -279,6 +279,10 @@ the server restarts. In a terminal, move through jobs with `↑`/`↓` or `j`/`k
 `enter` to show the job's details, `o` to open the Rex tab, `p` to open the PR, `r` to requeue, `c`
 to cancel (with confirmation), or `q` to exit.
 
+When a job is in `needs_input`, its reason says what it's waiting for. Run `openmill open <id>` and
+reply in the session. An agent can ask a question even after it opens its PR, and the job waits for
+your answer. See [Questions from the agent](./how-it-works.md#questions-from-the-agent).
+
 `openmill prune` deletes finished jobs and removes the worktrees and branches of closed and
 cancelled jobs when nothing would be lost. See [CLI reference](cli.md#openmill-prune).
 
@@ -308,7 +312,8 @@ openmill ignores bot reviewers such as Copilot or CodeRabbit until you add their
 openmill splits every run prompt into two parts:
 
 1. A built-in context preamble with the target, target-specific read instructions for files and
-   tickets, branch and base branch details, and PR threads or failing checks on follow-ups.
+   tickets, branch and base branch details, how to ask you a question, and PR threads or failing
+   checks on follow-ups.
 2. Configurable workflow instructions for `feature` and `followup` runs.
 
 Inspect and edit instructions globally or per repo:

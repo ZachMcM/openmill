@@ -28,6 +28,14 @@ const ACTIVE_STATES: readonly JobState[] = ["running", "needs_input", "awaiting_
 // the user pushes.
 const RECHECKED_STATES: readonly JobState[] = ["running", "awaiting_push"];
 
+// A done job's leftover question holds up its follow-ups, so a failed try at clearing it is repeated.
+function isRechecked(job: Job): boolean {
+  return (
+    RECHECKED_STATES.includes(job.state as JobState) ||
+    (job.state === "done" && job.pendingInputReason !== null)
+  );
+}
+
 export type TrackedJob = Job & { threadId: string };
 
 export interface SessionWatcherOptions {
@@ -275,7 +283,7 @@ export class SessionWatcher {
       const idling = session !== "gone" && justWentIdle(session, now);
       const seen = `${job.state} ${idling} ${JSON.stringify(session)}`;
 
-      if (RECHECKED_STATES.includes(job.state as JobState) || this.seen.get(job.key) !== seen) {
+      if (isRechecked(job) || this.seen.get(job.key) !== seen) {
         this.seen.set(job.key, seen);
         await onSession(job, session).catch((error: unknown) => {
           failed = true;

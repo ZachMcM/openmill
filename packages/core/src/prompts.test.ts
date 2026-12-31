@@ -4,6 +4,7 @@ import {
   buildFeaturePrompt,
   buildFollowupPrompt,
   buildInteractivePrompt,
+  buildRestackPrompt,
 } from "./prompts.ts";
 
 const base = {
@@ -124,6 +125,27 @@ describe("PR context", () => {
       expect(prompt).toContain(
         "- PR base: `main`\n- Any PR you open must be a regular PR against that base. Don't add it to a native GitHub stack,",
       );
+    }
+  });
+});
+
+describe("asking the user", () => {
+  it("is explained once in every kind of run, even with custom instructions", () => {
+    const target = { kind: "prompt", text: "Add rate limiting" } as const;
+    const instructions = "Custom instructions.";
+    const followup = { ...base, prUrl: "https://pr", threads: [], checks: [], push: true };
+    const restack = { ...base, base: "main", cut: "abc", baseSha: null, push: true };
+
+    for (const prompt of [
+      buildFeaturePrompt({ ...base, target }),
+      buildFeaturePrompt({ ...base, target, instructions }),
+      buildFollowupPrompt(followup),
+      buildFollowupPrompt({ ...followup, instructions }),
+      buildRestackPrompt(restack),
+      buildInteractivePrompt(base),
+    ]) {
+      expect(prompt.split("`openmill needs-input ")).toHaveLength(2);
+      expect(prompt).toContain("just ask in a normal message");
     }
   });
 });

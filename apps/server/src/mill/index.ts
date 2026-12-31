@@ -15,6 +15,8 @@ import {
   type JobList,
   type JobListQuery,
   type JobState,
+  type NeedsInputRequest,
+  type NeedsInputResult,
   type OpenResult,
   type Paths,
   type PruneRequest,
@@ -46,6 +48,7 @@ import { adoptJob } from "./adopt.ts";
 import type { MillDeps } from "./context.ts";
 import type { RefreshPr } from "./finish-run.ts";
 import { createFollowupRunner, type FollowupRunner } from "./followups.ts";
+import { requestInput } from "./input-request.ts";
 import { createLaunchTracker } from "./launches.ts";
 import { fail } from "./lifecycle.ts";
 import { applyMergeable, applyPrEvents } from "./pr-events.ts";
@@ -145,6 +148,10 @@ export class Mill {
 
   adopt(request: AdoptRequest): Promise<AdoptResult> {
     return adoptJob(this.ctx, request, this.config.get());
+  }
+
+  requestInput(request: NeedsInputRequest): Promise<NeedsInputResult> {
+    return requestInput(this.ctx, request);
   }
 
   list(query: JobListQuery): Promise<JobList> {

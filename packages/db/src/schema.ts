@@ -74,6 +74,9 @@ export interface Job {
   effort: string | null;
   state: string;
   blockedReason: string | null;
+  // The question the agent asked with needs-input, from when it asks until it's answered.
+  // While a needs_input job waits for that answer, blockedReason holds it too.
+  pendingInputReason: string | null;
   prUrl: string | null;
   prTitle: string | null;
   threadId: string | null;

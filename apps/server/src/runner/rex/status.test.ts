@@ -131,7 +131,7 @@ describe("parseSession", () => {
     const shownAt = Date.parse("2026-12-26T20:32:33.000Z");
 
     expect(parseSession("block:1", signIn, 36136, shownAt + 1_000)).toMatchObject({
-      status: "running",
+      status: "idle",
       pendingRequestCount: 0,
     });
     expect(parseSession("block:1", signIn, 36136, shownAt + 5_000)).toMatchObject({

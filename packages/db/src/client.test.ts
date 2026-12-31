@@ -415,3 +415,35 @@ test("migrates v9 jobs and runs from provider to agent without losing what a res
     { agent: "my-claude", model: "anthropic/opus", runnerRunId: "r-1", endedAt: null },
   ]);
 });
+
+test("migrates v10 jobs without a pending question, and keeps one across a restart", () => {
+  const path = join(dir, "openmill.db");
+  const v10 = new DatabaseSync(path);
+
+  for (const migration of migrations.slice(0, 10)) {
+    v10.exec(migration);
+  }
+
+  v10.exec(`
+    PRAGMA user_version = 10;
+    INSERT INTO jobs (id, repoPath, branchName, worktreePath, runner, state, blockedReason)
+      VALUES ('auth', '/repo', 'openmill/auth', '/worktrees/auth', 'rex', 'needs_input', 'the PR conflicts with main');
+  `);
+  v10.close();
+
+  db = openDb(path);
+  expect(userVersion(db)).toBe(migrations.length);
+  expect(getJob(db, 1)).toMatchObject({
+    state: "needs_input",
+    blockedReason: "the PR conflicts with main",
+    pendingInputReason: null,
+  });
+
+  updateJob(db, 1, { pendingInputReason: "Which database?" });
+  db.close();
+  db = openDb(path);
+  expect(getJob(db, 1)?.pendingInputReason).toBe("Which database?");
+
+  updateJob(db, 1, { pendingInputReason: null });
+  expect(getJob(db, 1)?.pendingInputReason).toBeNull();
+});

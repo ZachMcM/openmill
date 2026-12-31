@@ -99,11 +99,21 @@ function readTurn(records: StatusRecord[], now: number): Turn {
   if (blocked) {
     const settling = blocked.kind === "auth" && now - blocked.updated_at.getTime() < AUTH_SETTLE_MS;
 
+    // Loading a saved sign-in isn't a turn, so it must not read as the user replying.
+    if (settling) {
+      return {
+        status: "idle",
+        statusUpdatedAt: blocked.updated_at,
+        pendingRequestCount: 0,
+        error: null,
+      };
+    }
+
     return {
       status: "running",
       statusUpdatedAt: blocked.updated_at,
-      pendingRequestCount: settling ? 0 : 1,
-      ...(blocked.msg && !settling ? { pendingRequestReason: blocked.msg } : {}),
+      pendingRequestCount: 1,
+      ...(blocked.msg ? { pendingRequestReason: blocked.msg } : {}),
       error: null,
     };
   }

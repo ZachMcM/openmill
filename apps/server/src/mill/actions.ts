@@ -27,6 +27,7 @@ import {
   listDependencies,
   listJobs,
   listRuns,
+  updateJob,
   updateRun,
   type Job,
   type NextRunRecord,
@@ -257,14 +258,18 @@ async function interruptSession(ctx: MillDeps, job: Job, run: Run | undefined): 
 export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
   const { db } = ctx;
 
-  if ((await detectHandFinished(ctx, [job])).has(job.key)) {
-    ctx.onSchedule();
-
-    return getJob(db, job.key)?.state as JobState;
-  }
-
+  const moved = (await detectHandFinished(ctx, [job])).has(job.key);
   const current = getJob(db, job.key);
   const state = current?.state as JobState | undefined;
+
+  // Finding the PR of a job that asked a question leaves it in needs_input.
+  if (moved && state && state !== "needs_input") {
+    updateJob(db, job.key, { pendingInputReason: null });
+    ctx.onSchedule();
+
+    return state;
+  }
+
   const run = latestRun(db, job.key);
 
   if (current && state === "awaiting_push") {
@@ -294,7 +299,7 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
     transition(ctx, job.key, {
       from: ["needs_input"],
       to: "done",
-      fields: { blockedReason: null },
+      fields: { blockedReason: null, pendingInputReason: null },
     });
     ctx.onSchedule();
 
@@ -313,7 +318,7 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
   transition(ctx, job.key, {
     from: ["failed"],
     to: "queued",
-    fields: { blockedReason: null, nextRun },
+    fields: { blockedReason: null, pendingInputReason: null, nextRun },
   });
   ctx.onSchedule();
 
