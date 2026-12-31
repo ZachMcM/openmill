@@ -27,7 +27,7 @@ describe("SKILL.md", () => {
   it("only references real commands", async () => {
     const code = (await readBundledSkill()).match(/```[\s\S]*?```|`[^`]+`/g) ?? [];
     const used = code.flatMap((block) =>
-      [...block.matchAll(/\bopenmill ([a-z]+)/g)].map((match) => match[1]),
+      [...block.matchAll(/\bopenmill ([a-z-]+)/g)].map((match) => match[1]),
     );
     const commands = createProgram().commands.map((command) => command.name());
 
