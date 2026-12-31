@@ -49,6 +49,7 @@ export function transition(
 
   updateJob(ctx.db, key, {
     ...(dropsQuestion ? { pendingInputReason: null } : {}),
+    waitReason: null,
     ...fields,
     state: to,
   });

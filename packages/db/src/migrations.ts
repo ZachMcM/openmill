@@ -157,4 +157,7 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE jobs ADD COLUMN pendingInputReason text;
   `,
+  `
+  ALTER TABLE jobs ADD COLUMN waitReason text;
+  `,
 ];
