@@ -93,6 +93,17 @@ export interface AdoptResult {
   dependsOn: string[];
 }
 
+export const needsInputRequestSchema = z.object({
+  cwd: z.string().min(1),
+  reason: z.string().trim().min(1, "must not be empty"),
+});
+
+export type NeedsInputRequest = z.infer<typeof needsInputRequestSchema>;
+
+export interface NeedsInputResult {
+  id: string;
+}
+
 export interface JobSummary {
   id: string;
   repo: string;

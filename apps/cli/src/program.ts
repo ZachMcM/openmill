@@ -7,6 +7,7 @@ import { configCommand } from "./commands/config/index.ts";
 import { doctorCommand } from "./commands/doctor.ts";
 import { installCommand } from "./commands/install.ts";
 import { lsCommand } from "./commands/ls.ts";
+import { needsInputCommand } from "./commands/needs-input.ts";
 import { openCommand } from "./commands/open.ts";
 import { promptCommand } from "./commands/prompt.ts";
 import { pruneCommand } from "./commands/prune.ts";
@@ -32,6 +33,7 @@ export function createProgram(): Command {
     .addCommand(openCommand())
     .addCommand(cancelCommand())
     .addCommand(requeueCommand())
+    .addCommand(needsInputCommand())
     .addCommand(pruneCommand())
     .addCommand(configCommand())
     .addCommand(promptCommand())

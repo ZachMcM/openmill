@@ -171,8 +171,25 @@ job is running. `openmill cancel <id>` doesn't.
 
 Requeue a `failed` job, or return a `needs_input` job with an open PR to `done`. It returns an error
 for an `awaiting_push` job. Push the branch yourself or ask the agent to push it, and openmill
-detects the push. A failed job from [T3 Code](./configuration.md#coming-from-t3-code) can't be
-requeued. See [Follow-ups and push gates](./how-it-works.md#follow-ups-and-push-gates).
+detects the push. Requeueing a job that is waiting for an answer drops its question. A failed job
+from [T3 Code](./configuration.md#coming-from-t3-code) can't be requeued. See [Follow-ups and push
+gates](./how-it-works.md#follow-ups-and-push-gates).
+
+### `openmill needs-input <reason>`
+
+For the agent working on a job, not for you. It records a decision the agent needs from you, and
+when the agent's turn ends, the job moves to `needs_input` with that reason instead of `done`.
+Every prompt openmill generates tells the agent about it.
+
+```sh
+openmill needs-input "Should sessions expire after 1 or 24 hours?"
+```
+
+It finds the job from the current directory, which can be anywhere in the job's worktree, and never
+prompts. Running it again in the same turn replaces the reason. It exits with code 1 and records
+nothing if the reason is blank, the directory isn't in the worktree of exactly one active job, or
+the job's agent isn't running a turn. See [Questions from the
+agent](./how-it-works.md#questions-from-the-agent).
 
 ### `openmill prune`
 

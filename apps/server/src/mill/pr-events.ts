@@ -43,7 +43,9 @@ export function applyPrEvents(
 
   const next = PR_STATE_EVENTS.find(([event]) => events.includes(event))?.[1];
 
-  if (next && transition(ctx, key, { to: next, fields: { nextRun: null } }) && next !== "done") {
+  const fields = { blockedReason: null, nextRun: null };
+
+  if (next && transition(ctx, key, { to: next, fields }) && next !== "done") {
     void prEnded(ctx, job, next, observation.headSha);
   }
 
@@ -76,7 +78,8 @@ export function conflictDecision(
   job: Job,
   mergeable: boolean | null,
 ): ConflictDecision {
-  if (!job.prBaseBranch) {
+  // The agent's question can read just like openmill's own conflict reason.
+  if (!job.prBaseBranch || job.pendingInputReason !== null) {
     return "none";
   }
 
@@ -128,7 +131,13 @@ export async function adoptPr(ctx: MillDeps, job: Job, pr: DiscoveredPr): Promis
       });
     }
 
-    if (!finish(ctx, job.key, pr.url)) {
+    const current = getJob(ctx.db, job.key);
+
+    // The PR is tracked from here on, but it doesn't answer the agent's question.
+    if (current?.state === "needs_input" && current.pendingInputReason !== null) {
+      updateJob(ctx.db, job.key, { prUrl: pr.url });
+      ctx.onChange();
+    } else if (!finish(ctx, job.key, pr.url)) {
       return false;
     }
 
@@ -193,7 +202,10 @@ export function markDependents(ctx: MillDeps, parent: Job, restack: RestackRecor
     });
 
     // The fast lane can report the conflict a parent merge causes before the watcher sees the merge.
-    if (job.blockedReason === conflictReason(parent.branchName)) {
+    if (
+      job.pendingInputReason === null &&
+      job.blockedReason === conflictReason(parent.branchName)
+    ) {
       transition(ctx, job.key, {
         from: ["needs_input"],
         to: "done",

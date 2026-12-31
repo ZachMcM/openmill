@@ -1,0 +1,406 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DEFAULT_CONFIG, conflictReason } from "@openmill/core";
+import {
+  getJob,
+  insertJob,
+  insertRun,
+  latestRun,
+  openDb,
+  updateJob,
+  type Db,
+  type Job,
+  type NewJob,
+  type NewRun,
+} from "@openmill/db";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { DiscoveredPr } from "../github/discover.ts";
+import type { NotificationPayload } from "../notifier/types.ts";
+import type { SessionLookup, SessionState } from "../runner/types.ts";
+import { cancelJob, detectHandFinished, requeueJob, showJob } from "./actions.ts";
+import type { MillDeps } from "./context.ts";
+import { createFollowupRunner } from "./followups.ts";
+import { requestInput } from "./input-request.ts";
+import { SESSION_OPEN_REASON } from "./lifecycle.ts";
+import { applyMergeable, applyPrEvents } from "./pr-events.ts";
+import { applyGoneSession, applySession } from "./session-state.ts";
+import { makeMillDeps, makeRunner } from "./test-helpers.ts";
+
+const PR_URL = "https://github.com/org/repo/pull/42";
+const OPEN_PR: DiscoveredPr = { url: PR_URL, title: "Add OAuth", state: "OPEN" };
+const BRANCH = "openmill/job-1";
+const QUESTION = "Should sessions expire after 1 or 24 hours?";
+
+// The status openmill last acted on, and the ones later turns report.
+const ACTED_AT = new Date(1_765_000_000_000);
+const TURN_AT = new Date(1_765_000_060_000);
+const REPLY_AT = new Date(1_765_000_120_000);
+const REPLY_DONE_AT = new Date(1_765_000_180_000);
+
+let db: Db;
+let dir: string;
+let repo: string;
+let worktree: string;
+let notified: NotificationPayload[];
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
+}
+
+function initRepo(path: string): void {
+  git(dir, "init", "-q", "-b", "main", path);
+  git(path, "config", "user.email", "test@example.com");
+  git(path, "config", "user.name", "Test");
+  git(path, "commit", "-q", "--allow-empty", "-m", "base");
+}
+
+beforeEach(() => {
+  db = openDb(":memory:");
+  notified = [];
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "openmill-input-request-")));
+  repo = join(dir, "repo");
+  worktree = join(dir, "worktree");
+
+  initRepo(repo);
+  git(dir, "init", "-q", "--bare", "origin.git");
+  git(repo, "remote", "add", "origin", join(dir, "origin.git"));
+  git(repo, "worktree", "add", "-q", worktree, "-b", BRANCH);
+  git(worktree, "push", "-q", "-u", "origin", BRANCH);
+});
+
+afterEach(() => {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function session(overrides: Partial<SessionState> = {}): SessionState {
+  return {
+    threadId: "t-1",
+    status: "done",
+    statusUpdatedAt: TURN_AT,
+    pendingRequestCount: 0,
+    pendingBackgroundTasks: 0,
+    error: null,
+    ...overrides,
+  };
+}
+
+const working = session({ status: "running" });
+
+function makeDeps(pr?: DiscoveredPr, live: SessionLookup = working): MillDeps {
+  return makeMillDeps({
+    db,
+    runners: { rex: makeRunner({ show: async () => live }) },
+    github: { findPr: async () => pr },
+    notifier: (payload) => notified.push(payload),
+  });
+}
+
+function addJob(job: Partial<NewJob> = {}, run: Partial<NewRun> = {}): Job {
+  const inserted = insertJob(db, {
+    id: "job-1",
+    repoPath: repo,
+    targetKind: "prompt",
+    targetRef: "add sessions",
+    branchName: BRANCH,
+    worktreePath: worktree,
+    runner: "rex",
+    state: "running",
+    threadId: "t-1",
+    ...job,
+  });
+
+  insertRun(db, { jobKey: inserted.key, statusAt: ACTED_AT, startedAt: ACTED_AT, ...run });
+
+  return inserted;
+}
+
+function ask(ctx: MillDeps, reason = QUESTION, cwd = worktree) {
+  return requestInput(ctx, { cwd, reason });
+}
+
+function events(): string[] {
+  return notified.map(({ event }) => event);
+}
+
+const doneJob = [
+  { state: "done", prUrl: PR_URL },
+  { endedAt: ACTED_AT, result: { status: "done" } },
+] as const;
+
+describe("finding the job", () => {
+  it("resolves subdirectories, and only records the latest reason", async () => {
+    const job = addJob();
+    const ctx = makeDeps();
+    const nested = join(worktree, "src", "deep");
+
+    mkdirSync(nested, { recursive: true });
+
+    expect(await ask(ctx, "first", nested)).toEqual({ id: "job-1" });
+    await ask(ctx);
+
+    expect(getJob(db, job.key)).toMatchObject({
+      state: "running",
+      blockedReason: null,
+      pendingInputReason: QUESTION,
+    });
+    expect(notified).toEqual([]);
+  });
+
+  it("rejects directories that aren't a job's worktree", async () => {
+    const ctx = makeDeps();
+    const nested = join(worktree, "vendor");
+
+    addJob();
+    initRepo(nested);
+
+    await expect(ask(ctx, QUESTION, repo)).rejects.toMatchObject({ status: 404 });
+    await expect(ask(ctx, QUESTION, nested)).rejects.toMatchObject({ status: 404 });
+    await expect(ask(ctx, QUESTION, dir)).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("rejects another clone at a removed worktree's path", async () => {
+    addJob();
+    git(repo, "worktree", "remove", "--force", worktree);
+    initRepo(worktree);
+
+    await expect(ask(makeDeps())).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("rejects a worktree shared by active jobs, but ignores finished ones", async () => {
+    const job = addJob();
+    const other = addJob({ id: "job-2" });
+
+    await expect(ask(makeDeps())).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining("job-1, job-2"),
+    });
+    expect(getJob(db, job.key)?.pendingInputReason).toBeNull();
+
+    updateJob(db, other.key, { state: "cancelled" });
+    expect(await ask(makeDeps())).toEqual({ id: "job-1" });
+  });
+
+  it("rejects jobs that have no turn to end", async () => {
+    const job = addJob(...doneJob);
+
+    await expect(ask(makeDeps(undefined, session()))).rejects.toMatchObject({ status: 409 });
+
+    for (const state of ["queued", "merged", "closed", "cancelled"]) {
+      updateJob(db, job.key, { state });
+      await expect(ask(makeDeps())).rejects.toMatchObject({ status: 409 });
+    }
+
+    expect(getJob(db, job.key)?.pendingInputReason).toBeNull();
+  });
+});
+
+describe("asking a question", () => {
+  it("survives the draft PR the same turn opened, until the user replies", async () => {
+    const job = addJob();
+    const ctx = makeDeps(OPEN_PR);
+
+    await ask(ctx);
+    await applySession(ctx, job.key, working);
+    expect(getJob(db, job.key)?.state).toBe("running");
+
+    await applySession(ctx, job.key, session());
+    await applySession(ctx, job.key, session());
+
+    expect(getJob(db, job.key)).toMatchObject({
+      state: "needs_input",
+      prUrl: PR_URL,
+      prTitle: "Add OAuth",
+    });
+    expect(showJob(db, job).reason).toBe(QUESTION);
+    expect(events()).toEqual(["needs_input"]);
+
+    await applySession(ctx, job.key, session({ status: "running", statusUpdatedAt: REPLY_AT }));
+    expect(getJob(db, job.key)).toMatchObject({ state: "running", pendingInputReason: null });
+
+    await applySession(ctx, job.key, session({ statusUpdatedAt: REPLY_DONE_AT }));
+    expect(getJob(db, job.key)).toMatchObject({ state: "done", blockedReason: null });
+    expect(events()).toEqual(["needs_input"]);
+  });
+
+  it("tracks a PR found later without clearing the question", async () => {
+    const job = addJob();
+
+    await ask(makeDeps());
+    await applySession(makeDeps(), job.key, session());
+    expect(getJob(db, job.key)).toMatchObject({ state: "needs_input", prUrl: null });
+
+    const moved = await detectHandFinished(makeDeps(OPEN_PR), [getJob(db, job.key)!]);
+
+    expect(moved.has(job.key)).toBe(true);
+    expect(getJob(db, job.key)).toMatchObject({ state: "needs_input", prUrl: PR_URL });
+    expect(showJob(db, job).reason).toBe(QUESTION);
+    expect(events()).toEqual(["needs_input"]);
+  });
+
+  it("finishes once a reply nobody saw running ends, but not when the agent is only restored", async () => {
+    const job = addJob();
+    const ctx = makeDeps(OPEN_PR);
+
+    await ask(ctx);
+    await applySession(ctx, job.key, session());
+
+    await applySession(ctx, job.key, session({ status: "idle", statusUpdatedAt: REPLY_AT }));
+    expect(getJob(db, job.key)?.state).toBe("needs_input");
+
+    await applySession(ctx, job.key, session({ statusUpdatedAt: REPLY_DONE_AT }));
+    expect(getJob(db, job.key)).toMatchObject({ state: "done", pendingInputReason: null });
+  });
+
+  it("asks again when the reply's turn records the same question before openmill sees it", async () => {
+    const job = addJob();
+    const ctx = makeDeps(OPEN_PR);
+
+    await ask(ctx);
+    await applySession(ctx, job.key, session());
+    await ask(ctx);
+    await applySession(ctx, job.key, session({ status: "running", statusUpdatedAt: REPLY_AT }));
+    expect(getJob(db, job.key)).toMatchObject({ state: "running", pendingInputReason: QUESTION });
+
+    await applySession(ctx, job.key, session({ statusUpdatedAt: REPLY_DONE_AT }));
+    expect(getJob(db, job.key)).toMatchObject({ state: "needs_input", blockedReason: QUESTION });
+    expect(events()).toEqual(["needs_input", "needs_input"]);
+  });
+
+  it.each([
+    ["seen working", [working, session()]],
+    ["never seen working", [session()]],
+  ])("asks from a turn on a done job that was %s", async (_, sessions) => {
+    const job = addJob(...doneJob);
+    const ctx = makeDeps();
+
+    await ask(ctx);
+    // Read before the turn started, so it says nothing about the question.
+    await applySession(ctx, job.key, session({ statusUpdatedAt: ACTED_AT }));
+    createFollowupRunner(ctx, { get: () => DEFAULT_CONFIG }).run();
+    expect(getJob(db, job.key)?.state).toBe("done");
+
+    for (const state of sessions) {
+      await applySession(ctx, job.key, state);
+    }
+
+    expect(getJob(db, job.key)?.state).toBe("needs_input");
+    expect(showJob(db, job).reason).toBe(QUESTION);
+    expect(events()).toEqual(["needs_input"]);
+  });
+
+  it("replaces the reason of a job openmill had already stopped", async () => {
+    const job = addJob({ ...doneJob[0], state: "needs_input", blockedReason: SESSION_OPEN_REASON });
+    const ctx = makeDeps();
+
+    await ask(ctx);
+    await applySession(ctx, job.key, working);
+    await applySession(ctx, job.key, session());
+
+    expect(getJob(db, job.key)).toMatchObject({ state: "needs_input", blockedReason: QUESTION });
+  });
+
+  it.each(["running", "needs_input", "awaiting_push", "done", "failed"])(
+    "still asks when the session of a %s job closes first",
+    async (state) => {
+      const job = addJob({ state, prUrl: PR_URL });
+
+      await ask(makeDeps());
+      await applyGoneSession(makeDeps(), job.key, "t-1");
+
+      expect(getJob(db, job.key)).toMatchObject({ state: "needs_input", blockedReason: QUESTION });
+      expect(events()).toEqual(["needs_input"]);
+    },
+  );
+
+  it("keeps a gated follow-up's push gate across the question", async () => {
+    const startSha = git(worktree, "rev-parse", "HEAD");
+    const job = addJob({ prUrl: PR_URL }, { kind: "followup", gate: "closed", startSha });
+    const ctx = makeDeps();
+
+    writeFileSync(join(worktree, "fix.txt"), "fix\n");
+    git(worktree, "add", ".");
+    git(worktree, "commit", "-q", "-m", "fix");
+    await ask(ctx);
+    await applySession(ctx, job.key, session());
+    expect(getJob(db, job.key)?.state).toBe("needs_input");
+
+    await applySession(ctx, job.key, session({ status: "running", statusUpdatedAt: REPLY_AT }));
+    await applySession(ctx, job.key, session({ statusUpdatedAt: REPLY_DONE_AT }));
+    expect(getJob(db, job.key)?.state).toBe("awaiting_push");
+    expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null });
+  });
+
+  it("isn't mistaken for a conflict that openmill clears itself", async () => {
+    const job = addJob({ prBaseBranch: "main" });
+    const ctx = makeDeps(OPEN_PR);
+
+    await ask(ctx, conflictReason("main"));
+    await applySession(ctx, job.key, session());
+    applyMergeable(ctx, job.key, true);
+
+    expect(getJob(db, job.key)?.state).toBe("needs_input");
+  });
+});
+
+describe("dropping a question", () => {
+  it("fails the job when the turn errors", async () => {
+    const job = addJob();
+    const ctx = makeDeps(OPEN_PR);
+
+    await ask(ctx);
+    await applySession(ctx, job.key, session({ status: "error", error: "rate limited" }));
+
+    expect(getJob(db, job.key)).toMatchObject({ state: "failed", pendingInputReason: null });
+    expect(events()).toEqual(["failed"]);
+  });
+
+  it("requeues to done, even when that is what finds the PR", async () => {
+    const job = addJob();
+
+    await ask(makeDeps());
+    await applySession(makeDeps(), job.key, session());
+
+    expect(await requeueJob(makeDeps(OPEN_PR), getJob(db, job.key)!)).toBe("done");
+    expect(getJob(db, job.key)).toMatchObject({
+      state: "done",
+      prUrl: PR_URL,
+      blockedReason: null,
+      pendingInputReason: null,
+    });
+  });
+
+  it.each(["merged", "closed"] as const)("stops showing it once the PR is %s", async (state) => {
+    const job = addJob({ prUrl: PR_URL });
+    const ctx = makeDeps();
+
+    await ask(ctx);
+    await applySession(ctx, job.key, session());
+    expect(showJob(db, job).reason).toBe(QUESTION);
+
+    applyPrEvents(ctx, job.key, [state], {
+      state: "CLOSED",
+      headSha: "abc",
+      checks: { state: null, checks: [] },
+      unresolvedThreads: [],
+      heldThreads: [],
+      latestReviewId: null,
+      threadComments: {},
+      changesRequestedReviewId: null,
+    });
+    expect(getJob(db, job.key)).toMatchObject({ state, pendingInputReason: null });
+    expect(showJob(db, job).reason).toBeNull();
+  });
+
+  it("drops one that was never asked when the job is cancelled", async () => {
+    const job = addJob();
+    const ctx = makeDeps();
+
+    await ask(ctx);
+    await cancelJob(ctx, job);
+
+    expect(getJob(db, job.key)).toMatchObject({ state: "cancelled", pendingInputReason: null });
+  });
+});

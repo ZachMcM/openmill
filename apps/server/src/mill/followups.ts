@@ -37,6 +37,7 @@ import {
 import type { MillDeps } from "./context.ts";
 import {
   SESSION_OPEN_REASON,
+  canStartWork,
   finish,
   needsInput,
   send,
@@ -78,7 +79,7 @@ export function createFollowupRunner(ctx: MillDeps, config: ConfigReader): Follo
       const snapshot = config.get();
 
       for (const job of listJobs(ctx.db)) {
-        if (job.state !== "done") {
+        if (!canStartWork(job)) {
           continue;
         }
 
@@ -180,8 +181,8 @@ function decide(
   });
 }
 
-function stillDone(ctx: MillDeps, key: number): boolean {
-  return getJob(ctx.db, key)?.state === "done";
+function stillFree(ctx: MillDeps, key: number): boolean {
+  return canStartWork(getJob(ctx.db, key));
 }
 
 async function prepareFollowup(
@@ -339,7 +340,7 @@ async function restackJob(
       return { conflict: true as const, before, cut, rebasedOnto };
     }
 
-    if (!stillDone(ctx, key)) {
+    if (!stillFree(ctx, key)) {
       await git(cwd, ["reset", "--hard", before]);
 
       return undefined;
@@ -363,7 +364,7 @@ async function restackJob(
   }
 
   if (!landed.conflict) {
-    if (!stillDone(ctx, key)) {
+    if (!stillFree(ctx, key)) {
       return;
     }
 
@@ -478,5 +479,7 @@ function satisfies(pending: RestackRecord, record: RestackRecord, rebasedOnto: s
 }
 
 function queueRun(ctx: MillDeps, key: number, nextRun: NextRunRecord): void {
-  transition(ctx, key, { from: ["done"], to: "queued", fields: { nextRun } });
+  if (stillFree(ctx, key)) {
+    transition(ctx, key, { from: ["done"], to: "queued", fields: { nextRun } });
+  }
 }

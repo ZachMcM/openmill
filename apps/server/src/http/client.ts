@@ -6,6 +6,7 @@ import type {
   AdoptRequest,
   JobListQuery,
   JobsEvent,
+  NeedsInputRequest,
   PromptKind,
   PruneRequest,
   RunnerSetRequest,
@@ -148,6 +149,7 @@ export function createClient(socketPath: string) {
       adopt: (json: AdoptRequest) => unwrap(api.jobs.adopt.$post({ json })),
       suggestId: (json: Pick<AddRequest, "repo" | "target">) =>
         unwrap(api.jobs["suggest-id"].$post({ json })),
+      needsInput: (json: NeedsInputRequest) => unwrap(api.jobs["needs-input"].$post({ json })),
       get: (id: string, repo?: string) => unwrap(api.jobs[":id"].$get(jobRequest(id, repo))),
       open: (id: string, repo?: string) => unwrap(api.jobs[":id"].open.$post(jobRequest(id, repo))),
       cancel: (id: string, repo?: string) =>
