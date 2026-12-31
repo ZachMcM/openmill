@@ -27,6 +27,7 @@ export const jobs: Table<Job> = {
     effort: "text",
     state: "text",
     blockedReason: "text",
+    pendingInputReason: "text",
     prUrl: "text",
     prTitle: "text",
     threadId: "text",
