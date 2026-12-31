@@ -62,9 +62,7 @@ export async function applySession(
 
       return;
     case "awaiting_push":
-      if (run) {
-        await onAwaitingPush(ctx, job, run, session, refreshPr);
-      }
+      await onAwaitingPush(ctx, job, run, session, refreshPr);
 
       return;
     case "failed":
@@ -121,9 +119,7 @@ export async function applyGoneSession(
 
       return;
     case "awaiting_push":
-      if (run) {
-        await completeIfPushed(ctx, job, run, refreshPr);
-      }
+      await completeIfPushed(ctx, job, run, refreshPr);
 
       return;
     case "needs_input":
@@ -194,7 +190,7 @@ async function onRunning(
 async function onAwaitingPush(
   ctx: MillDeps,
   job: Job,
-  run: Run,
+  run: Run | undefined,
   session: SessionState,
   refreshPr: RefreshPr,
 ): Promise<void> {
@@ -203,7 +199,8 @@ async function onAwaitingPush(
       return;
     }
 
-    if (!hasNewerTurn(run, session)) {
+    // A job adopted without a run has no last turn to compare with, so only a question tells.
+    if (run ? !hasNewerTurn(run, session) : job.pendingInputReason === null) {
       if (job.pendingInputReason !== null && !(await dropStaleQuestion(ctx, job, run))) {
         return;
       }
@@ -218,8 +215,8 @@ async function onAwaitingPush(
     return;
   }
 
-  // The run stays open with its gate closed, so a turn that doesn't push returns to awaiting_push.
-  const updated = syncRun(ctx.db, run, session);
+  // An open run keeps its gate closed, so a turn that doesn't push returns to awaiting_push.
+  const updated = run && syncRun(ctx.db, run, session);
 
   await onRunning(ctx, { ...job, state: "running" }, updated, session, refreshPr);
 }
@@ -247,11 +244,11 @@ async function wasDiscarded(job: Job, run: Run): Promise<boolean> {
 async function completeIfPushed(
   ctx: MillDeps,
   job: Job,
-  run: Run,
+  run: Run | undefined,
   refreshPr: RefreshPr,
   session?: SessionState,
 ): Promise<void> {
-  const branch = await branchState(job.worktreePath, job.branchName, run.startSha).catch(
+  const branch = await branchState(job.worktreePath, job.branchName, run?.startSha ?? null).catch(
     (error: unknown) => {
       ctx.log(`reading the branch of ${job.id} failed: ${String(error)}`);
 
@@ -263,21 +260,32 @@ async function completeIfPushed(
     return;
   }
 
-  const discarded = await wasDiscarded(job, run);
+  // Without an open run, the commits came from a turn the user started on a finished job.
+  const openRun = run?.endedAt === null ? run : undefined;
+  let discarded = false;
 
-  await refreshAfterRun(ctx, job, run, refreshPr);
+  if (openRun) {
+    discarded = await wasDiscarded(job, openRun);
+    await refreshAfterRun(ctx, job, openRun, refreshPr);
+  }
 
   const current = getJob(ctx.db, job.key);
 
   if (
     current?.state !== "awaiting_push" ||
     current.pendingInputReason !== null ||
-    latestRun(ctx.db, job.key)?.id !== run.id
+    latestRun(ctx.db, job.key)?.id !== run?.id
   ) {
     return;
   }
 
-  const updated = session ? syncRun(ctx.db, run, session) : run;
+  if (!openRun) {
+    transition(ctx, job.key, { from: ["awaiting_push"], to: "done" });
+
+    return;
+  }
+
+  const updated = session ? syncRun(ctx.db, openRun, session) : openRun;
 
   if (discarded) {
     endRun(ctx, updated, { status: "needs_input", reason: DISCARDED_REASON });

@@ -211,6 +211,10 @@ export function followupOutcome(branch: BranchState, gateClosed: boolean): Follo
   return "needs_input";
 }
 
-export function editTurnOutcome(branch: BranchState): "done" | "needs_input" {
-  return !branch.dirty && !branch.unpushed ? "done" : "needs_input";
+export function editTurnOutcome(branch: BranchState): FollowupOutcome {
+  if (branch.dirty) {
+    return "needs_input";
+  }
+
+  return branch.unpushed ? "awaiting_push" : "done";
 }

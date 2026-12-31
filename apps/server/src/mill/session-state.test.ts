@@ -22,7 +22,7 @@ import { isTracked } from "../runner/session-watcher.ts";
 import type { MillDeps } from "./context.ts";
 import { SESSION_OPEN_REASON } from "./lifecycle.ts";
 import { makeMillDeps } from "./test-helpers.ts";
-import { applySession } from "./session-state.ts";
+import { applyGoneSession, applySession } from "./session-state.ts";
 
 let db: Db;
 const tempDirs: string[] = [];
@@ -401,6 +401,119 @@ function addAwaitingPushJob(worktreePath: string, startSha: string) {
 function manualTurn(overrides: Partial<SessionState> = {}): SessionState {
   return { ...doneSession, statusUpdatedAt: NEXT_TURN_AT, ...overrides };
 }
+
+describe("a turn the user starts on a done job", () => {
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd });
+  const endedRun = { startedAt: ACTED_AT, statusAt: ACTED_AT, endedAt: ACTED_AT } as const;
+
+  function addDoneJob(worktreePath: string, run?: Partial<NewRun>) {
+    const job = insertJob(db, {
+      id: "job-1",
+      repoPath: "/repo",
+      targetKind: "prompt",
+      targetRef: "fix the bug",
+      branchName: "openmill/job-1",
+      worktreePath,
+      runner: "rex",
+      state: "done",
+      threadId: "t-1",
+      prUrl: PR_URL,
+    });
+
+    if (run) {
+      insertRun(db, { jobKey: job.key, result: { status: "done" }, ...endedRun, ...run });
+    }
+
+    return job;
+  }
+
+  it.each([
+    ["its first run", { kind: "feature" }, "push"],
+    ["a follow-up", { kind: "followup", gate: "closed" }, "push"],
+    ["no runs", undefined, "push"],
+    ["its first run", { kind: "feature" }, "discard"],
+  ] as const)("waits for a push after %s (%#)", async (_after, run, next) => {
+    const { worktreePath, startSha } = createRepoWithUnpushedCommit();
+    const job = addDoneJob(worktreePath, run && { ...run, startSha });
+    const notified: NotificationPayload[] = [];
+    const ctx = makeDeps(undefined, notified);
+    const settled = manualTurn();
+
+    await applySession(ctx, job.key, manualTurn({ status: "running" }));
+    await applySession(ctx, job.key, settled);
+    await applySession(ctx, job.key, settled);
+    expect(getJob(db, job.key)?.state).toBe("awaiting_push");
+    expect(notified.map(({ event }) => event)).toEqual(["followup_ready"]);
+
+    // Another turn that doesn't push ends up waiting again.
+    await applySession(ctx, job.key, manualTurn({ status: "running", statusUpdatedAt: LATER_AT }));
+    expect(getJob(db, job.key)?.state).toBe("running");
+    await applySession(ctx, job.key, manualTurn({ statusUpdatedAt: LATER_AT }));
+    expect(getJob(db, job.key)?.state).toBe("awaiting_push");
+
+    if (next === "push") {
+      git(worktreePath, "push", "origin", "openmill/job-1");
+    } else {
+      git(worktreePath, "reset", "--hard", "origin/openmill/job-1");
+    }
+
+    await applySession(ctx, job.key, manualTurn({ statusUpdatedAt: LATER_AT }));
+    expect(getJob(db, job.key)?.state).toBe("done");
+
+    expect(listRuns(db, job.key).map(({ endedAt }) => endedAt)).toEqual(run ? [ACTED_AT] : []);
+  });
+
+  it("asks the question of a turn it never saw, even without a run", async () => {
+    const { worktreePath } = createRepoWithUnpushedCommit();
+    const job = addDoneJob(worktreePath);
+
+    updateJob(db, job.key, { state: "awaiting_push", pendingInputReason: "Which one?" });
+    await applySession(makeDeps(), job.key, manualTurn());
+    expect(getJob(db, job.key)).toMatchObject({
+      state: "needs_input",
+      blockedReason: "Which one?",
+    });
+  });
+
+  it("doesn't land an earlier restack again", async () => {
+    const { worktreePath, startSha } = createRepoWithUnpushedCommit();
+    const restack = { base: "openmill/job-1", cut: startSha };
+    const job = addDoneJob(worktreePath, { kind: "restack", startSha, restack });
+    const ctx = makeDeps();
+
+    await applySession(ctx, job.key, manualTurn({ status: "running" }));
+    await applySession(ctx, job.key, manualTurn());
+    git(worktreePath, "push", "origin", "openmill/job-1");
+    await applySession(ctx, job.key, manualTurn());
+
+    expect(getJob(db, job.key)).toMatchObject({ state: "done", prBaseBranch: null });
+  });
+
+  it("asks for input when changes are uncommitted", async () => {
+    const { worktreePath } = createRepoWithUnpushedCommit();
+    const job = addDoneJob(worktreePath, { kind: "feature" });
+    const ctx = makeDeps();
+
+    writeFileSync(join(worktreePath, "file.txt"), "unfinished\n");
+    await applySession(ctx, job.key, manualTurn({ status: "running" }));
+    await applySession(ctx, job.key, manualTurn());
+    expect(getJob(db, job.key)?.state).toBe("needs_input");
+  });
+
+  it("still waits for the push when the session closes", async () => {
+    const { worktreePath } = createRepoWithUnpushedCommit();
+    const job = addDoneJob(worktreePath);
+    const ctx = makeDeps();
+
+    await applySession(ctx, job.key, manualTurn({ status: "running" }));
+    await applyGoneSession(ctx, job.key, "t-1");
+    expect(getJob(db, job.key)?.state).toBe("awaiting_push");
+
+    git(worktreePath, "push", "origin", "openmill/job-1");
+    await applyGoneSession(ctx, job.key, "t-1");
+    expect(getJob(db, job.key)?.state).toBe("done");
+  });
+});
 
 describe("awaiting_push", () => {
   it("runs a turn the user starts, then returns to awaiting_push if nothing was pushed", async () => {
