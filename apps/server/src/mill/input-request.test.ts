@@ -310,6 +310,20 @@ describe("asking a question", () => {
     expect(events()).toEqual(["needs_input"]);
   });
 
+  it("isn't mistaken for openmill's own reason with the same wording", async () => {
+    const job = addJob({ prUrl: PR_URL });
+    const ctx = makeDeps();
+
+    await ask(ctx, SESSION_OPEN_REASON);
+    await applySession(ctx, job.key, session());
+
+    await applySession(ctx, job.key, session());
+    expect(getJob(db, job.key)?.state).toBe("needs_input");
+
+    await applyGoneSession(ctx, job.key, "t-1");
+    expect(getJob(db, job.key)?.state).toBe("needs_input");
+  });
+
   it("replaces the reason of a job openmill had already stopped", async () => {
     const job = addJob({ ...doneJob[0], state: "needs_input", blockedReason: SESSION_OPEN_REASON });
     const ctx = makeDeps();

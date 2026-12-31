@@ -72,6 +72,11 @@ export function awaitsAnswer(job: Job): boolean {
   );
 }
 
+// Whether openmill stopped because the session was open. An agent's question can read the same.
+export function awaitsOpenSession(job: Job): boolean {
+  return job.blockedReason === SESSION_OPEN_REASON && job.pendingInputReason === null;
+}
+
 // The fields to set when a needs_input job moves on.
 export function answeredFields(job: Job): Partial<NewJob> {
   return { blockedReason: null, ...(awaitsAnswer(job) ? { pendingInputReason: null } : {}) };

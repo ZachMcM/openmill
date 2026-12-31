@@ -159,3 +159,30 @@ it("sees a short turn on a done job while another job in its repo is active", as
     vi.useRealTimers();
   }
 });
+
+it("keeps checking a done job until its leftover question is dealt with", async () => {
+  const db = openDb(":memory:");
+
+  addJob(db, { state: "done", pendingInputReason: "Which one?" });
+
+  const onSession = vi.fn<() => Promise<void>>().mockResolvedValue();
+  const watcher = new SessionWatcher({
+    db,
+    runners: { rex: makeRunner({ show: async () => "gone" }) },
+    onSession,
+    recheckAt: () => undefined,
+    log: () => {},
+  });
+
+  vi.useFakeTimers();
+
+  try {
+    await watcher.poll();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(onSession.mock.calls.length).toBeGreaterThan(1);
+  } finally {
+    await watcher.close();
+    db.close();
+    vi.useRealTimers();
+  }
+});

@@ -21,9 +21,9 @@ import {
 import { agentRebasedOnto, completeFollowup } from "./followups.ts";
 import { dropStaleQuestion } from "./input-request.ts";
 import {
-  SESSION_OPEN_REASON,
   answeredFields,
   awaitsAnswer,
+  awaitsOpenSession,
   endRun,
   inEditTurn,
   inSession,
@@ -127,7 +127,7 @@ export async function applyGoneSession(
 
       return;
     case "needs_input":
-      if (job.blockedReason === SESSION_OPEN_REASON) {
+      if (awaitsOpenSession(job)) {
         leaveOpenSession(ctx, key);
 
         return;
@@ -409,7 +409,7 @@ async function onNeedsInput(
   session: SessionState,
   refreshPr: RefreshPr,
 ): Promise<void> {
-  if (job.blockedReason === SESSION_OPEN_REASON) {
+  if (awaitsOpenSession(job)) {
     if (!busy(session) && session.pendingRequestCount === 0) {
       if (run) {
         updateRun(ctx.db, run.id, statusFields(session));
