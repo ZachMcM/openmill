@@ -51,7 +51,7 @@ The agent reports its status to the terminal, and Rex passes it on:
   right away.
 - **Backup check.** openmill also reads every Rex job's status every 30 seconds. If the event
   process stops, it restarts the process and meanwhile checks every 2.5 seconds, or every 15 seconds
-  for `done` jobs.
+  in repos with only `done` jobs left to watch.
 - **When a turn ends.** `done` or `error` ends the turn at once. `idle` has to last 15 seconds,
   because Codex reports it briefly before starting. A status from before openmill sent its prompt
   never counts.

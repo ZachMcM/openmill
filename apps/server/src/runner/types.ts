@@ -4,7 +4,8 @@ export interface SessionState {
   threadId: string;
   // Only idle has to last before it ends a turn. done and error end it at once.
   status: "running" | "done" | "idle" | "error";
-  // When the status changed, or when the runner first saw it if the agent doesn't report times.
+  // When the status changed. It's compared with times saved in the database, so an unchanged status
+  // must keep its time when openmill restarts, even if the runner has to record when it first saw it.
   // Null means the agent hasn't reported a status yet, which never settles a run.
   statusUpdatedAt: Date | null;
   pendingRequestCount: number;

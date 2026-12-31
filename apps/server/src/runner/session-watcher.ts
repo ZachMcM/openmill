@@ -50,9 +50,16 @@ export function isTracked(job: Job): job is TrackedJob {
   return job.threadId !== null && TRACKED_STATES.includes(job.state as JobState);
 }
 
-// done jobs only change when someone picks the session up by hand, so they poll slowly.
 function isActive(job: Job): boolean {
   return ACTIVE_STATES.includes(job.state as JobState);
+}
+
+// done jobs only change when someone picks the session up by hand, so they poll slowly. An active
+// job in the same repo can lead to a restack, which must not miss a turn on a done job.
+function pollInterval(job: TrackedJob, tracked: TrackedJob[]): number {
+  return tracked.some((other) => other.repoPath === job.repoPath && isActive(other))
+    ? ACTIVE_POLL_MS
+    : IDLE_POLL_MS;
 }
 
 export class SessionWatcher {
@@ -141,7 +148,9 @@ export class SessionWatcher {
     }
 
     const due =
-      this.woken || this.changed.size > 0 ? 0 : Math.min(...tracked.map((job) => this.dueAt(job)));
+      this.woken || this.changed.size > 0
+        ? 0
+        : Math.min(...tracked.map((job) => this.dueAt(job, tracked)));
 
     this.timer = setTimeout(() => void this.run(), Math.max(0, due - Date.now()));
   }
@@ -184,7 +193,7 @@ export class SessionWatcher {
     }
   }
 
-  private dueAt(job: TrackedJob): number {
+  private dueAt(job: TrackedJob, tracked: TrackedJob[]): number {
     const check = this.checks.get(job.key);
 
     if (!check) {
@@ -195,7 +204,7 @@ export class SessionWatcher {
       return Math.min(check.finishedAt + BACKUP_POLL_MS, check.recheckAt);
     }
 
-    return check.finishedAt + (isActive(job) ? ACTIVE_POLL_MS : IDLE_POLL_MS);
+    return check.finishedAt + pollInterval(job, tracked);
   }
 
   private async sweep(): Promise<void> {
@@ -218,7 +227,7 @@ export class SessionWatcher {
     for (const job of tracked) {
       const requested = (woken && isActive(job)) || changed.has(job.runner);
 
-      if (requested || Date.now() >= this.dueAt(job)) {
+      if (requested || Date.now() >= this.dueAt(job, tracked)) {
         checked.set(job.key, await this.check(job));
       }
     }
