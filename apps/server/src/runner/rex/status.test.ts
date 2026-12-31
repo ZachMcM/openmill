@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ownsStatus, parseOccupant, parseThread } from "./status.ts";
+import { ownsStatus, parseOccupant, parseSession } from "./status.ts";
 
 const claudeProcess = {
   last_exit: null,
@@ -91,9 +91,9 @@ describe("ownsStatus", () => {
   });
 });
 
-describe("parseThread", () => {
+describe("parseSession", () => {
   it("reads a finished turn and when it finished", () => {
-    expect(parseThread("block:1", claudeDone, 50952)).toMatchObject({
+    expect(parseSession("block:1", claudeDone, 50952)).toMatchObject({
       threadId: "block:1",
       status: "done",
       statusUpdatedAt: new Date("2026-12-26T19:43:58.967Z"),
@@ -104,12 +104,12 @@ describe("parseThread", () => {
   });
 
   it("reports one pending request, including when only a child record is blocked", () => {
-    expect(parseThread("block:1", claudeTrust, 50952)).toMatchObject({
+    expect(parseSession("block:1", claudeTrust, 50952)).toMatchObject({
       pendingRequestCount: 1,
       pendingRequestReason: "trust this folder",
     });
 
-    const trust = parseThread("block:1", codexTrust, 51020);
+    const trust = parseSession("block:1", codexTrust, 51020);
 
     expect(trust.pendingRequestCount).toBe(1);
     expect(trust).not.toHaveProperty("pendingRequestReason");
@@ -130,11 +130,11 @@ describe("parseThread", () => {
     };
     const shownAt = Date.parse("2026-12-26T20:32:33.000Z");
 
-    expect(parseThread("block:1", signIn, 36136, shownAt + 1_000)).toMatchObject({
+    expect(parseSession("block:1", signIn, 36136, shownAt + 1_000)).toMatchObject({
       status: "running",
       pendingRequestCount: 0,
     });
-    expect(parseThread("block:1", signIn, 36136, shownAt + 5_000)).toMatchObject({
+    expect(parseSession("block:1", signIn, 36136, shownAt + 5_000)).toMatchObject({
       pendingRequestCount: 1,
       pendingRequestReason: "Sign in required",
     });
@@ -143,12 +143,12 @@ describe("parseThread", () => {
   it("keeps a turn open while a child works, and never ends it on a child's done", () => {
     const [done] = claudeDone.records;
 
-    expect(parseThread("block:1", { records: [done, backgroundTask] }, 50952)).toMatchObject({
+    expect(parseSession("block:1", { records: [done, backgroundTask] }, 50952)).toMatchObject({
       status: "done",
       pendingBackgroundTasks: 1,
     });
     expect(
-      parseThread("block:1", { records: [{ ...backgroundTask, state: "done" }] }, 50952),
+      parseSession("block:1", { records: [{ ...backgroundTask, state: "done" }] }, 50952),
     ).toMatchObject({ status: "idle", statusUpdatedAt: null, pendingBackgroundTasks: 0 });
   });
 
@@ -156,16 +156,16 @@ describe("parseThread", () => {
     const [done] = claudeDone.records;
     const failed = { records: [{ ...done, state: "error", msg: "API error" }] };
 
-    expect(parseThread("block:1", failed, 50952)).toMatchObject({
+    expect(parseSession("block:1", failed, 50952)).toMatchObject({
       status: "error",
       error: "API error",
     });
-    expect(parseThread("block:1", { records: [] }, 50952)).toMatchObject({
+    expect(parseSession("block:1", { records: [] }, 50952)).toMatchObject({
       status: "idle",
       statusUpdatedAt: null,
     });
     expect(() =>
-      parseThread("block:1", { records: [{ ...done, state: "paused" }] }, 50952),
+      parseSession("block:1", { records: [{ ...done, state: "paused" }] }, 50952),
     ).toThrow(/unknown agent status "paused"/);
   });
 });

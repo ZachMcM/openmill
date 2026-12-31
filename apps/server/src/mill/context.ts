@@ -13,7 +13,6 @@ export interface MillDeps {
   readonly notifier: Notify;
   readonly launches: LaunchTracker;
   readonly log: (message: string) => void;
-  readonly debug: (message: string) => void;
   readonly onChange: () => void;
   readonly onSchedule: () => void;
 }
@@ -21,7 +20,6 @@ export interface MillDeps {
 export function sessionRef(job: Job, threadId: string, run: Run | undefined): SessionRef {
   return {
     threadId,
-    link: job.threadLink,
     repoPath: job.repoPath,
     worktreePath: job.worktreePath,
     branchName: job.branchName,

@@ -1,4 +1,5 @@
 import {
+  RUNNER_LABELS,
   SESSION_STATES,
   WATCHED_STATES,
   conflictReason,
@@ -11,7 +12,6 @@ import {
 } from "@openmill/core";
 import { getJob, latestRun, listJobs, updateJob, type Job, type RestackRecord } from "@openmill/db";
 import type { DiscoveredPr } from "../github/discover.ts";
-import { runnerLabel } from "../runner/types.ts";
 import { git, withRepoLock } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
 import { endRun, finish, removeWorktreeIfSafe, sessionGone, transition } from "./lifecycle.ts";
@@ -52,7 +52,7 @@ export function applyPrEvents(
   }
 }
 
-// Only the thread watcher completes awaiting_push jobs, one check at a time, so a push can't
+// Only the session watcher completes awaiting_push jobs, one check at a time, so a push can't
 // complete the same run twice. A push from another clone needs this fetch before it can see it.
 async function fetchPushed(ctx: MillDeps, job: Job): Promise<void> {
   try {
@@ -213,7 +213,7 @@ async function cleanUpMerged(
     ctx.log(`kept the worktree and branch of merged job ${job.id} because ${why}`);
 
   if (live && !(await sessionGone(ctx, job))) {
-    keep(`its ${runnerLabel(ctx.runners, job)} thread was still running a turn`);
+    keep(`its ${RUNNER_LABELS[job.runner]} thread was still running a turn`);
 
     return;
   }

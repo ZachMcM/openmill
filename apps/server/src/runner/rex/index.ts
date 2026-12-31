@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { RUNNER_LABELS, type AgentName } from "@openmill/core";
+import type { AgentName } from "@openmill/core";
 import { ApiError } from "../../http/validate.ts";
 import { gitDirs, restoreWorktree, samePath, withRepoLock } from "../../sys/git.ts";
-import type { OpenInput, Runner, SendInput, SessionReplacement, ThreadState } from "../types.ts";
+import type { OpenInput, Runner, SendInput, SessionReplacement, SessionState } from "../types.ts";
 import {
   checkAgentVersion,
   interruptKey,
@@ -16,7 +16,7 @@ import { findAntigravityConversation, isTrustedByAntigravity } from "./antigravi
 import { createRex, isNotFound, requireRex } from "./cli.ts";
 import { findCodexSession } from "./codex.ts";
 import { watchEvents } from "./events.ts";
-import { ownsStatus, parseCwd, parseOccupant, parseThread } from "./status.ts";
+import { ownsStatus, parseCwd, parseOccupant, parseSession } from "./status.ts";
 import { createTabs } from "./tabs.ts";
 import { prepareWorktree, setUpWorktree } from "./worktree.ts";
 
@@ -83,7 +83,7 @@ export function createRexRunner(
   }
 
   // Text typed into a block that lost its agent would run as shell commands.
-  async function readAgent(blockId: string, name: string | null): Promise<ThreadState> {
+  async function readAgent(blockId: string, name: string | null): Promise<SessionState> {
     const agent = requireAgent(name);
     const { occupant, status } = await readBlock(blockId).catch((error: unknown) => {
       throw isNotFound(error) ? new Error("the job's Rex tab is closed", { cause: error }) : error;
@@ -97,7 +97,7 @@ export function createRexRunner(
       throw new Error(`${agent} isn't running in the job's Rex tab`);
     }
 
-    return parseThread(blockId, status, occupant.pid);
+    return parseSession(blockId, status, occupant.pid);
   }
 
   async function closeTab(blockId: string): Promise<void> {
@@ -105,7 +105,7 @@ export function createRexRunner(
     agentlessSince.delete(blockId);
   }
 
-  async function inspect(blockId: string): Promise<ThreadState | "gone" | "restoring"> {
+  async function inspect(blockId: string): Promise<SessionState | "gone" | "restoring"> {
     let block: Awaited<ReturnType<typeof readBlock>>;
 
     try {
@@ -125,7 +125,7 @@ export function createRexRunner(
     if (occupant.kind === "agent") {
       agentlessSince.delete(blockId);
 
-      return parseThread(blockId, status, occupant.pid);
+      return parseSession(blockId, status, occupant.pid);
     }
 
     if (occupant.kind === "exited") {
@@ -272,7 +272,6 @@ export function createRexRunner(
   }
 
   return {
-    displayName: RUNNER_LABELS.rex,
     callerSessionId: tabs.callerSessionId,
     validateSettings: validateRexSettings,
 
@@ -323,16 +322,11 @@ export function createRexRunner(
 
       input.onAgentSession(agentSessionId ?? null);
 
-      const threadId = await tabs.open(input, command);
-
-      return threadId === undefined
-        ? undefined
-        : { threadId, link: null, runId: null, worktreePath };
+      return tabs.open(input, command);
     },
 
     async findSession({ worktreePath, ownedThreadIds, ...tab }) {
       let restoring: string | undefined;
-      const result = (threadId: string) => ({ threadId, link: null, runId: null, worktreePath });
 
       for (const blockId of await tabs.find(tab)) {
         if (ownedThreadIds.has(blockId)) {
@@ -353,22 +347,20 @@ export function createRexRunner(
         }
 
         if (found !== "restoring") {
-          return result(blockId);
+          return blockId;
         }
 
         restoring ??= blockId;
       }
 
-      return restoring === undefined ? undefined : result(restoring);
+      return restoring;
     },
 
     async send(session) {
       const { threadId, message, agent, isCurrent } = session;
 
       if (await isGone(session)) {
-        const replacement = await reopen(session);
-
-        return replacement && { runId: null, ...replacement };
+        return reopen(session);
       }
 
       if (!isCurrent()) {
@@ -390,12 +382,7 @@ export function createRexRunner(
       await sleep(SUBMIT_DELAY_MS);
       await rex(["send-key", "-b", threadId, "enter"]);
 
-      return { runId: null };
-    },
-
-    // Rex can't list blocks by repo, so the watcher reads each job's block with show.
-    async list() {
-      return [];
+      return {};
     },
 
     async show(threadId) {

@@ -14,13 +14,11 @@ async function unexpected(): Promise<never> {
 
 export function makeRunner(overrides: Partial<Runner> = {}): Runner {
   return {
-    displayName: "Test runner",
     validateSettings: () => undefined,
     ready: async () => ({ ok: true }),
     start: unexpected,
     send: unexpected,
-    list: async () => [],
-    show: async () => undefined,
+    show: unexpected,
     open: async () => ({}),
     ...overrides,
   };
@@ -50,7 +48,6 @@ export function makeMillDeps({ github, ...overrides }: MillDepsOverrides): MillD
     notifier: () => {},
     launches: createLaunchTracker(),
     log: () => {},
-    debug: () => {},
     onChange: () => {},
     onSchedule: () => {},
     ...overrides,

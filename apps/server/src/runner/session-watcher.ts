@@ -4,17 +4,17 @@ import {
   justWentIdle,
   type Runner,
   type Runners,
-  type ThreadLookup,
-  type ThreadState,
+  type SessionLookup,
+  type SessionState,
 } from "./types.ts";
 
-const THREAD_POLL_MS = 2_500;
+const ACTIVE_POLL_MS = 2_500;
 const IDLE_POLL_MS = 15_000;
 
 // How often to check sessions whose changes already arrive as events.
 const BACKUP_POLL_MS = 30_000;
 
-const THREAD_STATES: readonly JobState[] = [
+const TRACKED_STATES: readonly JobState[] = [
   "running",
   "needs_input",
   "awaiting_push",
@@ -24,17 +24,18 @@ const THREAD_STATES: readonly JobState[] = [
 
 const ACTIVE_STATES: readonly JobState[] = ["running", "needs_input", "awaiting_push", "failed"];
 
-// thread list leaves out pendingRequestCount and activeRunId, so these states read the full thread.
-const SHOWN_STATES: readonly JobState[] = ["running", "needs_input", "awaiting_push"];
+// openmill acts on these even when the session reads the same, such as when a time limit passes or
+// the user pushes.
+const RECHECKED_STATES: readonly JobState[] = ["running", "awaiting_push"];
 
 export type TrackedJob = Job & { threadId: string };
 
-export interface ThreadWatcherOptions {
+export interface SessionWatcherOptions {
   db: Db;
   runners: Runners;
-  onThread: (job: TrackedJob, thread: ThreadState | "gone") => Promise<void>;
-  // When to check an unchanged thread again because a time limit passes. Must be after now.
-  recheckAt: (job: TrackedJob, thread: ThreadState, now: number) => number | undefined;
+  onSession: (job: TrackedJob, session: SessionLookup) => Promise<void>;
+  // When to check an unchanged session again because a time limit passes. Must be after now.
+  recheckAt: (job: TrackedJob, session: SessionState, now: number) => number | undefined;
   log: (message: string) => void;
 }
 
@@ -45,19 +46,21 @@ interface GroupCheck {
 }
 
 export function isTracked(job: Job): job is TrackedJob {
-  return job.threadId !== null && THREAD_STATES.includes(job.state as JobState);
+  return job.threadId !== null && TRACKED_STATES.includes(job.state as JobState);
 }
 
+// Jobs in a repo are checked together. An active job can lead to a restack of the done ones, which
+// must not miss a turn on them.
 function pollKey(job: TrackedJob): string {
   return `${job.runner} ${job.repoPath}`;
 }
 
-// done jobs only change when someone picks the thread up by hand, so they poll slowly.
+// done jobs only change when someone picks the session up by hand, so they poll slowly.
 function isActive(job: Job): boolean {
   return ACTIVE_STATES.includes(job.state as JobState);
 }
 
-export class ThreadWatcher {
+export class SessionWatcher {
   private timer: NodeJS.Timeout | undefined;
   private polling: Promise<void> | undefined;
   private closed = false;
@@ -67,13 +70,13 @@ export class ThreadWatcher {
   private readonly connected = new Set<RecordedRunner>();
   private readonly seen = new Map<number, string>();
   private readonly checks = new Map<string, GroupCheck & { finishedAt: number }>();
-  private readonly options: ThreadWatcherOptions;
+  private readonly options: SessionWatcherOptions;
 
-  constructor(options: ThreadWatcherOptions) {
+  constructor(options: SessionWatcherOptions) {
     this.options = options;
   }
 
-  // Checks every active job, or every job of one runner.
+  // Checks every job in repos with an active job, or every job of one runner.
   wake(runner?: RecordedRunner): void {
     if (this.closed) {
       return;
@@ -202,7 +205,7 @@ export class ThreadWatcher {
       return Math.min(finishedAt + BACKUP_POLL_MS, recheckAt);
     }
 
-    const next = finishedAt + THREAD_POLL_MS;
+    const next = finishedAt + ACTIVE_POLL_MS;
 
     return group.some(isActive) ? next : Math.max(next, startedAt + IDLE_POLL_MS);
   }
@@ -250,69 +253,41 @@ export class ThreadWatcher {
   }
 
   private async checkGroup(group: [TrackedJob, ...TrackedJob[]]): Promise<GroupCheck> {
-    const { runners, onThread, log } = this.options;
-    const [first] = group;
-    const { repoPath } = first;
-    const runner = runners[first.runner] as Runner;
+    const { runners, onSession, log } = this.options;
+    const runner = runners[group[0].runner] as Runner;
     const startedAt = Date.now();
     let failed = false;
     let recheckAt = Infinity;
 
-    const listed = await runner.list(repoPath).catch((error: unknown) => {
-      log(`${runner.displayName} thread list for ${repoPath} failed: ${String(error)}`);
-
-      return [];
-    });
-    const threads = new Map(listed.map((thread) => [thread.threadId, thread]));
-
     for (const job of group) {
-      const thread = await this.read(runner, job, threads.get(job.threadId));
+      const session = await runner.show(job.threadId).catch((error: unknown) => {
+        log(`reading session ${job.threadId} of ${job.id} failed: ${String(error)}`);
 
-      if (!thread) {
+        return undefined;
+      });
+
+      if (!session) {
         failed = true;
         continue;
       }
 
       const now = Date.now();
-      const idling = thread !== "gone" && justWentIdle(thread, now);
-      const seen = `${job.state} ${idling} ${JSON.stringify(thread)}`;
+      const idling = session !== "gone" && justWentIdle(session, now);
+      const seen = `${job.state} ${idling} ${JSON.stringify(session)}`;
 
-      if (
-        job.state === "running" ||
-        job.state === "awaiting_push" ||
-        this.seen.get(job.key) !== seen
-      ) {
+      if (RECHECKED_STATES.includes(job.state as JobState) || this.seen.get(job.key) !== seen) {
         this.seen.set(job.key, seen);
-        await onThread(job, thread).catch((error: unknown) => {
+        await onSession(job, session).catch((error: unknown) => {
           failed = true;
-          log(`handling thread ${job.threadId} of ${job.id} failed: ${String(error)}`);
+          log(`handling session ${job.threadId} of ${job.id} failed: ${String(error)}`);
         });
       }
 
-      if (thread !== "gone") {
-        recheckAt = Math.min(recheckAt, this.options.recheckAt(job, thread, now) ?? Infinity);
+      if (session !== "gone") {
+        recheckAt = Math.min(recheckAt, this.options.recheckAt(job, session, now) ?? Infinity);
       }
     }
 
     return { startedAt, failed, recheckAt };
-  }
-
-  private async read(
-    runner: Runner,
-    job: TrackedJob,
-    listed: ThreadState | undefined,
-  ): Promise<ThreadLookup> {
-    if (listed && !SHOWN_STATES.includes(job.state as JobState)) {
-      return listed;
-    }
-
-    return runner.show(job.threadId).catch((error: unknown) => {
-      this.options.log(
-        `${runner.displayName} thread show ${job.threadId} failed: ${String(error)}`,
-      );
-
-      // The listed thread would make a turn that's waiting for an answer look finished.
-      return undefined;
-    });
   }
 }

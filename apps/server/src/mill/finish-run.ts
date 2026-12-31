@@ -1,4 +1,5 @@
 import {
+  RUNNER_LABELS,
   editTurnOutcome,
   followupOutcome,
   recordReplies,
@@ -8,7 +9,7 @@ import {
   type PrObservation,
 } from "@openmill/core";
 import { getJob, updateRun, type Job, type Run } from "@openmill/db";
-import { runnerLabel, type ThreadState } from "../runner/types.ts";
+import type { SessionLookup } from "../runner/types.ts";
 import { branchState, git, withRepoLock } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
 import { completeFollowup } from "./followups.ts";
@@ -18,8 +19,6 @@ import { adoptPr } from "./pr-events.ts";
 const NO_DRAFT_REASON = "the agent stopped without opening a draft PR";
 const UNPUSHED_REASON = "the agent stopped without pushing its changes";
 const EDIT_UNPUSHED_REASON = "the agent stopped with uncommitted or unpushed edits";
-
-const FAILED_STATUSES = ["error", "failed"];
 
 const EXITED_REASON = "the agent exited";
 
@@ -33,22 +32,17 @@ export async function finishRun(
   ctx: MillDeps,
   job: Job,
   run: Run | undefined,
-  thread: ThreadState | "gone",
+  session: SessionLookup,
   refreshPr: RefreshPr,
 ): Promise<void> {
-  if (thread !== "gone" && (thread.error || FAILED_STATUSES.includes(thread.status))) {
-    fail(
-      ctx,
-      job.key,
-      run,
-      thread.error ?? `the ${runnerLabel(ctx.runners, job)} thread ${thread.status}`,
-    );
+  if (session !== "gone" && session.status === "error") {
+    fail(ctx, job.key, run, session.error ?? "the agent reported an error");
 
     return;
   }
 
   const stopShort = async (reason: string) => {
-    if (thread !== "gone") {
+    if (session !== "gone") {
       waitForInput(ctx, job, run, reason);
 
       return;
@@ -86,8 +80,8 @@ export async function finishRun(
       return;
     }
 
-    if (job.interactive && thread !== "gone") {
-      pauseForInput(ctx, job, run, interactiveReadyReason(runnerLabel(ctx.runners, job)));
+    if (job.interactive && session !== "gone") {
+      pauseForInput(ctx, job, run, interactiveReadyReason(RUNNER_LABELS[job.runner]));
     } else {
       await stopShort(NO_DRAFT_REASON);
     }
@@ -135,7 +129,6 @@ async function exitReason(ctx: MillDeps, job: Job, run: Run | undefined): Promis
   return reason ?? EXITED_REASON;
 }
 
-// A thread can link PRs from other branches, so only a PR found by the job's branch is adopted.
 export async function adoptBranchPr(ctx: MillDeps, job: Job): Promise<boolean> {
   const pr = await findPr(ctx, job);
 
@@ -147,13 +140,7 @@ function onSameSession(ctx: MillDeps, job: Job): boolean {
   return getJob(ctx.db, job.key)?.threadId === job.threadId;
 }
 
-function pauseForInput(
-  ctx: MillDeps,
-  job: Job,
-  run: Run | undefined,
-  reason: string,
-  midTurn = false,
-): boolean {
+function pauseForInput(ctx: MillDeps, job: Job, run: Run | undefined, reason: string): boolean {
   if (
     !transition(ctx, job.key, {
       from: ["running"],
@@ -165,22 +152,14 @@ function pauseForInput(
   }
 
   if (run && !run.endedAt) {
-    updateRun(ctx.db, run.id, {
-      result: { status: "needs_input", reason, ...(midTurn ? { midTurn } : {}) },
-    });
+    updateRun(ctx.db, run.id, { result: { status: "needs_input", reason } });
   }
 
   return true;
 }
 
-export function waitForInput(
-  ctx: MillDeps,
-  job: Job,
-  run: Run | undefined,
-  reason: string,
-  midTurn = false,
-): void {
-  if (pauseForInput(ctx, job, run, reason, midTurn)) {
+export function waitForInput(ctx: MillDeps, job: Job, run: Run | undefined, reason: string): void {
+  if (pauseForInput(ctx, job, run, reason)) {
     notify(ctx, job.key, "running", "needs_input", reason);
   }
 }

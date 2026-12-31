@@ -50,7 +50,8 @@ The agent reports its status to the terminal, and Rex passes it on:
   process running. When a job's status changes or its tab closes, openmill reads the current status
   right away.
 - **Backup check.** openmill also reads every Rex job's status every 30 seconds. If the event
-  process stops, it goes back to checking every 2.5 seconds and restarts the process.
+  process stops, it restarts the process and meanwhile checks every 2.5 seconds, or every 15 seconds
+  in repos with only `done` jobs left to watch.
 - **When a turn ends.** `done` or `error` ends the turn at once. `idle` has to last 15 seconds,
   because Codex reports it briefly before starting. A status from before openmill sent its prompt
   never counts.
@@ -70,7 +71,7 @@ job's agent.
 
 ### Turns and draft PRs
 
-openmill also tracks turns you start yourself. If you go to a `done` job's thread or tab and ask for
+openmill also tracks turns you start yourself. If you go to a `done` job's tab and ask for
 a change, openmill sees the agent go active, holds follow-ups and restacks until the turn finishes,
 and starts watching again once commits are pushed.
 
@@ -131,7 +132,7 @@ Whether a follow-up pushes automatically depends on [`review_push` and `ci_push`
   push it. openmill never pushes these changes for you. It notices the push, and once the agent is
   idle and the worktree is clean, the job moves to `done`.
 
-  If you reply in the thread or tab, the job shows `running` during that turn. If the turn ends
+  If you reply in the tab, the job shows `running` during that turn. If the turn ends
   without a push and the worktree is clean, the job returns to `awaiting_push` and notifies you again.
 
   If you discard the commits instead, such as with `git reset --hard origin/<branch>`, the job moves

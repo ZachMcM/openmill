@@ -23,8 +23,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DiscoveredPr } from "../github/discover.ts";
 import type { NotificationPayload } from "../notifier/types.ts";
-import type { Runner, ThreadLookup, ThreadState } from "../runner/types.ts";
-import { ThreadWatcher } from "../runner/thread-watcher.ts";
+import type { Runner, SessionLookup, SessionState } from "../runner/types.ts";
+import { SessionWatcher } from "../runner/session-watcher.ts";
 import { createEventBus } from "../sys/events.ts";
 import { cancelJob, openJob } from "./actions.ts";
 import { addBatch, addJob } from "./add.ts";
@@ -34,7 +34,7 @@ import { SESSION_OPEN_REASON, removeWorktreeIfSafe } from "./lifecycle.ts";
 import { applyPrEvents } from "./pr-events.ts";
 import { launch } from "./session.ts";
 import { makeMillDeps, makeRunner } from "./test-helpers.ts";
-import { applyGoneSession, applyThread } from "./threads.ts";
+import { applyGoneSession, applySession } from "./session-state.ts";
 
 const PR_URL = "https://github.com/org/repo/pull/42";
 const BRANCH = "openmill/job-1";
@@ -100,20 +100,13 @@ function addStarted(job: Partial<NewJob> = {}, run: Partial<NewRun> = {}): Job {
   return inserted;
 }
 
-function makeThread(overrides: Partial<ThreadState> = {}): ThreadState {
+function makeSession(overrides: Partial<SessionState> = {}): SessionState {
   return {
     threadId: "block-1",
-    title: null,
-    link: null,
     status: "done",
     statusUpdatedAt: new Date(),
-    activeRunId: null,
-    latestRunId: null,
     pendingRequestCount: 0,
     pendingBackgroundTasks: 0,
-    branch: null,
-    worktreePath: null,
-    linkedPullRequestUrl: null,
     error: null,
     ...overrides,
   };
@@ -144,14 +137,14 @@ describe("timed statuses", () => {
     const job = addStarted(followup, { kind: "followup", deliveredAt, startSha: "old" });
     const ctx = makeDeps({});
 
-    await applyThread(
+    await applySession(
       ctx,
       job.key,
-      makeThread({ statusUpdatedAt: new Date(deliveredAt.getTime() - 1) }),
+      makeSession({ statusUpdatedAt: new Date(deliveredAt.getTime() - 1) }),
     );
     expect(getJob(db, job.key)?.state).toBe("running");
 
-    await applyThread(ctx, job.key, makeThread({ statusUpdatedAt: doneAt }));
+    await applySession(ctx, job.key, makeSession({ statusUpdatedAt: doneAt }));
     expect(getJob(db, job.key)?.state).toBe("done");
     expect(latestRun(db, job.key)?.statusAt).toEqual(doneAt);
   });
@@ -162,10 +155,10 @@ describe("timed statuses", () => {
     const answered = new Date(Date.now() - 20_000);
     const job = addStarted({}, { deliveredAt });
 
-    await applyThread(
+    await applySession(
       makeDeps({}),
       job.key,
-      makeThread({
+      makeSession({
         status: "running",
         statusUpdatedAt: blockedAt,
         pendingRequestCount: 1,
@@ -178,10 +171,10 @@ describe("timed statuses", () => {
       result: { status: "needs_input", reason: "Which database?" },
     });
 
-    await applyThread(
+    await applySession(
       makeDeps({}, { pr: { url: PR_URL, title: "Add OAuth", state: "OPEN" } }),
       job.key,
-      makeThread({ statusUpdatedAt: answered }),
+      makeSession({ statusUpdatedAt: answered }),
     );
     expect(getJob(db, job.key)).toMatchObject({ state: "done", prUrl: PR_URL });
     expect(latestRun(db, job.key)?.statusAt).toEqual(answered);
@@ -201,8 +194,8 @@ describe("timed statuses", () => {
       },
     );
     const ctx = makeDeps({});
-    const apply = async (status: string, statusUpdatedAt: Date) => {
-      await applyThread(ctx, job.key, makeThread({ status, statusUpdatedAt }));
+    const apply = async (status: SessionState["status"], statusUpdatedAt: Date) => {
+      await applySession(ctx, job.key, makeSession({ status, statusUpdatedAt }));
 
       return getJob(db, job.key)?.state;
     };
@@ -225,13 +218,13 @@ describe("timed statuses", () => {
       { state: "awaiting_push", prUrl: PR_URL },
       { kind: "followup", gate: "closed", startSha, statusAt: new Date() },
     );
-    const thread = makeThread({ statusUpdatedAt: secondsAgo(60) });
+    const session = makeSession({ statusUpdatedAt: secondsAgo(60) });
     const fetched = Promise.withResolvers<void>();
     const ctx = makeMillDeps({ db, onSchedule: fetched.resolve });
-    const watcher = new ThreadWatcher({
+    const watcher = new SessionWatcher({
       db,
-      runners: { rex: makeRunner({ show: async () => thread }) },
-      onThread: async ({ key }, seen) => applyThread(ctx, key, seen as ThreadState),
+      runners: { rex: makeRunner({ show: async () => session }) },
+      onSession: async ({ key }, seen) => applySession(ctx, key, seen as SessionState),
       recheckAt: () => undefined,
       log: () => {},
     });
@@ -265,50 +258,29 @@ describe("timed statuses", () => {
   it("asks for input when the agent never starts", async () => {
     const job = addStarted({}, { deliveredAt: new Date(Date.now() - 121_000) });
 
-    await applyThread(makeDeps({}), job.key, makeThread({ status: "idle", statusUpdatedAt: null }));
+    await applySession(
+      makeDeps({}),
+      job.key,
+      makeSession({ status: "idle", statusUpdatedAt: null }),
+    );
 
     expect(getJob(db, job.key)?.state).toBe("needs_input");
     expect(latestRun(db, job.key)?.result?.reason).toMatch(/never started/);
-  });
-
-  it("reads the full thread of an awaiting_push job, since the list hides its questions", async () => {
-    addStarted({ state: "awaiting_push" });
-
-    const seen: ThreadLookup[] = [];
-    const watcher = new ThreadWatcher({
-      db,
-      runners: {
-        rex: makeRunner({
-          list: async () => [makeThread()],
-          show: async () => makeThread({ pendingRequestCount: 1 }),
-        }),
-      },
-      onThread: async (_job, thread) => {
-        seen.push(thread);
-      },
-      recheckAt: () => undefined,
-      log: () => {},
-    });
-
-    await watcher.poll();
-    await watcher.close();
-
-    expect(seen).toMatchObject([{ pendingRequestCount: 1 }]);
   });
 
   it("looks again at an unchanged idle session once 15 seconds have passed", async () => {
     addStarted({ state: "failed" });
 
     const updatedAt = Date.now();
-    const seen: ThreadLookup[] = [];
+    const seen: SessionLookup[] = [];
     const runner = makeRunner({
-      show: async () => makeThread({ status: "idle", statusUpdatedAt: new Date(updatedAt) }),
+      show: async () => makeSession({ status: "idle", statusUpdatedAt: new Date(updatedAt) }),
     });
-    const watcher = new ThreadWatcher({
+    const watcher = new SessionWatcher({
       db,
       runners: { rex: runner },
-      onThread: async (_job, thread) => {
-        seen.push(thread);
+      onSession: async (_job, session) => {
+        seen.push(session);
       },
       recheckAt: () => undefined,
       log: () => {},
@@ -409,8 +381,8 @@ describe("gone sessions", () => {
   });
 });
 
-async function showWorking(): Promise<ThreadState> {
-  return makeThread({ status: "running" });
+async function showWorking(): Promise<SessionState> {
+  return makeSession({ status: "running" });
 }
 
 function cancel(id: string, runner: Runner) {
@@ -545,7 +517,7 @@ describe("reopened sessions", () => {
         send: async ({ threadId }) => {
           sentTo.push(threadId);
 
-          return { runId: null };
+          return {};
         },
       }),
     });
@@ -574,10 +546,10 @@ describe("reopened sessions", () => {
     });
 
     await openJob(ctx, job, CONFIG);
-    await applyThread(
+    await applySession(
       ctx,
       job.key,
-      makeThread({ threadId: "block-2", statusUpdatedAt: firstStatusAt }),
+      makeSession({ threadId: "block-2", statusUpdatedAt: firstStatusAt }),
     );
 
     expect(getJob(db, job.key)?.state).toBe("failed");
@@ -634,11 +606,11 @@ describe("launches cut short by a crash", () => {
 
     await reconcile(
       makeRunner({
-        show: async () => makeThread({ status: "running" }),
+        show: async () => makeSession({ status: "running" }),
         findSession: async ({ ownedThreadIds }) => {
           owned.push(...ownedThreadIds);
 
-          return { threadId: "block-1", link: null, runId: null, worktreePath: worktree };
+          return "block-1";
         },
       }),
     );

@@ -19,7 +19,7 @@ import type { MillDeps } from "./context.ts";
 import { completeFollowup, createFollowupRunner } from "./followups.ts";
 import { markDependents } from "./pr-events.ts";
 import { makeMillDeps } from "./test-helpers.ts";
-import { applyGoneSession } from "./threads.ts";
+import { applyGoneSession } from "./session-state.ts";
 
 let db: Db;
 let root: string;

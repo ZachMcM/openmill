@@ -1,4 +1,4 @@
-import { prLabel } from "@openmill/core";
+import { RUNNER_LABELS, prLabel } from "@openmill/core";
 import { latestRun, listJobs, listRuns, type Job, type Queryable, type Run } from "@openmill/db";
 import { runnerFor } from "../runner/types.ts";
 import { errorDetail } from "../sys/exec.ts";
@@ -8,10 +8,11 @@ import { attachSession } from "./session.ts";
 
 // Handles a job that was still launching when the server stopped. The runner may have created the
 // session without openmill saving it, and failing the job would leave that agent running.
-export function recoverLaunch(ctx: MillDeps, job: Job, onThreadStarted: () => void): void {
+export function recoverLaunch(ctx: MillDeps, job: Job, onSessionStarted: () => void): void {
   const run = latestRun(ctx.db, job.key);
-  const { displayName, findSession } = runnerFor(ctx.runners, job);
-  const notStarted = `openmill stopped before ${displayName} started the thread`;
+  const { findSession } = runnerFor(ctx.runners, job);
+  const label = RUNNER_LABELS[job.runner];
+  const notStarted = `openmill stopped before ${label} started the thread`;
 
   if (!run?.deliveredAt || !findSession) {
     fail(ctx, job.key, run, notStarted);
@@ -22,11 +23,9 @@ export function recoverLaunch(ctx: MillDeps, job: Job, onThreadStarted: () => vo
   const search = {
     repoPath: job.repoPath,
     worktreePath: job.worktreePath,
-    branchName: job.branchName,
     jobId: job.id,
     prLabel: prLabel(job),
     callerSessionId: job.rexSessionId,
-    launchedAt: run.deliveredAt,
     ownedThreadIds: ownedThreadIds(ctx.db, run),
   };
   const giveUp = (reason: string) => {
@@ -44,11 +43,11 @@ export function recoverLaunch(ctx: MillDeps, job: Job, onThreadStarted: () => vo
         giveUp(notStarted);
       } else if (attachSession(ctx, job, run, found)) {
         ctx.onChange();
-        onThreadStarted();
+        onSessionStarted();
       }
     } catch (error) {
       giveUp(
-        `openmill stopped while ${displayName} was starting the thread, and looking for it failed: ${errorDetail(error)}. Make sure no agent is still working on ${job.branchName} before you requeue`,
+        `openmill stopped while ${label} was starting the thread, and looking for it failed: ${errorDetail(error)}. Make sure no agent is still working on ${job.branchName} before you requeue`,
       );
     }
   });
