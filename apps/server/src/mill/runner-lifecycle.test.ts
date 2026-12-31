@@ -587,7 +587,10 @@ describe("requeue with other settings", () => {
   });
 
   it("starts over with the same note when the new agent's tab opened but the agent never ran", async () => {
-    const job = addStarted({ ...claude, state: "failed" }, { endedAt: new Date() });
+    const job = addStarted(
+      { ...claude, state: "failed", baseBranch: "origin/main", prBaseBranch: "main" },
+      { endedAt: new Date() },
+    );
     // Sending would resume whatever conversation the agent had here before the switch.
     const { ctx, closed, started } = makeSwitching();
 
