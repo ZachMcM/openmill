@@ -1,4 +1,4 @@
-import type { ExecutionSettings, RunnerName } from "@openmill/core";
+import type { ExecutionSettings, RecordedRunner } from "@openmill/core";
 
 export interface ThreadState {
   threadId: string;
@@ -159,13 +159,13 @@ export interface Runner {
   watch?(listener: WatchListener): () => void;
 }
 
-export type Runners = Partial<Record<RunnerName, Runner>>;
+export type Runners = Partial<Record<RecordedRunner, Runner>>;
 
-export function unavailableRunnerReason(runner: RunnerName): string {
+export function unavailableRunnerReason(runner: RecordedRunner): string {
   return `the ${runner} runner isn't available`;
 }
 
-export function runnerFor(runners: Runners, { runner }: { runner: RunnerName }): Runner {
+export function runnerFor(runners: Runners, { runner }: { runner: RecordedRunner }): Runner {
   const found = runners[runner];
 
   if (!found) {
@@ -175,7 +175,7 @@ export function runnerFor(runners: Runners, { runner }: { runner: RunnerName }):
   return found;
 }
 
-export function runnerLabel(runners: Runners, { runner }: { runner: RunnerName }): string {
+export function runnerLabel(runners: Runners, { runner }: { runner: RecordedRunner }): string {
   return runners[runner]?.displayName ?? runner;
 }
 

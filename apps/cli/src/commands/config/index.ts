@@ -24,14 +24,14 @@ import {
 
 const REPO_HELP = "the repo whose overrides to use";
 const SETTINGS_HELP = `
-A repo inherits every key it doesn't set. A repo with another runner doesn't inherit the global
-agent, model, or effort, and one with another agent doesn't inherit the global model or effort.
+A repo inherits every key it doesn't set, except that a repo with another agent doesn't inherit the
+global model or effort.
 
 Setting agent, model, or effort to "default" saves null, which clears the inherited value.
 unset removes the key, so the repo inherits it again.
 
-Changing the runner or agent also removes the settings saved for the old one, so set them in the
-order runner, agent, model, effort. Change the global runner with openmill runner.
+Changing the agent also removes the model and effort saved for the old one, so set the agent first.
+Change the global runner with openmill runner.
 `;
 const KEYS_HELP = `${CONFIG_KEYS.join(", ")}; with --repo: ${REPO_CONFIG_KEYS.join(", ")}`;
 

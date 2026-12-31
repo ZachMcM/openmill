@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createT3Runner, parseThread, startArgs, validateT3Settings } from "./t3.ts";
+import { createT3Runner, parseThread, startArgs } from "./t3.ts";
 
 const input = {
   repoPath: "/src/app",
@@ -20,28 +20,6 @@ const listed = {
   pullRequests: [{ url: "https://github.com/o/r/pull/7", state: "open" }],
   pendingBackgroundTasks: [{ id: "bg" }],
 };
-
-describe("validateT3Settings", () => {
-  const none = { runner: "t3" as const, agent: null, model: null, effort: null };
-
-  it.each([
-    {},
-    { model: "opus" },
-    { agent: "my-claude", model: "opus" },
-    { agent: "claude", model: "opus", effort: "high" },
-  ])("accepts %o", (settings) => {
-    expect(validateT3Settings({ ...none, ...settings })).toBeUndefined();
-  });
-
-  it.each([
-    [{ agent: "claude" }, /needs a model/],
-    [{ agent: "claude", effort: "high" }, /needs a model/],
-    [{ effort: "high" }, /needs an agent and a model/],
-    [{ model: "opus", effort: "high" }, /needs an agent and a model/],
-  ])("rejects %o", (settings, error) => {
-    expect(validateT3Settings({ ...none, ...settings })).toMatch(error);
-  });
-});
 
 describe("startArgs", () => {
   it("drops options T3 can't take without both an agent and a model", () => {

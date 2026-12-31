@@ -19,12 +19,11 @@ import {
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import {
+  AGENT_OPTIONS,
   CLEAR,
   RUNNER_OPTIONS,
-  T3_DEFAULT,
   configValidator,
   pickScope,
-  promptAgent,
   scopeRepo,
   selectValue,
   type Scope,
@@ -185,24 +184,23 @@ async function promptValue(snapshot: Snapshot, key: Key): Promise<string | undef
     case "runner":
       return selectValue(DESCRIPTIONS[key], RUNNER_OPTIONS, text(value), reset);
     case "agent": {
-      const { runner } = snapshot.repo?.resolved ?? snapshot.config;
-      const clear =
-        runner === "t3" ? T3_DEFAULT : { label: "None", hint: "pass --agent for each job" };
+      const clear = { label: "None", hint: "pass --agent for each job" };
 
-      return promptAgent(
-        runner,
-        DESCRIPTIONS[key],
-        inRepo
-          ? { current: explicit === null ? CLEAR : text(value), clear, reset }
-          : { current: text(value), reset: clear },
-      );
+      return inRepo
+        ? selectValue(
+            DESCRIPTIONS[key],
+            [{ ...clear, value: CLEAR }, ...AGENT_OPTIONS],
+            explicit === null ? CLEAR : text(value),
+            reset,
+          )
+        : selectValue(DESCRIPTIONS[key], AGENT_OPTIONS, text(value), clear);
     }
     case "model":
     case "effort":
       return promptText(key, explicit, {
         blank: inRepo
           ? `inherits global (${globalLabel}), "${CLEAR}" clears it`
-          : "uses the runner's or agent's default",
+          : "uses the agent's default",
       });
     case "review_push":
     case "ci_push":

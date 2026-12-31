@@ -28,7 +28,7 @@ function stored(): Record<string, unknown> {
 }
 
 it("keeps null through a write and read, and removes it when unset", async () => {
-  save({ model: "opus" });
+  save({ runner: "rex", model: "opus" });
 
   await writeRepoConfigValue(path, "/work/app", "model", null);
   expect(stored().repos).toEqual({ "/work/app": { model: null } });
@@ -38,7 +38,7 @@ it("keeps null through a write and read, and removes it when unset", async () =>
   expect(stored()).not.toHaveProperty("repos");
 });
 
-it("removes settings that belong to a replaced runner or agent", async () => {
+it("removes settings that belong to a replaced agent", async () => {
   const rex = { runner: "rex", agent: "claude", model: "opus", effort: "high" };
 
   save(rex);
@@ -50,13 +50,9 @@ it("removes settings that belong to a replaced runner or agent", async () => {
   expect(stored()).toMatchObject({ runner: "rex", agent: "codex" });
   expect(stored()).not.toHaveProperty("model");
   expect(stored()).not.toHaveProperty("effort");
-
-  await writeSetupFields(path, { runner: "t3" });
-  expect(stored()).toMatchObject({ runner: "t3" });
-  expect(stored()).not.toHaveProperty("agent");
 });
 
-it("removes only the settings saved for the runner or agent that a config edit replaces", async () => {
+it("removes only the settings saved for the agent that a config edit replaces", async () => {
   const app = "/work/app";
   const repo = async () => (await readConfig(path)).repos?.[app];
   const rex = { runner: "rex", agent: "claude", model: "opus", effort: "high" };
@@ -75,11 +71,31 @@ it("removes only the settings saved for the runner or agent that a config edit r
   await writeRepoConfigValue(path, app, "agent", "codex");
   expect(await repo()).toEqual({ agent: "codex", base: "dev" });
 
-  await writeRepoConfigValue(path, app, "runner", "t3");
-  expect(await repo()).toEqual({ runner: "t3", base: "dev" });
-
   await writeConfigValue(path, "agent", null);
   expect(stored()).toMatchObject({ runner: "rex", agent: null });
   expect(stored()).not.toHaveProperty("model");
   expect(stored()).not.toHaveProperty("effort");
+});
+
+it("removes old T3 Code settings on the first write and keeps the ones saved after it", async () => {
+  save({
+    setupComplete: true,
+    agent: "claudeAgent",
+    model: "opus",
+    prompts: { feature: "Mine." },
+    repos: { "/work/app": { runner: "t3", agent: "codex", model: "gpt", base: "dev" } },
+  });
+
+  await writeConfigValue(path, "agent", "claude");
+  await writeConfigValue(path, "model", "sonnet");
+
+  expect(stored()).toEqual({
+    $schema: "./config.schema.json",
+    setupComplete: true,
+    runner: "rex",
+    agent: "claude",
+    model: "sonnet",
+    prompts: { feature: "Mine." },
+    repos: { "/work/app": { base: "dev" } },
+  });
 });

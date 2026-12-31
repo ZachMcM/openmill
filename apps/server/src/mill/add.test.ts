@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_CONFIG, type AddRequest, type Config } from "@openmill/core";
+import { DEFAULT_CONFIG, type AddRequest, type AgentName, type Config } from "@openmill/core";
 import {
   insertJob,
   insertRun,
@@ -17,6 +17,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ApiError } from "../http/validate.ts";
 import { addBatch, addJob } from "./add.ts";
 import { makeMillDeps, makeRunner } from "./test-helpers.ts";
+
+const CONFIG: Config = { ...DEFAULT_CONFIG, agent: "claude" };
 
 let db: Db;
 const tempDirs: string[] = [];
@@ -89,13 +91,13 @@ describe("addBatch", () => {
           promptReq(repo, { id: "schema" }),
         ],
       },
-      DEFAULT_CONFIG,
+      CONFIG,
     );
 
     expect(result.jobs).toEqual([
-      { id: "ui", action: "added", runner: "t3", agent: null, dependsOn: ["api"] },
-      { id: "api", action: "added", runner: "t3", agent: null, dependsOn: ["schema"] },
-      { id: "schema", action: "added", runner: "t3", agent: null, dependsOn: [] },
+      { id: "ui", action: "added", runner: "rex", agent: "claude", dependsOn: ["api"] },
+      { id: "api", action: "added", runner: "rex", agent: "claude", dependsOn: ["schema"] },
+      { id: "schema", action: "added", runner: "rex", agent: "claude", dependsOn: [] },
     ]);
     expect(schedules).toBe(1);
     expect(depEdgesById()).toEqual([
@@ -141,23 +143,23 @@ describe("addBatch", () => {
           },
         ],
       },
-      DEFAULT_CONFIG,
+      CONFIG,
     );
 
     expect(result.jobs).toEqual([
-      { id: "eng-140", action: "added", runner: "t3", agent: null, dependsOn: [] },
+      { id: "eng-140", action: "added", runner: "rex", agent: "claude", dependsOn: [] },
       {
         id: "add-tests-login-api",
         action: "added",
-        runner: "t3",
-        agent: null,
+        runner: "rex",
+        agent: "claude",
         dependsOn: ["eng-140"],
       },
       {
         id: "add-tests-login-api-2",
         action: "added",
-        runner: "t3",
-        agent: null,
+        runner: "rex",
+        agent: "claude",
         dependsOn: ["add-tests-login-api"],
       },
     ]);
@@ -171,9 +173,9 @@ describe("addBatch", () => {
     const repo = createRepo();
     const ctx = makeMillDeps({ db });
 
-    await addJob(ctx, promptReq(repo, { id: "a" }), DEFAULT_CONFIG);
-    await addJob(ctx, promptReq(repo, { id: "b", dependsOn: ["a"] }), DEFAULT_CONFIG);
-    await addJob(ctx, promptReq(repo, { id: "c", dependsOn: ["a", "b"] }), DEFAULT_CONFIG);
+    await addJob(ctx, promptReq(repo, { id: "a" }), CONFIG);
+    await addJob(ctx, promptReq(repo, { id: "b", dependsOn: ["a"] }), CONFIG);
+    await addJob(ctx, promptReq(repo, { id: "c", dependsOn: ["a", "b"] }), CONFIG);
 
     // Removing b -> a while updating c -> [b] would fail if done one-by-one in the wrong order.
     const result = await addBatch(
@@ -185,13 +187,13 @@ describe("addBatch", () => {
           promptReq(repo, { id: "d", dependsOn: ["c"] }),
         ],
       },
-      DEFAULT_CONFIG,
+      CONFIG,
     );
 
     expect(result.jobs).toEqual([
-      { id: "b", action: "updated", runner: "t3", agent: null, dependsOn: [] },
-      { id: "c", action: "updated", runner: "t3", agent: null, dependsOn: ["b"] },
-      { id: "d", action: "added", runner: "t3", agent: null, dependsOn: ["c"] },
+      { id: "b", action: "updated", runner: "rex", agent: "claude", dependsOn: [] },
+      { id: "c", action: "updated", runner: "rex", agent: "claude", dependsOn: ["b"] },
+      { id: "d", action: "added", runner: "rex", agent: "claude", dependsOn: ["c"] },
     ]);
     expect(depEdgesById()).toEqual([
       ["c", "b"],
@@ -218,7 +220,7 @@ describe("addBatch", () => {
             promptReq(repo, { id: "broken", dependsOn: ["missing"] }),
           ],
         },
-        DEFAULT_CONFIG,
+        CONFIG,
       ),
     ).rejects.toThrow(/unknown job missing/);
 
@@ -231,7 +233,7 @@ describe("addBatch", () => {
             promptReq(repo, { id: "b", dependsOn: ["a"] }),
           ],
         },
-        DEFAULT_CONFIG,
+        CONFIG,
       ),
     ).rejects.toThrow(/dependency cycle/);
 
@@ -245,7 +247,7 @@ describe("addBatch", () => {
             promptReq(repo, { id: "c", dependsOn: ["a", "b"] }),
           ],
         },
-        DEFAULT_CONFIG,
+        CONFIG,
       ),
     ).rejects.toThrow(/ancestor chain/);
 
@@ -257,8 +259,8 @@ describe("addBatch", () => {
     const repo = createRepo();
     const ctx = makeMillDeps({ db });
 
-    await addJob(ctx, promptReq(repo, { id: "a" }), DEFAULT_CONFIG);
-    await addJob(ctx, promptReq(repo, { id: "b", dependsOn: ["a"] }), DEFAULT_CONFIG);
+    await addJob(ctx, promptReq(repo, { id: "a" }), CONFIG);
+    await addJob(ctx, promptReq(repo, { id: "b", dependsOn: ["a"] }), CONFIG);
 
     await expect(
       addBatch(
@@ -269,7 +271,7 @@ describe("addBatch", () => {
             promptReq(repo, { id: "a", dependsOn: ["b"] }),
           ],
         },
-        DEFAULT_CONFIG,
+        CONFIG,
       ),
     ).rejects.toThrow(/dependency cycle/);
 
@@ -318,7 +320,7 @@ describe("addBatch", () => {
             promptReq(repo, { id: "running-2", force: false }),
           ],
         },
-        DEFAULT_CONFIG,
+        CONFIG,
       ),
     ).rejects.toThrow(ApiError);
 
@@ -326,19 +328,19 @@ describe("addBatch", () => {
     expect(latestRun(db, running.key)?.id).toBe(run.id);
     expect(latestRun(db, running.key)?.endedAt).toBeNull();
 
-    // Invalid agent without model also leaves DB untouched.
+    // An agent openmill can't run also leaves DB untouched.
     await expect(
       addBatch(
         ctx,
         {
           jobs: [
             promptReq(repo, { id: "brand-new" }),
-            promptReq(repo, { id: "bad-opts", agent: "claudeAgent" }),
+            { ...promptReq(repo, { id: "bad-opts" }), agent: "claudeAgent" as AgentName },
           ],
         },
-        DEFAULT_CONFIG,
+        CONFIG,
       ),
-    ).rejects.toThrow(/bad-opts.*needs a model/);
+    ).rejects.toThrow(/bad-opts.*can't run the agent "claudeAgent"/);
 
     expect(listJobs(db).map((job) => job.id)).toEqual(["running-1", "running-2"]);
 
@@ -354,16 +356,16 @@ describe("addBatch", () => {
           promptReq(repo, { id: "running-2", force: true, dependsOn: ["running-1"] }),
         ],
       },
-      DEFAULT_CONFIG,
+      CONFIG,
     );
 
     expect(forced.jobs).toEqual([
-      { id: "running-1", action: "requeued", runner: "t3", agent: null, dependsOn: [] },
+      { id: "running-1", action: "requeued", runner: "rex", agent: "claude", dependsOn: [] },
       {
         id: "running-2",
         action: "requeued",
-        runner: "t3",
-        agent: null,
+        runner: "rex",
+        agent: "claude",
         dependsOn: ["running-1"],
       },
     ]);
@@ -381,7 +383,7 @@ describe("addBatch", () => {
         {
           jobs: [promptReq(repo, { id: "dup" }), promptReq(repo, { id: "dup" })],
         },
-        DEFAULT_CONFIG,
+        CONFIG,
       ),
     ).rejects.toThrow(/duplicate job id "dup"/);
 
@@ -410,7 +412,7 @@ describe("addBatch", () => {
             },
           ],
         },
-        DEFAULT_CONFIG,
+        CONFIG,
       ),
     ).rejects.toThrow(/duplicate target for eng-140/);
 
@@ -439,7 +441,7 @@ describe("addBatch", () => {
             },
           ],
         },
-        DEFAULT_CONFIG,
+        CONFIG,
       ),
     ).rejects.toThrow(/duplicate target for gh-123/);
 
@@ -461,7 +463,7 @@ describe("addBatch", () => {
             promptReq(repoB, { id: "child", dependsOn: ["shared-id"] }),
           ],
         },
-        DEFAULT_CONFIG,
+        CONFIG,
       ),
     ).rejects.toThrow(/unknown job shared-id/);
 
@@ -477,13 +479,13 @@ describe("addBatch", () => {
           promptReq(repoB, { id: "child", dependsOn: ["shared-id"] }),
         ],
       },
-      DEFAULT_CONFIG,
+      CONFIG,
     );
 
     expect(result.jobs).toEqual([
-      { id: "shared-id", action: "added", runner: "t3", agent: null, dependsOn: [] },
-      { id: "shared-id", action: "added", runner: "t3", agent: null, dependsOn: [] },
-      { id: "child", action: "added", runner: "t3", agent: null, dependsOn: ["shared-id"] },
+      { id: "shared-id", action: "added", runner: "rex", agent: "claude", dependsOn: [] },
+      { id: "shared-id", action: "added", runner: "rex", agent: "claude", dependsOn: [] },
+      { id: "child", action: "added", runner: "rex", agent: "claude", dependsOn: ["shared-id"] },
     ]);
     expect(listJobs(db)).toHaveLength(3);
   });
@@ -493,22 +495,17 @@ describe("addBatch", () => {
     const ctx = makeMillDeps({ db });
     const stored = () => listJobs(db)[0];
 
-    const rex: Config = { ...DEFAULT_CONFIG, runner: "rex" };
-
-    await expect(addJob(ctx, promptReq(repo, { id: "job" }), rex)).rejects.toMatchObject({
-      status: 400,
-      message: expect.stringContaining("Rex needs an agent"),
-    });
+    await expect(addJob(ctx, promptReq(repo, { id: "job" }), DEFAULT_CONFIG)).rejects.toMatchObject(
+      { status: 400, message: expect.stringContaining("Rex needs an agent") },
+    );
     expect(listJobs(db)).toEqual([]);
 
-    const rexCodex: Config = { ...DEFAULT_CONFIG, runner: "rex", agent: "codex" };
+    const codex: Config = { ...DEFAULT_CONFIG, agent: "codex" };
 
-    await addJob(ctx, promptReq(repo, { id: "job", effort: "high" }), rexCodex);
+    await addJob(ctx, promptReq(repo, { id: "job", effort: "high" }), codex);
     expect(stored()).toMatchObject({ runner: "rex", agent: "codex", model: null });
 
-    const t3Claude: Config = { ...DEFAULT_CONFIG, agent: "claude" };
-
-    await addJob(ctx, promptReq(repo, { id: "job" }), t3Claude);
+    await addJob(ctx, promptReq(repo, { id: "job" }), CONFIG);
     expect(stored()).toMatchObject({ runner: "rex", agent: "codex", effort: "high" });
 
     updateJob(db, stored()?.key as number, {
@@ -516,38 +513,25 @@ describe("addBatch", () => {
       threadId: "block-1",
       agentSessionId: "session-1",
     });
-    await expect(
-      addJob(ctx, promptReq(repo, { id: "job", force: true, agent: "codex" }), t3Claude),
-    ).rejects.toThrow(/needs a model to use the agent "codex"/);
-
-    await addJob(ctx, promptReq(repo, { id: "job", force: true, agent: null }), t3Claude);
+    await addJob(ctx, promptReq(repo, { id: "job", force: true }), CONFIG);
     expect(stored()).toMatchObject({
-      runner: "t3",
-      agent: null,
+      runner: "rex",
+      agent: "claude",
       effort: null,
       threadId: null,
       agentSessionId: null,
     });
   });
 
-  it("picks the runner from the job, then the repo's config, then the global config", async () => {
+  it("uses the repo's settings over the global ones and saves the caller's Rex session", async () => {
     const [app, other] = [createRepo(), createRepo()];
-    const lookups: Array<string | undefined> = [];
     const ctx = makeMillDeps({
       db,
-      runners: {
-        t3: makeRunner(),
-        rex: makeRunner({
-          callerSessionId: async (block) => {
-            lookups.push(block);
-
-            return "session-1";
-          },
-        }),
-      },
+      runners: { rex: makeRunner({ callerSessionId: async (block) => `session of ${block}` }) },
     });
     const config: Config = {
       ...DEFAULT_CONFIG,
+      agent: "codex",
       repos: { [app]: { runner: "rex", agent: "claude", model: "opus", effort: "high" } },
     };
 
@@ -555,39 +539,40 @@ describe("addBatch", () => {
       ctx,
       {
         rexBlock: "block-1",
-        jobs: [promptReq(app, { id: "flag", runner: "t3" }), promptReq(other, { id: "global" })],
+        jobs: [promptReq(app, { id: "repo" }), promptReq(other, { id: "global" })],
       },
       config,
     );
-    expect(lookups).toEqual([]);
 
-    const result = await addJob(
-      ctx,
-      { ...promptReq(app, { id: "repo" }), rexBlock: "block-1" },
-      config,
-    );
+    const rex = { runner: "rex", rexSessionId: "session of block-1" };
 
-    expect(result).toEqual({ id: "repo", action: "added", runner: "rex", agent: "claude" });
-    expect(lookups).toEqual(["block-1"]);
+    expect(listJobs(db).toSorted((x, y) => x.id.localeCompare(y.id))).toMatchObject([
+      { ...rex, id: "global", agent: "codex", model: null, effort: null },
+      { ...rex, id: "repo", agent: "claude", model: "opus", effort: "high" },
+    ]);
+  });
 
-    const none = { agent: null, model: null, effort: null, rexSessionId: null };
+  it("moves an unstarted T3 Code job to the config's settings when it's added again", async () => {
+    const repo = createRepo();
+    const ctx = makeMillDeps({ db });
 
-    expect(new Map(listJobs(db).map((job) => [job.id, job]))).toMatchObject(
-      new Map([
-        ["flag", expect.objectContaining({ runner: "t3", ...none })],
-        ["global", expect.objectContaining({ runner: "t3", ...none })],
-        [
-          "repo",
-          expect.objectContaining({
-            runner: "rex",
-            agent: "claude",
-            model: "opus",
-            effort: "high",
-            rexSessionId: "session-1",
-          }),
-        ],
-      ]),
-    );
+    insertJob(db, {
+      id: "job",
+      repoPath: repo,
+      targetKind: "prompt",
+      targetRef: "Do the work",
+      branchName: "openmill/job",
+      worktreePath: join(repo, "old"),
+      runner: "t3",
+      agent: "claudeAgent",
+      model: "anthropic/opus",
+      effort: "high",
+    });
+    await addJob(ctx, promptReq(repo, { id: "job" }), CONFIG);
+
+    expect(listJobs(db)).toMatchObject([
+      { runner: "rex", agent: "claude", model: null, effort: null },
+    ]);
   });
 
   it("applies batch defaults between the repo's config and each job", async () => {
@@ -607,7 +592,6 @@ describe("addBatch", () => {
           promptReq(repo, { id: "inherits" }),
           promptReq(repo, { id: "same-runner", runner: "rex" }),
           promptReq(repo, { id: "other-agent", agent: "codex" }),
-          promptReq(repo, { id: "other-runner", runner: "t3", model: "gpt" }),
           promptReq(repo, { id: "cleared", model: null }),
         ],
       },
@@ -623,7 +607,6 @@ describe("addBatch", () => {
       inherits: ["rex", "claude", "sonnet", "low"],
       "same-runner": ["rex", "claude", "sonnet", "low"],
       "other-agent": ["rex", "codex", null, null],
-      "other-runner": ["t3", null, "gpt", null],
       cleared: ["rex", "claude", null, "low"],
     });
   });
@@ -645,7 +628,7 @@ describe("addBatch", () => {
     expect(listJobs(db)).toMatchObject([{ agent: "claude", model: null, effort: "high" }]);
   });
 
-  it("drops saved settings that belong to the runner or agent a queued job leaves", async () => {
+  it("drops saved settings that belong to the agent a queued job leaves", async () => {
     const repo = createRepo();
     const ctx = makeMillDeps({ db });
     const stored = () => listJobs(db)[0];
@@ -655,15 +638,5 @@ describe("addBatch", () => {
     await add({ runner: "rex", agent: "claude", model: "opus", effort: "high" });
     await add({ agent: "codex" });
     expect(stored()).toMatchObject({ runner: "rex", agent: "codex", model: null, effort: null });
-
-    const freshWorktree = stored()?.worktreePath;
-
-    updateJob(db, stored()?.key as number, { worktreePath: join(repo, "old") });
-    await add({ runner: "t3" });
-    expect(stored()).toMatchObject({
-      runner: "t3",
-      agent: null,
-      worktreePath: freshWorktree,
-    });
   });
 });

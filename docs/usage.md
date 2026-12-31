@@ -1,51 +1,37 @@
 # Usage
 
-How to choose a runner, queue work with `openmill add`, adopt existing PRs or branches with
+How to choose an agent, queue work with `openmill add`, adopt existing PRs or branches with
 `openmill adopt`, stack dependent PRs, run interactive sessions, watch jobs, and customize prompts.
 
-## Choosing a runner
+## Choosing an agent
 
-The runner is where new jobs run, `t3` for T3 Code or `rex` for Rex. The agent is what does the work
-inside it. They are separate settings:
+The runner is where new jobs run, and Rex is the only one. The agent is what does the work inside
+it:
 
 ```sh
-openmill runner                      # print the current runner and default agent
-openmill runner t3                   # run new jobs in T3 Code
-openmill runner rex --agent claude   # run new jobs in Rex with Claude Code
+openmill runner                      # print the runner and default agent, model, and effort
+openmill runner rex --agent claude   # check Rex and Claude Code, and make them the default
 openmill config set agent codex      # change the default agent
-```
-
-Rex needs an agent. T3 Code doesn't, because its project settings pick one. If you do set an agent for
-T3 Code, set a model too:
-
-```sh
-openmill runner t3
-openmill config set agent codex
-openmill config set model gpt-5
 ```
 
 These settings are the global defaults. You can override them for one repo or one job:
 
 ```sh
-openmill config set runner rex --repo .     # run this repo's new jobs in Rex
-openmill config set agent codex --repo .    # with Codex
-openmill add docs/auth.md --runner t3       # run one job in T3 Code
-openmill adopt 42 --runner rex --agent claude
+openmill config set agent codex --repo .    # run this repo's new jobs with Codex
+openmill add docs/auth.md --agent pi        # run one job with Pi
+openmill adopt 42 --agent claude
 ```
 
-A job's flags win over the repo's settings, which win over the global ones. Another runner doesn't
-inherit the agent, model, or effort, and another agent doesn't inherit the model or effort. See
-[Runner, agent, model, and effort](./configuration.md#runner-agent-model-and-effort).
+A job's flags win over the repo's settings, which win over the global ones. Another agent doesn't
+inherit the model or effort. See [Runner, agent, model, and
+effort](./configuration.md#runner-agent-model-and-effort).
 
-`openmill runner` checks that the runner works before saving it, and applies the change without a
-restart. See [If the runner isn't installed yet](./installation.md#if-the-runner-isnt-installed-yet)
-for what happens when the check fails.
+`openmill runner` checks that Rex and the agent work before saving, and applies the change without a
+restart. See [If Rex isn't installed yet](./installation.md#if-rex-isnt-installed-yet) for what
+happens when the check fails.
 
-A job keeps the runner and agent it was added with. After a switch, openmill tells you how many
-unfinished jobs stay on the other runner, and their follow-ups, `open`, and `cancel` still go there.
-Keep that runner installed until they finish. To move a job that hasn't started, re-add it with
-`--runner`. To move a started job, add `--force` too, which starts it from scratch. openmill refuses
-if the job's T3 Code thread is still busy or its worktree holds work that isn't on `origin`.
+A job keeps the agent it was added with. To change it on a job that hasn't started, re-add it with
+`--agent`. To change it on a started job, add `--force` too, which starts it from scratch.
 
 ### Rex jobs
 
@@ -77,7 +63,7 @@ You can type to the agent at any time. openmill notices the new turn and waits f
 
 If the session is full, close a tab in that session before retrying the job.
 
-### Approvals on Rex
+### Approvals
 
 Rex jobs start in the most automatic mode that still has a safety check, if the agent has one:
 
@@ -99,15 +85,13 @@ Each job runs in a new worktree, which some agents ask you to trust:
 - **Pi** asks when the repo has project settings, extensions, or skills. Pick "Trust parent folder"
   the first time to cover the repo's later jobs.
 
-T3 Code jobs use whatever approval settings T3 Code has.
-
 ## Queueing targets
 
 openmill doesn't use YAML frontmatter, read your markdown files itself, or fetch issues from GitHub,
 Linear, Jira, or Notion. Instead, `openmill add` drops the target path, URL, or inline prompt into a
 built-in prompt preamble and starts the agent. The agent reads local files from disk, reads GitHub
 issues with `gh`, and pulls Linear, Jira, and Notion tickets through the MCP servers you configured
-in T3 Code, or in the agent itself for Rex jobs.
+in the agent itself.
 
 | Target type    | Example                                                                              | Derived ID                 |
 | -------------- | ------------------------------------------------------------------------------------ | -------------------------- |
@@ -126,12 +110,8 @@ issue reuses its existing job. For reused IDs and explicit `--id` values, unstar
 place and started jobs need `--force`.
 
 You can override defaults for a single job with `--base`, `--runner`, `--agent`, `--model`, and
-`--effort`. What they accept depends on the runner:
-
-- **T3 Code.** Without an agent, jobs use the T3 Code project's defaults. `--agent` is `claude`,
-  `codex`, `agy`, or any provider instance ID, and needs `--model`. `--effort` needs both.
-- **Rex.** `--agent` is `claude`, `codex`, `pi`, `grok`, or `agy`, and defaults to your configured
-  agent. With no model or effort from a flag or config, the agent uses its own defaults.
+`--effort`. `--agent` is `claude`, `codex`, `pi`, `grok`, or `agy`, and defaults to your configured
+agent. With no model or effort from a flag or config, the agent uses its own defaults.
 
 Pass `default` to `--agent`, `--model`, or `--effort` to ignore the configured value for this job.
 
@@ -198,9 +178,8 @@ CLI flags (`--repo`, `--base`, `--runner`, `--agent`, `--model`, `--effort`, `--
 the batch when a job does not set its own value, and override top-level JSON defaults. Passing
 `--force` on the CLI forces every job in the batch.
 
-A job that sets another `runner` doesn't get the shared `agent`, `model`, or `effort`, and a job that
-sets another `agent` doesn't get the shared `model` or `effort`. In this batch, `docs` runs in T3 Code
-with its project defaults, and `api` runs Claude Code with its own default model:
+A job that sets another `agent` doesn't get the shared `model` or `effort`. In this batch, `auth`
+runs Codex with `gpt-5`, and `api` runs Claude Code with its own default model:
 
 ```json
 {
@@ -209,8 +188,7 @@ with its project defaults, and `api` runs Claude Code with its own default model
   "model": "gpt-5",
   "jobs": [
     { "id": "auth", "target": "docs/auth.md" },
-    { "id": "api", "target": "docs/api.md", "agent": "claude" },
-    { "id": "docs", "prompt": "Fix the broken links in docs/", "runner": "t3" }
+    { "id": "api", "target": "docs/api.md", "agent": "claude" }
   ]
 }
 ```
@@ -242,8 +220,7 @@ If the target has an open same-repo PR, the job starts in `done`:
 - Other jobs can stack on it immediately with `openmill add ... --deps <id>`.
 - If the PR targets another tracked job's branch and you omit `--deps`, openmill links that parent
   job automatically. When the parent merges, openmill rebases and retargets the adopted PR.
-- On T3 Code, openmill attaches an existing thread if it's on the PR's branch. Otherwise, and always
-  on Rex, it only starts an agent when a follow-up or conflicting restack needs one.
+- openmill only starts an agent when a follow-up or conflicting restack needs one.
 
 If you adopt a branch that doesn't have an open PR yet, the job starts in `needs_input` and waits
 for a PR on that branch. Once you open a PR on GitHub, openmill promotes the job to `done`, starts
@@ -251,8 +228,8 @@ watching it, and unblocks any queued children that depend on it. Fork PRs, close
 and the repo's default branch can't be adopted.
 
 openmill never takes over your own checkout of an adopted branch. Restacks and follow-ups run in a
-worktree openmill or T3 Code creates, so switch your checkout off the branch before they need to
-run. If it's still checked out, the job moves to `needs_input` with a message saying where.
+worktree openmill creates, so switch your checkout off the branch before they need to run. If it's
+still checked out, the job moves to `needs_input` with a message saying where.
 
 ## Interactive mode
 
@@ -264,10 +241,10 @@ own):
 openmill add --interactive --id billing-migration --deps eng-141
 ```
 
-openmill creates the stacked git worktree and starts a T3 Code thread or Rex tab without the
-automatic PR workflow instructions. Open it with `openmill open billing-migration` and work in it as
-usual. Once you open a draft PR on that branch, openmill picks it up automatically, watches CI and
-reviews, runs follow-ups, and unblocks any jobs that depend on `billing-migration`.
+openmill creates the stacked git worktree and starts a Rex tab without the automatic PR workflow
+instructions. Open it with `openmill open billing-migration` and work in it as usual. Once you open
+a draft PR on that branch, openmill picks it up automatically, watches CI and reviews, runs
+follow-ups, and unblocks any jobs that depend on `billing-migration`.
 
 ## Watching and managing jobs
 
@@ -284,8 +261,8 @@ openmill watch                          # live interactive terminal view over SS
 openmill show eng-142                   # worktree, branch, PR, and runner details
 openmill show eng-142 --runs            # also list every run, its trigger, and its result
 openmill show eng-142 --json            # job details and run history as JSON
-openmill open eng-142                   # open the job's T3 Code thread or Rex tab
-openmill cancel eng-142                 # cancel the job, and interrupt its turn on Rex
+openmill open eng-142                   # open the job's Rex tab
+openmill cancel eng-142                 # cancel the job, and interrupt its turn
 openmill requeue eng-142                # retry a failed job, or a needs_input job with an open PR
 openmill prune --dry-run                # list the finished jobs prune would delete
 openmill prune --older-than 1w          # delete finished jobs untouched for a week
@@ -299,11 +276,8 @@ Plain `openmill ls` hides `merged`, `cancelled`, and `closed` jobs and reports h
 `openmill watch` accepts the same filter flags as `openmill ls`, subscribes to the server's SSE
 stream (`GET /events`) on the Unix socket, updates in place as jobs transition, and reconnects if
 the server restarts. In a terminal, move through jobs with `↑`/`↓` or `j`/`k`, then press `i` or
-`enter` to show the job's details, `o` to open the T3 Code thread or Rex tab, `p` to open the PR, `r`
-to requeue, `c` to cancel (with confirmation), or `q` to exit.
-
-`openmill cancel <id>` interrupts the turn of a Rex job. It can't interrupt a T3 Code turn, so if one is
-still running, it prints the thread link and you stop it in T3 Code.
+`enter` to show the job's details, `o` to open the Rex tab, `p` to open the PR, `r` to requeue, `c`
+to cancel (with confirmation), or `q` to exit.
 
 `openmill prune` deletes finished jobs and removes the worktrees and branches of closed and
 cancelled jobs when nothing would be lost. See [CLI reference](cli.md#openmill-prune).
@@ -334,8 +308,7 @@ openmill ignores bot reviewers such as Copilot or CodeRabbit until you add their
 openmill splits every run prompt into two parts:
 
 1. A built-in context preamble with the target, target-specific read instructions for files and
-   tickets, branch and base branch details, and PR threads or failing checks on follow-ups. On T3 Code,
-   it also asks the agent to name its thread after the PR.
+   tickets, branch and base branch details, and PR threads or failing checks on follow-ups.
 2. Configurable workflow instructions for `feature` and `followup` runs.
 
 Inspect and edit instructions globally or per repo:

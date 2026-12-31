@@ -1,15 +1,12 @@
 import {
   configQuerySchema,
   configSetSchema,
-  isAgent,
   isConfigKey,
   isRepoConfigKey,
   parseConfigValue,
   parseRepoConfigValue,
   unknownConfigKey,
-  unsupportedAgent,
   type ParsedValue,
-  type RunnerName,
 } from "@openmill/core";
 import { Hono } from "hono";
 import type { ConfigStore } from "../../sys/config-store.ts";
@@ -39,19 +36,6 @@ function parsedValue<T>(result: ParsedValue<T>): T {
   return result.value;
 }
 
-// T3 Code takes any provider instance ID, but Rex can only start the agents it knows.
-function checkAgent(key: string, value: unknown, runner: RunnerName): void {
-  if (key !== "agent" || runner !== "rex" || value === null) {
-    return;
-  }
-
-  const agent = String(value);
-
-  if (!isAgent(agent)) {
-    throw new ApiError(400, unsupportedAgent(agent));
-  }
-}
-
 export function configRoutes(config: ConfigStore) {
   return new Hono()
     .get("/", validate("query", configQuerySchema), async (c) => {
@@ -73,17 +57,12 @@ export function configRoutes(config: ConfigStore) {
         if (repo !== undefined) {
           const key = repoKey(c.req.param("key"));
           const parsed = parsedValue(parseRepoConfigValue(key, value));
-          const repoPath = await repoRoot(repo);
 
-          checkAgent(key, parsed, config.getRepo(repoPath).resolved.runner);
-
-          return c.json({ config: await config.setRepo(repoPath, key, parsed) });
+          return c.json({ config: await config.setRepo(await repoRoot(repo), key, parsed) });
         }
 
         const key = globalKey(c.req.param("key"));
         const parsed = parsedValue(parseConfigValue(key, value));
-
-        checkAgent(key, parsed, config.get().runner);
 
         return c.json({ config: await config.set(key, parsed) });
       },

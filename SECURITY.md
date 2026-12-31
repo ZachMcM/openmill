@@ -15,12 +15,11 @@ openmill runs completely on your machine.
 
 - **No network listener.** The server listens on a Unix socket at `~/.openmill/server.sock` with
   mode `0600` and never binds a TCP port. Any process running as your user can talk to it.
-- **Your credentials.** openmill runs `git`, `gh`, and `t3` or `rex` as you. Agents have the same
-  access you do, including push access to your repos and any MCP servers you configured for them.
-- **Agent approvals.** On Rex, Claude Code runs in its `auto` permission mode. Codex runs in its
-  workspace sandbox with network access and an automatic approval reviewer. Grok Build and
-  Antigravity run in their `auto` modes. Pi has no approvals, so it can run any command as you. On T3
-  Code, T3 Code's own settings apply.
+- **Your credentials.** openmill runs `git`, `gh`, and `rex` as you. Agents have the same access you
+  do, including push access to your repos and any MCP servers you configured for them.
+- **Agent approvals.** Claude Code runs in its `auto` permission mode. Codex runs in its workspace
+  sandbox with network access and an automatic approval reviewer. Grok Build and Antigravity run in
+  their `auto` modes. Pi has no approvals, so it can run any command as you.
 - **Local state.** Config, the SQLite database, logs, and worktrees all live under `~/.openmill`
   (or `OPENMILL_HOME`). openmill doesn't write anything to your repos except the branches its jobs
   push.

@@ -30,6 +30,7 @@ function addJob(id: string, state: string, repoPath = "/repo") {
     targetRef: `${id}.md`,
     branchName: `openmill/${id}`,
     worktreePath: `/worktrees/${id}`,
+    runner: "rex",
   });
 }
 
@@ -157,4 +158,23 @@ it("requeues failed and needs_input jobs but leaves the push of an awaiting_push
     message: expect.stringMatching(/detects it automatically.*openmill open unpushed/),
   });
   expect(getJob(db, unpushed.key)).toMatchObject({ state: "awaiting_push", nextRun: null });
+});
+
+it("won't requeue a failed T3 Code job, and leaves it as it was", async () => {
+  const { key } = addJob("old", "failed");
+
+  updateJob(db, key, { runner: "t3", agent: "claudeAgent", threadId: "t-1", prUrl: "https://pr" });
+
+  const job = getJob(db, key)!;
+
+  await expect(requeueJob(makeMillDeps({ db }), job)).rejects.toMatchObject({
+    status: 409,
+    message: expect.stringContaining("--id old --force"),
+  });
+  expect(showJob(db, getJob(db, key)!)).toMatchObject({
+    state: "failed",
+    runner: "t3",
+    agent: "claudeAgent",
+    threadId: "t-1",
+  });
 });

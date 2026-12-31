@@ -19,7 +19,9 @@ describe("config", () => {
     expect(parseConfigValue("concurrency", "0").ok).toBe(false);
     expect(parseConfigValue("concurrency", "1.5").ok).toBe(false);
     expect(parseConfigValue("agent", "codex")).toEqual({ ok: true, value: "codex" });
-    expect(parseConfigValue("agent", " my-claude ")).toEqual({ ok: true, value: "my-claude" });
+    expect(parseConfigValue("agent", " claude ")).toEqual({ ok: true, value: "claude" });
+    expect(parseConfigValue("agent", "claudeAgent").ok).toBe(false);
+    expect(parseRepoConfigValue("runner", "t3").ok).toBe(false);
     expect(parseConfigValue("agent", " ").ok).toBe(false);
     expect(parseConfigValue("notify_desktop", "false")).toEqual({ ok: true, value: false });
     expect(parseConfigValue("notify_desktop", "no").ok).toBe(false);
@@ -93,13 +95,14 @@ describe("config", () => {
       repos: { "/work/app": { runner: "tmux", agent: " ", model: " " } },
     });
 
-    expect(invalid.runner).toBe("t3");
+    expect(invalid.runner).toBe("rex");
     expect(invalid.agent).toBeUndefined();
     expect(invalid.repos).toEqual({ "/work/app": {} });
   });
 
   it("reads null as a cleared agent, model, or effort and drops it for other keys", () => {
     const config = resolveConfig({
+      runner: "rex",
       agent: "claude",
       model: "opus",
       effort: null,
@@ -137,7 +140,7 @@ describe("config", () => {
     const global = { runner: "rex", agent: "claude", model: "opus", effort: "high" };
     const config = resolveConfig({
       ...global,
-      repos: { "/work/app": { agent: "codex", model: "gpt" }, "/work/t3": { runner: "t3" } },
+      repos: { "/work/app": { agent: "codex", model: "gpt" } },
     });
 
     expect(resolveRepoConfig(config, "/work/app")).toMatchObject({
@@ -146,13 +149,55 @@ describe("config", () => {
       model: "gpt",
       effort: null,
     });
-    expect(resolveRepoConfig(config, "/work/t3")).toMatchObject({
-      runner: "t3",
-      agent: null,
-      model: null,
-      effort: null,
-    });
     expect(resolveRepoConfig(config, "/work/other")).toMatchObject(global);
+  });
+
+  it.each([
+    ["an explicit T3 Code runner", { runner: "t3" }],
+    ["no runner, which used to mean T3 Code", {}],
+  ])("drops execution settings saved with %s and keeps the rest", (_name, runner) => {
+    const rex = { runner: "rex", agent: "codex", model: "gpt", effort: "high" };
+    const config = resolveConfig({
+      ...runner,
+      agent: "claude",
+      model: "anthropic/opus",
+      effort: "max",
+      concurrency: 5,
+      repos: {
+        "/work/inherits": { agent: "claude", model: "opus", base: "dev" },
+        "/work/t3": { runner: "t3", effort: "low", ci_push: "wait" },
+        "/work/rex": rex,
+      },
+    });
+
+    expect(config).toEqual({
+      ...DEFAULT_CONFIG,
+      concurrency: 5,
+      repos: {
+        "/work/inherits": { base: "dev" },
+        "/work/t3": { ci_push: "wait" },
+        "/work/rex": rex,
+      },
+    });
+    expect(resolveRepoConfig(config, "/work/inherits")).toMatchObject({ agent: null, model: null });
+  });
+
+  it("lets a former T3 Code repo inherit the global Rex settings", () => {
+    const rex = { runner: "rex", agent: "claude", model: "opus", effort: "high" };
+    const config = resolveConfig({
+      ...rex,
+      repos: {
+        "/work/t3": { runner: "t3", agent: "codex", model: "gpt", effort: "low", base: "dev" },
+        "/work/provider": { agent: "claude-work", model: "sonnet" },
+        "/work/rex-provider": { runner: "rex", agent: "claudeAgent", effort: "low" },
+        "/work/model": { model: "haiku" },
+      },
+    });
+
+    expect(resolveRepoConfig(config, "/work/t3")).toMatchObject({ ...rex, base: "dev" });
+    expect(resolveRepoConfig(config, "/work/provider")).toMatchObject(rex);
+    expect(resolveRepoConfig(config, "/work/rex-provider")).toMatchObject(rex);
+    expect(resolveRepoConfig(config, "/work/model")).toMatchObject({ ...rex, model: "haiku" });
   });
 
   it("resolves a prompt from the repo, then global config, then the default", () => {

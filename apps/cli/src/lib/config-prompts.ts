@@ -6,20 +6,18 @@ import {
   AGENTS,
   RUNNER_LABELS,
   RUNNERS,
-  isAgent,
   isRepoConfigKey,
   parseConfigValue,
   parseRepoConfigValue,
   resolvePaths,
   type ConfigKey,
   type RepoConfigKey,
-  type RunnerName,
 } from "@openmill/core";
 import { run } from "./system.ts";
 import { answer } from "./ui.ts";
 
-export interface SelectOption {
-  value: string;
+export interface SelectOption<T extends string = string> {
+  value: T;
   label?: string;
   hint?: string;
 }
@@ -34,20 +32,8 @@ export type Scope = { scope: "global" } | { scope: "repo"; repo: string };
 export const RUNNER_OPTIONS = RUNNERS.map((value) => ({ value, label: RUNNER_LABELS[value] }));
 export const AGENT_OPTIONS = AGENTS.map((value) => ({ value, label: AGENT_LABELS[value] }));
 
-export const OTHER = "other";
-
-const T3_AGENT_OPTIONS: SelectOption[] = [
-  ...AGENT_OPTIONS.filter(({ value }) => ["claude", "codex", "agy"].includes(value)),
-  { value: OTHER, label: "Other", hint: "type a T3 Code provider instance ID" },
-];
-
 // Clears an inherited value, the same as typing "default" on the command line.
 export const CLEAR = "default";
-
-export const T3_DEFAULT: ResetOption = {
-  label: "T3 Code default",
-  hint: "use the T3 Code project's defaults",
-};
 
 const RESET = "";
 
@@ -68,50 +54,21 @@ export function configValidator(
   };
 }
 
-export async function selectValue(
+export async function selectValue<T extends string>(
   message: string,
-  options: SelectOption[],
+  options: SelectOption<T>[],
   initialValue: string | undefined,
   reset?: ResetOption,
-): Promise<string | undefined> {
+): Promise<T | undefined> {
   const value = answer(
-    await p.select({
+    await p.select<string>({
       message,
       options: reset ? [{ ...reset, value: RESET }, ...options] : options,
       initialValue: initialValue ?? RESET,
     }),
   );
 
-  return value === RESET ? undefined : value;
-}
-
-export function agentLabel(agent: string): string {
-  return isAgent(agent) ? AGENT_LABELS[agent] : agent;
-}
-
-export async function promptAgent(
-  runner: RunnerName,
-  message: string,
-  { current, clear, reset }: { current?: string; clear?: ResetOption; reset?: ResetOption },
-): Promise<string | undefined> {
-  const options: SelectOption[] = [
-    ...(clear ? [{ ...clear, value: CLEAR }] : []),
-    ...(runner === "rex" ? AGENT_OPTIONS : T3_AGENT_OPTIONS),
-  ];
-  const listed = current === undefined || options.some(({ value }) => value === current);
-  const agent = await selectValue(message, options, listed ? current : OTHER, reset);
-
-  if (agent !== OTHER) {
-    return agent;
-  }
-
-  return answer(
-    await p.text({
-      message: "Provider instance ID",
-      initialValue: listed ? "" : current,
-      validate: configValidator("agent"),
-    }),
-  ).trim();
+  return value === RESET ? undefined : (value as T);
 }
 
 function tildify(path: string): string {

@@ -1,4 +1,4 @@
-import type { JobState, RunnerName } from "@openmill/core";
+import type { JobState, RecordedRunner } from "@openmill/core";
 import { listJobs, type Db, type Job } from "@openmill/db";
 import {
   justWentIdle,
@@ -62,9 +62,9 @@ export class ThreadWatcher {
   private polling: Promise<void> | undefined;
   private closed = false;
   private woken = false;
-  private readonly changed = new Set<RunnerName>();
-  private readonly watches = new Map<RunnerName, () => void>();
-  private readonly connected = new Set<RunnerName>();
+  private readonly changed = new Set<RecordedRunner>();
+  private readonly watches = new Map<RecordedRunner, () => void>();
+  private readonly connected = new Set<RecordedRunner>();
   private readonly seen = new Map<number, string>();
   private readonly checks = new Map<string, GroupCheck & { finishedAt: number }>();
   private readonly options: ThreadWatcherOptions;
@@ -74,7 +74,7 @@ export class ThreadWatcher {
   }
 
   // Checks every active job, or every job of one runner.
-  wake(runner?: RunnerName): void {
+  wake(runner?: RecordedRunner): void {
     if (this.closed) {
       return;
     }

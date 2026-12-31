@@ -14,7 +14,7 @@ import {
   type JobRow,
   type JobState,
   type JobSummary,
-  type RunnerName,
+  type RecordedRunner,
   type TreeRow,
 } from "@openmill/core";
 import type { Command } from "commander";
@@ -53,7 +53,7 @@ export function isCancellableJob(job: JobSummary): boolean {
   return canTransition(job.state as JobState, "cancelled");
 }
 
-export const CANCEL_WARNINGS: Record<RunnerName, string> = {
+export const CANCEL_WARNINGS: Record<RecordedRunner, string> = {
   t3: "openmill stops tracking it but can't interrupt its T3 Code turn.",
   rex: "openmill stops its agent.",
 };

@@ -6,6 +6,7 @@ import {
   formatBatchJobError,
   isUnstarted,
   resolveRepoConfig,
+  savedExecution,
   validateJobId,
   worktreePath,
   type AddAction,
@@ -421,7 +422,7 @@ function planRepoBatch(
     }
 
     // A queued job keeps the settings it was added with, even if the config has changed since.
-    const base = action === "updated" && job ? job : config;
+    const base = (action === "updated" && job && savedExecution(job)) || config;
     const settings = resolveRunnerSettings(ctx.runners, base, [...defaults, item.request]);
 
     if (!settings.ok) {

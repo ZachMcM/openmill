@@ -4,15 +4,18 @@ import { DEFAULT_PROMPTS, PROMPT_KINDS, type PromptKind } from "./prompts.ts";
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const PUSH_MODES = ["wait", "auto"] as const;
 
-export const RUNNERS = ["t3", "rex"] as const;
+// The runners new jobs can use.
+export const RUNNERS = ["rex"] as const;
 // The agents openmill knows by name. On Rex, each name is the command that starts the agent.
 export const AGENTS = ["claude", "codex", "pi", "grok", "agy"] as const;
 
 export type PushMode = (typeof PUSH_MODES)[number];
 export type RunnerName = (typeof RUNNERS)[number];
+// Jobs from older versions can also be on T3 Code, which can't be selected any more.
+export type RecordedRunner = RunnerName | "t3";
 export type AgentName = (typeof AGENTS)[number];
 
-export const RUNNER_LABELS: Record<RunnerName, string> = { t3: "T3 Code", rex: "Rex" };
+export const RUNNER_LABELS: Record<RecordedRunner, string> = { t3: "T3 Code", rex: "Rex" };
 
 export const AGENT_LABELS: Record<AgentName, string> = {
   claude: "Claude Code",
@@ -27,7 +30,7 @@ export type PromptOverrides = Partial<Record<PromptKind, string>>;
 // A null agent, model, or effort clears the inherited one.
 export interface RepoConfig {
   runner?: RunnerName;
-  agent?: string | null;
+  agent?: AgentName | null;
   model?: string | null;
   effort?: string | null;
   base?: string;
@@ -43,8 +46,7 @@ export interface RepoConfig {
 export interface Config {
   setupComplete?: boolean;
   runner: RunnerName;
-  // One of AGENTS, or on T3 Code any provider instance ID.
-  agent?: string | null;
+  agent?: AgentName | null;
   model?: string | null;
   effort?: string | null;
   concurrency: number;
@@ -87,7 +89,7 @@ export const REPO_CONFIG_KEYS = [
 
 export type RepoConfigKey = (typeof REPO_CONFIG_KEYS)[number];
 
-// Keys that accept null, which means the runner's or agent's own default.
+// Keys that accept null, which clears an inherited value.
 export const CLEARABLE_KEYS = ["agent", "model", "effort"] as const;
 
 export type ClearableKey = (typeof CLEARABLE_KEYS)[number];
@@ -98,7 +100,7 @@ export const REPO_ONLY_KEYS = ["base", "rex_worktree_setup"] as const;
 export type RepoOnlyKey = (typeof REPO_ONLY_KEYS)[number];
 
 export const DEFAULT_CONFIG: Config = {
-  runner: "t3",
+  runner: "rex",
   concurrency: 2,
   notify_desktop: true,
   trusted_bots: [],
@@ -108,6 +110,10 @@ export const DEFAULT_CONFIG: Config = {
 };
 
 export type ParsedValue<T> = { ok: true; value: T } | { ok: false; error: string };
+
+export function isRunner(name: unknown): name is RunnerName {
+  return (RUNNERS as readonly unknown[]).includes(name);
+}
 
 export function isAgent(name: string | null | undefined): name is AgentName {
   return (AGENTS as readonly (string | null | undefined)[]).includes(name);
@@ -167,7 +173,10 @@ function parseNonEmpty(name: string) {
 
 export const parseModel = parseNonEmpty("model");
 export const parseEffort = parseNonEmpty("effort");
-export const parseAgent = parseNonEmpty("agent");
+
+export function parseAgent(value: string): ParsedValue<AgentName> {
+  return parseOneOf("agent", AGENTS)(value.trim());
+}
 
 function parseNull(key: ConfigKey | RepoConfigKey): ParsedValue<null> {
   return isClearableKey(key)
@@ -298,18 +307,64 @@ function parseRepos(stored: unknown): Record<string, RepoConfig> | undefined {
   return repos;
 }
 
-export function resolveConfig(stored: unknown): Config {
-  const config: Config = { ...DEFAULT_CONFIG };
+function omit(record: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)));
+}
 
-  if (!isRecord(stored)) {
+function dropUnusable(
+  settings: Record<string, unknown>,
+  usableRunner: boolean,
+): Record<string, unknown> {
+  if (!usableRunner) {
+    return omit(settings, ["runner", ...CLEARABLE_KEYS]);
+  }
+
+  const agent = settings.agent ?? null;
+
+  return agent === null || parseAgent(String(agent)).ok ? settings : omit(settings, CLEARABLE_KEYS);
+}
+
+// Removes the agent, model, and effort saved for T3 Code or for an agent openmill can't run, so
+// they never reach another runner or agent. The runner used to default to T3 Code, so a config that
+// doesn't name one gets the same treatment, and the result always names its runner.
+export function dropRetiredSettings(
+  stored: Record<string, unknown>,
+): Record<string, unknown> & Pick<Config, "runner"> {
+  const { runner, repos } = stored;
+  const usable = isRunner(runner);
+  const config = {
+    ...dropUnusable(stored, usable),
+    runner: usable ? runner : DEFAULT_CONFIG.runner,
+  };
+
+  if (!isRecord(repos)) {
     return config;
   }
+
+  const kept = Object.entries(repos).map(([path, repo]) => [
+    path,
+    isRecord(repo)
+      ? dropUnusable(repo, isRunner(repo.runner) || (usable && repo.runner !== "t3"))
+      : repo,
+  ]);
+
+  return { ...config, repos: Object.fromEntries(kept) };
+}
+
+export function resolveConfig(raw: unknown): Config {
+  const config: Config = { ...DEFAULT_CONFIG };
+
+  if (!isRecord(raw)) {
+    return config;
+  }
+
+  const stored = dropRetiredSettings(raw);
 
   Object.assign(config, parseFields(stored, CONFIG_KEYS, parseConfigValue));
 
   config.setupComplete =
     typeof stored.setupComplete === "boolean" ? stored.setupComplete : undefined;
-  config.runner = RUNNERS.find((name) => name === stored.runner) ?? DEFAULT_CONFIG.runner;
+  config.runner = stored.runner;
   config.prompts = parsePrompts(stored.prompts);
   config.repos = parseRepos(stored.repos);
 
@@ -372,23 +427,21 @@ const overridableProperties = {
   runner: {
     enum: RUNNERS,
     description:
-      "Where new jobs run. A repo that changes it doesn't inherit the global agent, model, or effort.",
+      "Where new jobs run. The global agent, model, and effort are ignored when the global runner is missing.",
   },
   agent: {
-    ...clearableString,
-    examples: AGENTS,
+    enum: [...AGENTS, null],
     description:
-      "Default agent for new jobs. Rex needs one of the listed names. T3 Code also takes a provider instance ID, needs a model with it, and uses its project defaults when this is null or missing. A repo that changes it doesn't inherit the global model or effort.",
+      "Default agent for new jobs. Without one, each job has to name its agent. Null clears an inherited one. A repo that changes it doesn't inherit the global model or effort.",
   },
   model: {
     ...clearableString,
     description:
-      "Default model for new jobs, passed as is to the runner or agent. Null clears an inherited one. A repo that changes only this keeps the global effort.",
+      "Default model for new jobs, passed as is to the agent. Null clears an inherited one. A repo that changes only this keeps the global effort.",
   },
   effort: {
     ...clearableString,
-    description:
-      "Default effort for new jobs. Null clears an inherited one. T3 Code needs an agent and a model with it.",
+    description: "Default effort for new jobs. Null clears an inherited one.",
   },
   concurrency: { ...positiveInteger, description: "Jobs that can run at once." },
   trusted_bots: {

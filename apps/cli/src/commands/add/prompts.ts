@@ -1,13 +1,16 @@
 import { resolve } from "node:path";
 import * as p from "@clack/prompts";
 import {
+  AGENT_LABELS,
   EFFORTS,
   RUNNER_LABELS,
   RUNNERS,
   isUnstarted,
   parseEffort,
   resolveExecution,
+  savedExecution,
   validateJobId,
+  type AgentName,
   type IdSource,
   type JobSummary,
   type RunnerName,
@@ -17,13 +20,10 @@ import {
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import {
+  AGENT_OPTIONS,
   CLEAR,
-  OTHER,
   RUNNER_OPTIONS,
-  T3_DEFAULT,
-  agentLabel,
   configValidator,
-  promptAgent,
   selectValue,
   type ResetOption,
   type SelectOption,
@@ -49,12 +49,12 @@ const MODEL_DEFAULT: ResetOption = {
   hint: "use the model's default effort",
 };
 
+const OTHER = "other";
+
 const EFFORT_OPTIONS: SelectOption[] = [
   ...EFFORTS.map((value) => ({ value })),
   { value: OTHER, label: "Other", hint: "type an agent-specific effort" },
 ];
-
-const MODEL_REQUIRED = "T3 Code needs a model with an agent";
 
 function targetError(value: string): string | undefined {
   try {
@@ -130,24 +130,13 @@ async function promptRunner(current: RunnerName): Promise<RunnerName> {
   return RUNNERS.find((name) => name === runner) ?? current;
 }
 
-async function promptJobAgent({
-  runner,
-  agent,
-}: ExecutionSettings): Promise<string | null | undefined> {
-  const clear = runner === "t3" ? T3_DEFAULT : undefined;
-  const picked = await promptAgent(
-    runner,
+function promptJobAgent({ agent }: ExecutionSettings): Promise<AgentName | undefined> {
+  return selectValue(
     "Agent",
-    agent === null
-      ? { reset: clear }
-      : { reset: { label: `Default (${agentLabel(agent)})` }, clear },
+    AGENT_OPTIONS,
+    undefined,
+    agent === null ? undefined : { label: `Default (${AGENT_LABELS[agent]})` },
   );
-
-  return picked && clearableValue(picked);
-}
-
-function needsModel({ runner, agent, model }: ExecutionSettings): boolean {
-  return runner === "t3" && agent !== null && model === null;
 }
 
 function parseModelInput(input: string): string | null | undefined {
@@ -160,17 +149,13 @@ async function promptModel(settings: ExecutionSettings): Promise<string | null |
   const inherited = settings.model
     ? `blank uses ${settings.model}`
     : "blank uses the agent's default";
-  const clear = settings.runner === "rex" && settings.model ? `, "${CLEAR}" clears it` : "";
+  const clear = settings.model ? `, "${CLEAR}" clears it` : "";
 
   return parseModelInput(
     answer(
       await p.text({
         message: "Model",
-        placeholder: needsModel(settings) ? MODEL_REQUIRED : `${inherited}${clear}`,
-        validate: (input = "") =>
-          needsModel(resolveExecution(settings, { model: parseModelInput(input) }))
-            ? MODEL_REQUIRED
-            : undefined,
+        placeholder: `${inherited}${clear}`,
       }),
     ),
   );
@@ -213,11 +198,6 @@ async function promptSettings(
   overrides.agent = await promptJobAgent(resolveExecution(base, overrides));
 
   const settings = resolveExecution(base, overrides);
-
-  // Without an agent, T3 Code's project settings pick the model and effort.
-  if (settings.agent === null) {
-    return { ...overrides, model: null, effort: null };
-  }
 
   overrides.model = await promptModel(settings);
   overrides.effort = await promptEffort(settings.effort);
@@ -304,8 +284,11 @@ export async function promptAdd(
   const id = options.id ?? (await promptId(suggested));
   const idSource: IdSource = id === suggested ? "derived" : "explicit";
   const existing = jobs.find((job) => job.id === id);
-  const inherited =
-    existing && isUnstarted(existing) ? await client.jobs.get(id, existing.repo) : config;
+  const saved =
+    existing && isUnstarted(existing)
+      ? savedExecution(await client.jobs.get(id, existing.repo))
+      : undefined;
+  const inherited = saved ?? config;
   const settings = resolveExecution(inherited, { runner: options.runner });
   const deps = options.deps.length > 0 ? options.deps : await promptDeps(jobs, id);
   const hasOverride = [options.base, options.agent, options.model, options.effort].some(
@@ -316,7 +299,7 @@ export async function promptAdd(
     ...(hasOverride
       ? {}
       : await promptOverrides(settings, {
-          askRunner: options.runner === undefined,
+          askRunner: options.runner === undefined && RUNNER_OPTIONS.length > 1,
           stacked: deps.length > 0,
         })),
     id,
@@ -327,10 +310,8 @@ export async function promptAdd(
 
   const final = resolveExecution(inherited, merged);
 
-  if (final.runner === "rex" && final.agent === null) {
+  if (final.agent === null) {
     merged.agent = await promptJobAgent(final);
-  } else if (needsModel(final)) {
-    merged.model = await promptModel(final);
   }
 
   return {

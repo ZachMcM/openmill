@@ -8,7 +8,7 @@ describe("parseBatchJson and parseBatchInput", () => {
       $schema: "https://example.com/openmill-batch.schema.json",
       repo: ".",
       base: "main",
-      agent: "claudeAgent",
+      agent: "claude",
       model: "claude-sonnet-4-6",
       jobs: [
         { target: "https://linear.app/acme/issue/ENG-140/session-store" },
@@ -105,7 +105,7 @@ describe("parseBatchJson and parseBatchInput", () => {
       {
         repo: "/top-repo",
         base: "develop",
-        runner: "t3",
+        runner: "rex",
         agent: "codex",
         model: "gpt-5",
         effort: "medium",
@@ -117,7 +117,7 @@ describe("parseBatchJson and parseBatchInput", () => {
             prompt: "Use per-job override",
             repo: "/job-repo",
             base: "release",
-            runner: "t3",
+            runner: "rex",
             model: "claude-opus-4-6",
             effort: "high",
             force: false,
@@ -129,7 +129,7 @@ describe("parseBatchJson and parseBatchInput", () => {
           repo: "/cli-repo",
           base: "main",
           runner: "rex",
-          agent: "claudeAgent",
+          agent: "claude",
           model: "claude-sonnet-4-6",
           force: true,
         },
@@ -147,10 +147,10 @@ describe("parseBatchJson and parseBatchInput", () => {
       { repo: "/job-repo", base: "release", force: true },
     ]);
     expect(parsed.value.defaults).toEqual([
-      { runner: "t3", agent: "codex", model: "gpt-5", effort: "medium" },
-      { runner: "rex", agent: "claudeAgent", model: "claude-sonnet-4-6" },
+      { runner: "rex", agent: "codex", model: "gpt-5", effort: "medium" },
+      { runner: "rex", agent: "claude", model: "claude-sonnet-4-6" },
     ]);
-    expect(parsed.value.jobs.map((job) => job.runner)).toEqual([undefined, "t3"]);
+    expect(parsed.value.jobs.map((job) => job.runner)).toEqual([undefined, "rex"]);
     expect(parsed.value.jobs[1]).toMatchObject({ model: "claude-opus-4-6", effort: "high" });
   });
 
@@ -202,6 +202,21 @@ describe("parseBatchJson and parseBatchInput", () => {
       ok: false,
       error: expect.stringContaining("extra"),
     });
+  });
+
+  it("rejects T3 Code and its provider IDs for the batch and for each job", () => {
+    for (const setting of [{ runner: "t3" }, { agent: "claudeAgent" }]) {
+      const [key = ""] = Object.keys(setting);
+
+      expect(parseBatchInput({ ...setting, jobs: [{ prompt: "x" }] })).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(`${key}: `),
+      });
+      expect(parseBatchInput([{ prompt: "x", ...setting }])).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(`jobs[0].${key}: `),
+      });
+    }
   });
 
   it("says what replaced the old provider key", () => {

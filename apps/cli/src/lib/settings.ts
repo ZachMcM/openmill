@@ -6,19 +6,21 @@ import {
   type Config,
   type RepoConfig,
   type ResolvedRepoConfig,
-  type RunnerName,
+  type RecordedRunner,
 } from "@openmill/core";
 import pc from "picocolors";
 import { verifyAgent } from "./runners.ts";
 import { warn } from "./ui.ts";
 
-type Settings = Pick<Config, "runner" | ClearableKey>;
+// Loose enough for old jobs, whose runner and agent may not be selectable any more.
+type Settings = { runner: RecordedRunner } & Partial<Record<ClearableKey, string | null>>;
 
 export interface ConfigSnapshot {
   config: Config;
   repo?: { overrides: RepoConfig; resolved: ResolvedRepoConfig };
 }
 
+// Jobs that ran in T3 Code could leave every setting to its project.
 export function settingFields({ runner, agent, model, effort }: Settings): Array<[string, string]> {
   const native = runner === "t3" ? "(T3 Code default)" : "(agent default)";
 
@@ -44,30 +46,10 @@ export function settingsLabel({ runner, agent, model, effort }: Settings): strin
 }
 
 // Says why new jobs with these config values would fail.
-export function settingsProblem(
-  { runner, agent, model, effort }: Settings,
-  inRepo = false,
-): string | undefined {
-  const set = (setting: string) =>
-    `openmill config set ${setting}${inRepo ? " --repo <path>" : ""}`;
-
-  if (runner === "rex") {
-    return agent
-      ? undefined
-      : `Rex needs an agent. Set one with ${set(`agent <${AGENTS.join("|")}>`)}, or pass --agent for each job`;
-  }
-
-  if (agent && !model) {
-    return `T3 Code needs a model to use the agent "${agent}". Set one with ${set("model <name>")}, or go back to the T3 Code project's defaults with ${set("agent default")}`;
-  }
-
-  if (model && !agent) {
-    return `T3 Code needs an agent to use the model "${model}". Set the agent and then the model, or clear the model with ${set("model default")}`;
-  }
-
-  return effort && !agent
-    ? `T3 Code needs an agent and a model to use the effort "${effort}". Set an agent and model, or clear the effort with ${set("effort default")}`
-    : undefined;
+export function settingsProblem({ runner, agent }: Settings, inRepo = false): string | undefined {
+  return agent
+    ? undefined
+    : `${RUNNER_LABELS[runner]} needs an agent. Set one with openmill config set agent <${AGENTS.join("|")}>${inRepo ? " --repo <path>" : ""}, or pass --agent for each job`;
 }
 
 export function warnProblem(settings: Settings, inRepo = false): void {
@@ -86,11 +68,9 @@ export async function warnConfiguredSettings({ config, repo }: ConfigSnapshot): 
 }
 
 export async function warnUnusableAgents(
-  uses: ReadonlyArray<{ runner: RunnerName; agent?: string | null }>,
+  uses: ReadonlyArray<{ agent?: string | null }>,
 ): Promise<void> {
-  const agents = new Set(
-    uses.flatMap(({ runner, agent }) => (runner === "rex" && agent ? agent : [])),
-  );
+  const agents = new Set(uses.flatMap(({ agent }) => agent ?? []));
 
   for (const agent of agents) {
     try {

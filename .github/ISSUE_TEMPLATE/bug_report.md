@@ -20,8 +20,8 @@ labels: bug
 - OS:
 - Node version (`node --version`):
 - Runner (`openmill runner`):
-- T3 Code version (`t3 --version`) or Rex version:
-- Agent version, and the provider and model:
+- Rex version:
+- Agent, its version, and the model:
 
 ## `openmill doctor` output
 

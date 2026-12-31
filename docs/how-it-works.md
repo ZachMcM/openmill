@@ -1,7 +1,7 @@
 # How it works
 
-How the openmill server runs jobs in T3 Code or Rex, watches GitHub PRs, restacks dependent
-branches, and tracks job state.
+How the openmill server runs jobs in Rex, watches GitHub PRs, restacks dependent branches, and
+tracks job state.
 
 ## Server and storage
 
@@ -23,23 +23,23 @@ keep the agent as its own child process, so running jobs survive an openmill ser
 the server comes back up, it reads their status from the runner and picks up where it left off.
 
 If the server is killed while a job is starting, the runner may have created a session that openmill
-never saved. On the next start, openmill looks for it: a T3 Code thread on the job's branch, or a
-Rex tab with the job's name and worktree. If it finds one, the job keeps running in it. Otherwise the
-job fails, and you can requeue it.
+never saved. On the next start, openmill looks for it: a Rex tab with the job's name and worktree.
+If it finds one, the job keeps running in it. Otherwise the job fails, and you can requeue it.
 
 When concurrency slots are limited, queued follow-ups and restacks start ahead of new feature jobs,
 though a repo with two or more free slots keeps one for a new job that's ready to start.
 
 ### T3 Code
 
-openmill launches a T3 Code thread, which creates the worktree:
+New jobs can't use T3 Code. This is how openmill still follows the ones added by earlier versions.
+It launched a T3 Code thread, which created the worktree:
 
 ```sh
 t3 thread start --json ...
 ```
 
-It doesn't pass `--wait`. Instead, a poller runs `t3 thread list --project <path> --json` every 2.5
-seconds to watch thread status, or every 15 seconds when all of a repo's jobs are `done`.
+A poller runs `t3 thread list --project <path> --json` every 2.5 seconds to watch thread status, or
+every 15 seconds when all of a repo's jobs are `done`.
 
 A thread is named after the job ID, or `#<number> <title>` if the job already has a PR. The `t3` CLI
 can't rename a thread, so the prompt asks the agent to do it with T3 Code's `t3_thread_update` tool
@@ -144,9 +144,9 @@ Whether a follow-up pushes automatically depends on [`review_push` and `ci_push`
 
 - **`wait` (default for `review_push`).** The agent commits its fix and stops. The job moves to
   `awaiting_push` and notifies you. The follow-up prompt tells the agent not to push. Inspect the
-  diff in the worktree, then push the branch yourself, or reply in the T3 Code thread or Rex tab and
-  have the agent push it. openmill never pushes these changes for you. It notices the push, and once
-  the agent is idle and the worktree is clean, the job moves to `done`.
+  diff in the worktree, then push the branch yourself, or reply in the Rex tab and have the agent
+  push it. openmill never pushes these changes for you. It notices the push, and once the agent is
+  idle and the worktree is clean, the job moves to `done`.
 
   If you reply in the thread or tab, the job shows `running` during that turn. If the turn ends
   without a push and the worktree is clean, the job returns to `awaiting_push` and notifies you again.
@@ -182,10 +182,9 @@ changes, or the branch has commits that aren't on `origin`, and logs the reason 
 
 openmill sends native desktop notifications when a PR is opened, checks pass, a gated follow-up is
 ready to push, follow-up attempts are exhausted, or a job fails or needs input. On macOS,
-notifications come from `~/.openmill/Openmill.app` and clicking a banner opens the PR or T3 Code
-thread. Rex tabs have no link, so a Rex job's banner opens its PR if it has one. Use `openmill open
-<id>` to get to the tab. On Linux, notifications use `notify-send -a openmill -i <icon>`. See
-[Installation](./installation.md) for setup details.
+notifications come from `~/.openmill/Openmill.app` and clicking a banner opens the PR, if the job
+has one. Use `openmill open <id>` to get to the tab. On Linux, notifications use `notify-send -a
+openmill -i <icon>`. See [Installation](./installation.md) for setup details.
 
 ## Job states
 
@@ -203,8 +202,6 @@ thread. Rex tabs have no link, so a Rex job's banner opens its PR if it has one.
 | `cancelled`     | You ran `openmill cancel <id>`                                                                        |
 
 ## Known limits
-
-These apply to Rex jobs unless noted:
 
 - openmill's Rex runner has only been tested on macOS.
 - After Rex restarts, a `needs_input` job can switch to `running` and back, which can repeat its
@@ -226,8 +223,6 @@ These apply to Rex jobs unless noted:
   queued again.
 - If closing a tab fails partway through `openmill add --batch --force`, the tabs already closed stay
   closed and openmill doesn't re-queue any of the jobs.
-- openmill can't interrupt a T3 Code turn. Stop it in T3 Code.
-- T3 Code v0.1.18 rejects a model without an agent. openmill accepts that combination, but the job
-  fails when it starts, so set an agent whenever you set a model.
+- openmill can't interrupt the turn of an old T3 Code job. Stop it in T3 Code.
 
 See [Usage](./usage.md), [CLI reference](./cli.md), and [Configuration](./configuration.md).

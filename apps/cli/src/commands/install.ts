@@ -5,11 +5,7 @@ import {
   AGENTS,
   DEFAULT_PROMPTS,
   PROMPT_KINDS,
-  RUNNERS,
-  isAgent,
-  resolveExecution,
   resolvePaths,
-  type AgentName,
   type Config,
   type Paths,
   type PromptKind,
@@ -66,12 +62,12 @@ async function checkPrerequisites(): Promise<void> {
   }
 }
 
-async function warnUnless(verify: Promise<string>, alternative: string): Promise<void> {
+async function warnUnless(verify: Promise<string>, alternative?: string): Promise<void> {
   try {
     await verify;
   } catch (error) {
     p.log.warn(
-      `${(error as Error).message}. Fix that before you add jobs, or ${alternative}. Run ${pc.bold("openmill doctor")} to check.`,
+      `${(error as Error).message}. Fix that before you add jobs${alternative ? `, or ${alternative}` : ""}. Run ${pc.bold("openmill doctor")} to check.`,
     );
   }
 }
@@ -87,12 +83,9 @@ function warnProblem(config: Config): void {
 async function checkConfigured(config: Config): Promise<void> {
   const { runner, agent } = config;
 
-  await warnUnless(
-    verifyRunner(runner),
-    `pick another runner with ${pc.bold(`openmill runner <${RUNNERS.join("|")}>`)}`,
-  );
+  await warnUnless(verifyRunner(runner));
 
-  if (runner === "rex" && agent) {
+  if (agent) {
     await warnUnless(
       verifyAgent(agent),
       `pick another agent with ${pc.bold(`openmill config set agent <${AGENTS.join("|")}>`)}`,
@@ -106,24 +99,7 @@ async function promptRunner(
   current: Config,
 ): Promise<{ choice: Pick<Config, "runner" | "agent">; reminder: string | undefined }> {
   const runner = await pickRunner(await selectRunner(current.runner), true);
-
-  if (runner.value !== "rex") {
-    return { choice: { runner: runner.value }, reminder: todoReminder(runner) };
-  }
-
-  const configured = resolveExecution(current, { runner: runner.value }).agent;
-  let first: AgentName;
-
-  if (isAgent(configured)) {
-    first = configured;
-    p.log.info(
-      `Rex jobs use ${first}. Change it with ${pc.bold("openmill config set agent <name>")}.`,
-    );
-  } else {
-    first = await selectAgent(current.agent);
-  }
-
-  const agent = await pickAgent(first, true);
+  const agent = await pickAgent(await selectAgent(current.agent), true);
 
   return {
     choice: { runner: runner.value, agent: agent.value },

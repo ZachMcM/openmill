@@ -23,7 +23,6 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GitHub, ViewedPr } from "../github/client.ts";
 import { validateRexSettings } from "../runner/rex/agents.ts";
-import { validateT3Settings } from "../runner/t3.ts";
 import type { StartThreadInput, ThreadState } from "../runner/types.ts";
 import { listJobsView } from "./actions.ts";
 import { addJob } from "./add.ts";
@@ -34,6 +33,8 @@ import { adoptPr, applyPrEvents } from "./pr-events.ts";
 import { graphFor, launch } from "./session.ts";
 import { makeMillDeps, makeRunner } from "./test-helpers.ts";
 import { applyThread } from "./threads.ts";
+
+const CONFIG: Config = { ...DEFAULT_CONFIG, agent: "claude" };
 
 let db: Db;
 const tempDirs: string[] = [];
@@ -88,7 +89,7 @@ function makeThread(overrides: Partial<ThreadState> = {}): ThreadState {
   return {
     threadId: "t-42",
     title: "oauth",
-    link: "https://app.t3.codes/threads/p/t-42",
+    link: "rex://t-42",
     status: "completed",
     activeRunId: null,
     latestRunId: "run:1",
@@ -119,21 +120,20 @@ function makeDeps(
     db,
     paths: resolvePaths(worktreesRoot),
     runners: {
-      rex: makeRunner({ validateSettings: validateRexSettings }),
-      t3: makeRunner({
-        validateSettings: validateT3Settings,
+      rex: makeRunner({
+        validateSettings: validateRexSettings,
         start: async (input) => {
           options.started?.push(input);
 
           return {
             threadId: "t-new",
-            link: "https://app.t3.codes/threads/p/t-new",
+            link: "rex://t-new",
             runId: "run:1",
-            worktreePath: join(worktreesRoot, "t3-wt"),
+            worktreePath: join(worktreesRoot, "thread-wt"),
           };
         },
         send: async () => ({ runId: "run:2" }),
-        // t3 thread list leaves out the branch and worktree.
+        // A runner's list can leave out the branch and worktree.
         list: async () =>
           (options.threads ?? []).map((thread) => ({
             ...thread,
@@ -164,7 +164,7 @@ afterEach(() => {
 });
 
 describe("adoptJob", () => {
-  it("adopts an open PR by URL, attaches a matching T3 thread, and schedules immediately", async () => {
+  it("adopts an open PR by URL, attaches a matching thread, and schedules immediately", async () => {
     const { repo } = createRepo("https://github.com/org/repo.git");
     const pr = makePr();
     let scheduled = 0;
@@ -172,7 +172,7 @@ describe("adoptJob", () => {
       viewPr: async () => pr,
       threads: [
         makeThread({
-          worktreePath: join(repo, "..", "t3-oauth"),
+          worktreePath: join(repo, "..", "thread-oauth"),
           linkedPullRequestUrl: pr.url,
         }),
       ],
@@ -188,14 +188,14 @@ describe("adoptJob", () => {
         target: "https://github.com/org/repo/pull/42/files",
         dependsOn: [],
       },
-      DEFAULT_CONFIG,
+      CONFIG,
     );
 
     expect(result).toEqual({
       id: "feat-oauth",
       state: "done",
-      runner: "t3",
-      agent: null,
+      runner: "rex",
+      agent: "claude",
       branch: "feat/oauth",
       prBaseBranch: "main",
       prUrl: pr.url,
@@ -217,34 +217,12 @@ describe("adoptJob", () => {
       prUrl: pr.url,
       prTitle: "Add OAuth",
       threadId: "t-42",
-      threadLink: "https://app.t3.codes/threads/p/t-42",
+      threadLink: "rex://t-42",
     });
   });
 
-  it("stamps the configured runner and agent, and requires an agent for Rex", async () => {
+  it("uses the request's settings, then the repo's, and requires an agent", async () => {
     const { repo } = createRepo("https://github.com/org/repo.git");
-    const ctx = makeDeps({ viewPr: async () => makePr() });
-    const request = { repo, target: "42", dependsOn: [], effort: "high" };
-
-    await expect(adoptJob(ctx, request, DEFAULT_CONFIG)).rejects.toThrow(
-      /needs an agent and a model to use the effort "high"/,
-    );
-
-    const rex: Config = { ...DEFAULT_CONFIG, runner: "rex" };
-
-    await expect(adoptJob(ctx, request, rex)).rejects.toMatchObject({ status: 400 });
-
-    const rexClaude: Config = { ...DEFAULT_CONFIG, runner: "rex", agent: "claude" };
-
-    await adoptJob(ctx, request, rexClaude);
-    expect(listJobs(db)).toMatchObject([
-      { runner: "rex", agent: "claude", model: null, effort: "high" },
-    ]);
-  });
-
-  it("picks the runner from the request, then the repo's config", async () => {
-    const { repo } = createRepo("https://github.com/org/repo.git");
-    const lookups: Array<string | undefined> = [];
     const ctx = makeDeps({
       viewPr: async (_repo, ref) =>
         makePr({
@@ -254,32 +232,26 @@ describe("adoptJob", () => {
         }),
     });
 
-    ctx.runners.rex = makeRunner({
-      callerSessionId: async (block) => {
-        lookups.push(block);
-
-        return "session-1";
-      },
-    });
+    ctx.runners.rex!.callerSessionId = async (block) => `session of ${block}`;
 
     const request = { repo, dependsOn: [], rexBlock: "block-1" };
-    const t3Default: Config = { ...DEFAULT_CONFIG, agent: "claude" };
-    const rexRepo: Config = {
+    const config: Config = {
       ...DEFAULT_CONFIG,
-      repos: { [repo]: { runner: "rex", agent: "codex", model: "gpt" } },
+      repos: { [repo]: { agent: "codex", model: "gpt" } },
     };
 
-    await adoptJob(ctx, { ...request, target: "1", runner: "t3" }, rexRepo);
-    expect(lookups).toEqual([]);
+    await expect(
+      adoptJob(ctx, { ...request, target: "1", effort: "high" }, DEFAULT_CONFIG),
+    ).rejects.toMatchObject({ status: 400 });
 
-    await adoptJob(ctx, { ...request, target: "2", runner: "rex", agent: "claude" }, t3Default);
-    await adoptJob(ctx, { ...request, target: "3" }, rexRepo);
-    expect(lookups).toEqual(["block-1", "block-1"]);
+    await adoptJob(ctx, { ...request, target: "1", agent: "claude", effort: "high" }, config);
+    await adoptJob(ctx, { ...request, target: "2" }, config);
+
+    const rex = { runner: "rex", rexSessionId: "session of block-1" };
 
     expect(listJobs(db).toSorted((a, b) => a.id.localeCompare(b.id))).toMatchObject([
-      { id: "feat-1", runner: "t3", agent: null, model: null, rexSessionId: null },
-      { id: "feat-2", runner: "rex", agent: "claude", model: null, rexSessionId: "session-1" },
-      { id: "feat-3", runner: "rex", agent: "codex", model: "gpt", rexSessionId: "session-1" },
+      { ...rex, id: "feat-1", agent: "claude", model: null, effort: "high" },
+      { ...rex, id: "feat-2", agent: "codex", model: "gpt", effort: null },
     ]);
   });
 
@@ -302,8 +274,8 @@ describe("adoptJob", () => {
             }),
     });
 
-    const parent = await adoptJob(ctx, { repo, target: "#10", dependsOn: [] }, DEFAULT_CONFIG);
-    const child = await adoptJob(ctx, { repo, target: "#11", dependsOn: [] }, DEFAULT_CONFIG);
+    const parent = await adoptJob(ctx, { repo, target: "#10", dependsOn: [] }, CONFIG);
+    const child = await adoptJob(ctx, { repo, target: "#11", dependsOn: [] }, CONFIG);
 
     expect(child.dependsOn).toEqual([parent.id]);
 
@@ -319,10 +291,15 @@ describe("adoptJob", () => {
         interactive: false,
         force: false,
       },
-      DEFAULT_CONFIG,
+      CONFIG,
     );
 
-    expect(grandchild).toEqual({ id: "grandchild", action: "added", runner: "t3", agent: null });
+    expect(grandchild).toEqual({
+      id: "grandchild",
+      action: "added",
+      runner: "rex",
+      agent: "claude",
+    });
 
     const jobs = listJobs(db);
     const graph = graphFor(jobs, new Map(jobs.map((job) => [job.key, job])), listDependencies(db));
@@ -384,7 +361,7 @@ describe("adoptJob", () => {
     });
 
     await expect(
-      adoptJob(ctx, { repo, target: "#20", dependsOn: ["parent"] }, DEFAULT_CONFIG),
+      adoptJob(ctx, { repo, target: "#20", dependsOn: ["parent"] }, CONFIG),
     ).rejects.toThrow(/targets "main", not dependency parent's branch "openmill\/parent"/);
   });
 
@@ -394,17 +371,13 @@ describe("adoptJob", () => {
     run(repo, "branch", "feat/wip", "main");
 
     const ctx = makeDeps({ findOpenPr: async () => undefined });
-    const adopted = await adoptJob(
-      ctx,
-      { repo, target: "feat/wip", dependsOn: [] },
-      DEFAULT_CONFIG,
-    );
+    const adopted = await adoptJob(ctx, { repo, target: "feat/wip", dependsOn: [] }, CONFIG);
 
     expect(adopted).toEqual({
       id: "feat-wip",
       state: "needs_input",
-      runner: "t3",
-      agent: null,
+      runner: "rex",
+      agent: "claude",
       branch: "feat/wip",
       prBaseBranch: "main",
       prUrl: null,
@@ -430,10 +403,10 @@ describe("adoptJob", () => {
         interactive: false,
         force: false,
       },
-      DEFAULT_CONFIG,
+      CONFIG,
     );
 
-    expect(stacked).toEqual({ id: "child", action: "added", runner: "t3", agent: null });
+    expect(stacked).toEqual({ id: "child", action: "added", runner: "rex", agent: "claude" });
     expect((await listJobsView(ctx.db, { repo })).jobs.map((job) => job.id)).toEqual([
       "feat-wip",
       "child",
@@ -467,7 +440,7 @@ describe("adoptJob", () => {
           target: "#42",
           dependsOn: [],
         },
-        DEFAULT_CONFIG,
+        CONFIG,
       ),
     ).rejects.toThrow(/only open PRs/);
 
@@ -479,7 +452,7 @@ describe("adoptJob", () => {
           target: "#42",
           dependsOn: [],
         },
-        DEFAULT_CONFIG,
+        CONFIG,
       ),
     ).rejects.toThrow(/from a fork/);
 
@@ -491,30 +464,26 @@ describe("adoptJob", () => {
           target: "https://github.com/other/repo/pull/42",
           dependsOn: [],
         },
-        DEFAULT_CONFIG,
+        CONFIG,
       ),
     ).rejects.toThrow(/belongs to other\/repo/);
 
     const { repo: localRepo } = createRepo();
 
     await expect(
-      adoptJob(makeDeps(), { repo: localRepo, target: "main", dependsOn: [] }, DEFAULT_CONFIG),
+      adoptJob(makeDeps(), { repo: localRepo, target: "main", dependsOn: [] }, CONFIG),
     ).rejects.toThrow(/default branch/);
 
     await expect(
-      adoptJob(
-        makeDeps(),
-        { repo: localRepo, target: "does-not-exist", dependsOn: [] },
-        DEFAULT_CONFIG,
-      ),
+      adoptJob(makeDeps(), { repo: localRepo, target: "does-not-exist", dependsOn: [] }, CONFIG),
     ).rejects.toThrow(/not found locally or on origin/);
 
     const pr = makePr();
     const ctx = makeDeps({ viewPr: async () => pr });
 
-    await adoptJob(ctx, { repo: localRepo, target: "#42", dependsOn: [] }, DEFAULT_CONFIG);
+    await adoptJob(ctx, { repo: localRepo, target: "#42", dependsOn: [] }, CONFIG);
     await expect(
-      adoptJob(ctx, { repo: localRepo, target: "#42", dependsOn: [] }, DEFAULT_CONFIG),
+      adoptJob(ctx, { repo: localRepo, target: "#42", dependsOn: [] }, CONFIG),
     ).rejects.toThrow(/already tracked/);
   });
 
@@ -533,7 +502,7 @@ describe("adoptJob", () => {
     const started: StartThreadInput[] = [];
     const ctx = makeDeps({ viewPr: async () => pr, started });
 
-    await adoptJob(ctx, { repo, target: "#42", dependsOn: [] }, DEFAULT_CONFIG);
+    await adoptJob(ctx, { repo, target: "#42", dependsOn: [] }, CONFIG);
 
     const job = listJobs(db)[0]!;
 
@@ -554,7 +523,7 @@ describe("adoptJob", () => {
       changesRequestedReviewId: null,
     });
 
-    const followups = createFollowupRunner(ctx, { get: () => DEFAULT_CONFIG });
+    const followups = createFollowupRunner(ctx, { get: () => CONFIG });
 
     followups.run();
     await followups.close();
@@ -564,7 +533,7 @@ describe("adoptJob", () => {
     expect(queued.state).toBe("queued");
     expect(queued.nextRun).toMatchObject({ kind: "followup", startSha: headSha });
 
-    launch(ctx, job.key, DEFAULT_CONFIG);
+    launch(ctx, job.key, CONFIG);
     await ctx.launches.drain();
 
     expect(started).toHaveLength(1);
@@ -593,7 +562,7 @@ describe("adoptJob", () => {
     const alone = await adoptJob(
       makeDeps({ viewPr: async () => pr, threads: [other] }),
       request,
-      DEFAULT_CONFIG,
+      CONFIG,
     );
 
     expect(alone.threadId).toBeNull();
@@ -606,7 +575,7 @@ describe("adoptJob", () => {
         ...request,
         id: "oauth-again",
       },
-      DEFAULT_CONFIG,
+      CONFIG,
     );
 
     expect(both.threadId).toBe("t-own");
@@ -629,7 +598,7 @@ describe("adoptJob", () => {
     });
     const ctx = makeDeps({ viewPr: async () => pr, threads: [baseThread] });
 
-    await adoptJob(ctx, { repo, target: "#42", dependsOn: [] }, DEFAULT_CONFIG);
+    await adoptJob(ctx, { repo, target: "#42", dependsOn: [] }, CONFIG);
 
     const job = listJobs(db)[0]!;
 

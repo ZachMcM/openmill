@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AGENTS, RUNNERS, type RunnerName } from "./config.ts";
+import { AGENTS, RUNNERS, type RecordedRunner, type RunnerName } from "./config.ts";
 import type { FollowupTrigger } from "./followups.ts";
 import { PROMPT_KINDS } from "./prompts.ts";
 import { FINISHED_STATES, JOB_STATES, type JobState } from "./states.ts";
@@ -19,7 +19,7 @@ const clearableSetting = z.string().trim().min(1, "must not be empty").nullable(
 
 export const executionOverridesSchema = z.object({
   runner: z.enum(RUNNERS).optional(),
-  agent: clearableSetting,
+  agent: z.string().trim().pipe(z.enum(AGENTS)).nullable().optional(),
   model: clearableSetting,
   effort: clearableSetting,
 });
@@ -99,7 +99,7 @@ export interface JobSummary {
   repo: string;
   state: string;
   reason: string | null;
-  runner: RunnerName;
+  runner: RecordedRunner;
   threadId: string | null;
   threadLink: string | null;
   prUrl: string | null;
@@ -151,7 +151,7 @@ export interface JobDetail extends JobSummary {
 
 export interface CancelResult {
   state: JobState;
-  runner: RunnerName;
+  runner: RecordedRunner;
   threadId: string | null;
   threadLink: string | null;
   stillRunning: boolean;

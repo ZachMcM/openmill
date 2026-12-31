@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import {
   CLEARABLE_KEYS,
   CONFIG_JSON_SCHEMA,
+  dropRetiredSettings,
   isRecord,
   resolveConfig,
   resolvePrompt,
@@ -195,7 +196,10 @@ function setIn(record: Stored, [key, ...rest]: string[], value: unknown): void {
 }
 
 async function update(path: string, change: (stored: Stored) => void): Promise<Config> {
-  const stored: Stored = { $schema: `./${SCHEMA_FILE}`, ...(await readStored(path)) };
+  const stored: Stored = {
+    $schema: `./${SCHEMA_FILE}`,
+    ...dropRetiredSettings(await readStored(path)),
+  };
 
   change(stored);
   await writeFile(path, `${JSON.stringify(stored, null, 2)}\n`);

@@ -57,16 +57,16 @@ JSON
 The agent starts without your conversation, so put the context it needs in the prompt or file. Set
 an `id` when another job depends on it. `deps` can also name jobs openmill already has.
 
-Jobs use the runner, agent, model, and effort the user configured. Leave them out unless the user asks
-for something else. Then pass only what they named, with `--runner`, `--agent`, `--model`, and
-`--effort`, or the same keys in batch JSON:
+Jobs use the agent, model, and effort the user configured. Leave them out unless the user asks for
+something else. Then pass only what they named, with `--agent`, `--model`, and `--effort`, or the
+same keys in batch JSON:
 
-- Rex needs an agent: `claude`, `codex`, `pi`, `grok`, or `agy`.
-- On T3 Code, an agent needs a model, and an effort needs both.
-- Another runner doesn't inherit the configured agent, model, or effort. Another agent doesn't inherit
-  the model or effort.
-- Model names are passed through unchecked. If a required one is missing, ask the user instead of
-  guessing.
+- Every job needs an agent: `claude`, `codex`, `pi`, `grok`, or `agy`.
+- Another agent doesn't inherit the configured model or effort.
+- Model names are passed through unchecked, so don't guess one. If no agent is configured, ask the
+  user which to use.
+- Rex is the only runner, so `--runner` isn't needed. Jobs that ran in T3 Code are history. They
+  can't be requeued.
 
 ## After you queue
 
