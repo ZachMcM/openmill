@@ -76,6 +76,15 @@ stacking choice that isn't obvious. Don't poll afterward unless the user asks.
 - An `awaiting_push` job has commits waiting for the user to review and push, with git, their
   editor, or the job's session. openmill detects the push. Never push unreviewed commits for the
   user unless they explicitly ask.
+- A `needs_input` job is waiting for the user. Read the reason with `openmill show <id>`, and tell the
+  user what it asks. `"awaitingDecision": true` in `openmill show <id> --json` means the agent asked
+  for a decision with `openmill needs-input`, which can happen with a PR already open. Otherwise the
+  reason says why the job stopped.
+- To answer, the user runs `openmill open <id>` and replies in that session. Don't decide for them,
+  and don't queue another job to carry the answer.
+- If the agent asked for a decision and the user says its open PR needs no changes, run
+  `openmill ack <id>`. It marks the job `done` without pushing, approving, or merging. It refuses if
+  the agent is busy or work is uncommitted or unpushed. `openmill requeue` doesn't work on these jobs.
 - Ask before you run `openmill cancel` or `openmill add --force`. Force replaces a job from scratch.
 
 For config or any other flag, run `openmill <command> --help`.

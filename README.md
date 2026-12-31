@@ -93,12 +93,17 @@ Watch jobs from the terminal:
 ```sh
 openmill ls
 openmill watch
-openmill open eng-142
+openmill open eng-142                # go to the job's tab to answer its agent
+openmill ack eng-142                 # its agent asked for a decision, but the PR is fine as is
 openmill prune --dry-run
 ```
 
 Each job runs in its own git worktree, in a Rex tab. The agent implements the task, runs the
 repository's checks, and opens a draft PR without marking it ready or merging it.
+
+If the agent needs a decision from you, it runs `openmill needs-input "<reason>"` and stops. The job
+waits in `needs_input`, even with a PR open, until you reply in its tab or run `openmill ack <id>`.
+See [Decisions an agent asks for](docs/how-it-works.md#decisions-an-agent-asks-for).
 
 Once the draft PR is up, openmill polls GitHub with conditional ETag requests and batched
 GraphQL queries. If CI fails, or a trusted reviewer leaves unresolved threads or requests changes,

@@ -76,7 +76,7 @@ Rex jobs start in the most automatic mode that still has a safety check, if the 
 
 When the agent still needs you, for a question, a permission, a sign-in, or a prompt to trust the
 repo, the job moves to `needs_input` and you get a notification. Run `openmill open <id>` and answer
-in the tab.
+in the tab. See [Answering an agent](#answering-an-agent).
 
 Each job runs in a new worktree, which some agents ask you to trust:
 
@@ -263,6 +263,7 @@ openmill show eng-142 --runs            # also list every run, its trigger, and 
 openmill show eng-142 --json            # job details and run history as JSON
 openmill open eng-142                   # open the job's Rex tab
 openmill cancel eng-142                 # cancel the job, and interrupt its turn
+openmill ack eng-142                    # accept the PR as is after its agent asked for a decision
 openmill requeue eng-142                # retry a failed job, or a needs_input job with an open PR
 openmill prune --dry-run                # list the finished jobs prune would delete
 openmill prune --older-than 1w          # delete finished jobs untouched for a week
@@ -281,6 +282,24 @@ to cancel (with confirmation), or `q` to exit.
 
 `openmill prune` deletes finished jobs and removes the worktrees and branches of closed and
 cancelled jobs when nothing would be lost. See [CLI reference](cli.md#openmill-prune).
+
+### Answering an agent
+
+When an agent can't continue without you, openmill's prompt tells it to explain the decision in its
+session, run `openmill needs-input "<reason>"`, and stop. This can happen after it opens a draft PR.
+The job [waits for you](./how-it-works.md#decisions-an-agent-asks-for) in `needs_input`:
+
+```sh
+openmill show eng-142   # read the reason next to the state
+openmill open eng-142   # go to the session and reply there
+openmill ack eng-142    # or mark the job done, if its PR needs no changes
+```
+
+If the command fails, the agent asks in its session and says so. openmill then can't tell that it
+asked, so a job with an open PR can still move to `done`.
+
+An `awaiting_push` job isn't asking a question. Its changes are ready for you to
+[review and push](./how-it-works.md#follow-ups-and-push-gates).
 
 ## Agent skill
 
@@ -308,7 +327,8 @@ openmill ignores bot reviewers such as Copilot or CodeRabbit until you add their
 openmill splits every run prompt into two parts:
 
 1. A built-in context preamble with the target, target-specific read instructions for files and
-   tickets, branch and base branch details, and PR threads or failing checks on follow-ups.
+   tickets, branch and base branch details, PR threads or failing checks on follow-ups, and how to
+   ask you for a decision.
 2. Configurable workflow instructions for `feature` and `followup` runs.
 
 Inspect and edit instructions globally or per repo:

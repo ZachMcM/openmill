@@ -174,6 +174,13 @@ turn. It takes no job ID and never prompts. The job moves to `needs_input` with 
 get a notification. Repeating the same reason doesn't notify again. It returns an error for a blank
 reason, or when the worktree doesn't belong to exactly one active job.
 
+```sh
+openmill needs-input "Should expired sessions return 401 or redirect to login?"
+```
+
+Every run's prompt explains this command, even with custom instructions. It isn't for finished work
+or changes that are only waiting for a push.
+
 The job waits even if its PR is open, until you reply in the session or run `openmill ack`. See
 [Decisions an agent asks for](./how-it-works.md#decisions-an-agent-asks-for).
 
