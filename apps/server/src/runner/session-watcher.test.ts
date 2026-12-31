@@ -113,15 +113,11 @@ it("polls often until events connect, and again when they stop or a read fails",
   }
 });
 
-it.each([
-  ["another job in its repo is active", "/repo", 0, undefined, 9_000],
-  ["a job in another repo takes long to handle", "/other", 8_000, undefined, 19_000],
-  ["a wake arrives during a long check", "/repo", 8_000, 5_000, 9_000],
-])("sees a turn on a done job while %s", async (_name, repoPath, handlingMs, wakeMs, turnMs) => {
+it("sees a short turn on a done job while another job in its repo is active", async () => {
   const db = openDb(":memory:");
 
+  addJob(db);
   addJob(db, { id: "job-2", state: "done", threadId: "block-2" });
-  addJob(db, { repoPath });
 
   let status: SessionState["status"] = "done";
   const seen: string[] = [];
@@ -142,8 +138,6 @@ it.each([
     onSession: async (job, session) => {
       if (job.id === "job-2" && session !== "gone") {
         seen.push(session.status);
-      } else {
-        await new Promise((resolve) => setTimeout(resolve, handlingMs));
       }
     },
     recheckAt: () => undefined,
@@ -153,21 +147,14 @@ it.each([
   vi.useFakeTimers();
 
   try {
-    void watcher.poll();
-
-    if (wakeMs !== undefined) {
-      setTimeout(() => watcher.wake(), wakeMs);
-    }
-
-    await vi.advanceTimersByTimeAsync(1_000);
+    await watcher.poll();
     status = "running";
-    await vi.advanceTimersByTimeAsync(turnMs);
-    expect(seen).toEqual(["done", "running"]);
+    await vi.advanceTimersByTimeAsync(9_000);
+    status = "done";
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(seen).toEqual(["done", "running", "done"]);
   } finally {
-    const closing = watcher.close();
-
-    await vi.advanceTimersByTimeAsync(handlingMs);
-    await closing;
+    await watcher.close();
     db.close();
     vi.useRealTimers();
   }

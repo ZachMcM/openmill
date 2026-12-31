@@ -2,7 +2,7 @@ import type { JobState, RecordedRunner } from "@openmill/core";
 import { listJobs, type Db, type Job } from "@openmill/db";
 import {
   justWentIdle,
-  runnerFor,
+  type Runner,
   type Runners,
   type SessionLookup,
   type SessionState,
@@ -39,26 +39,25 @@ export interface SessionWatcherOptions {
   log: (message: string) => void;
 }
 
-interface Check {
+interface GroupCheck {
   startedAt: number;
   failed: boolean;
   recheckAt: number;
-  // What the last session handed to onSession looked like.
-  seen: string | undefined;
 }
 
 export function isTracked(job: Job): job is TrackedJob {
   return job.threadId !== null && TRACKED_STATES.includes(job.state as JobState);
 }
 
-function isActive(job: Job): boolean {
-  return ACTIVE_STATES.includes(job.state as JobState);
+// Jobs in a repo are checked together. An active job can lead to a restack of the done ones, which
+// must not miss a turn on them.
+function pollKey(job: TrackedJob): string {
+  return `${job.runner} ${job.repoPath}`;
 }
 
-// done jobs only change when someone picks the session up by hand, so they poll slowly. An active
-// job in the same repo can lead to a restack, which must not miss a turn on a done job.
-function pollsOften(job: TrackedJob, tracked: TrackedJob[]): boolean {
-  return tracked.some((other) => other.repoPath === job.repoPath && isActive(other));
+// done jobs only change when someone picks the session up by hand, so they poll slowly.
+function isActive(job: Job): boolean {
+  return ACTIVE_STATES.includes(job.state as JobState);
 }
 
 export class SessionWatcher {
@@ -69,7 +68,8 @@ export class SessionWatcher {
   private readonly changed = new Set<RecordedRunner>();
   private readonly watches = new Map<RecordedRunner, () => void>();
   private readonly connected = new Set<RecordedRunner>();
-  private readonly checks = new Map<number, Check & { finishedAt: number }>();
+  private readonly seen = new Map<number, string>();
+  private readonly checks = new Map<string, GroupCheck & { finishedAt: number }>();
   private readonly options: SessionWatcherOptions;
 
   constructor(options: SessionWatcherOptions) {
@@ -149,7 +149,7 @@ export class SessionWatcher {
     const due =
       this.woken || this.changed.size > 0
         ? 0
-        : Math.min(...tracked.map((job) => this.dueAt(job, tracked)));
+        : Math.min(...Array.from(Map.groupBy(tracked, pollKey), (group) => this.dueAt(...group)));
 
     this.timer = setTimeout(() => void this.run(), Math.max(0, due - Date.now()));
   }
@@ -192,21 +192,22 @@ export class SessionWatcher {
     }
   }
 
-  private dueAt(job: TrackedJob, tracked: TrackedJob[]): number {
-    const check = this.checks.get(job.key);
+  private dueAt(key: string, group: TrackedJob[]): number {
+    const check = this.checks.get(key);
 
     if (!check) {
       return 0;
     }
 
-    if (!check.failed && this.connected.has(job.runner)) {
-      return Math.min(check.finishedAt + BACKUP_POLL_MS, check.recheckAt);
+    const { startedAt, finishedAt, failed, recheckAt } = check;
+
+    if (!failed && group.some((job) => this.connected.has(job.runner))) {
+      return Math.min(finishedAt + BACKUP_POLL_MS, recheckAt);
     }
 
-    const next = check.finishedAt + ACTIVE_POLL_MS;
+    const next = finishedAt + ACTIVE_POLL_MS;
 
-    // Counts from the start, so a slow check of another job doesn't delay this one.
-    return pollsOften(job, tracked) ? next : Math.max(next, check.startedAt + IDLE_POLL_MS);
+    return group.some(isActive) ? next : Math.max(next, startedAt + IDLE_POLL_MS);
   }
 
   private async sweep(): Promise<void> {
@@ -217,59 +218,76 @@ export class SessionWatcher {
     this.changed.clear();
 
     const tracked = this.trackedJobs();
-    const keys = new Set(tracked.map((job) => job.key));
-    const checked = new Map<number, Check>();
+    const groups = Map.groupBy(tracked, pollKey);
+    const checked = new Map<string, GroupCheck>();
 
     for (const key of this.checks.keys()) {
-      if (!keys.has(key)) {
+      if (!groups.has(key)) {
         this.checks.delete(key);
       }
     }
 
-    for (const job of tracked) {
-      const requested = (woken && pollsOften(job, tracked)) || changed.has(job.runner);
+    for (const [key, group] of groups) {
+      const requested =
+        (woken && group.some(isActive)) || group.some((job) => changed.has(job.runner));
 
-      if (requested || Date.now() >= this.dueAt(job, tracked)) {
-        checked.set(job.key, await this.check(job));
+      if (requested || Date.now() >= this.dueAt(key, group)) {
+        checked.set(key, await this.checkGroup(group as [TrackedJob, ...TrackedJob[]]));
       }
     }
 
-    // Jobs checked together stay due together.
+    // Groups checked together stay due together.
     const finishedAt = Date.now();
 
     for (const [key, check] of checked) {
       this.checks.set(key, { ...check, finishedAt });
     }
+
+    const keys = new Set(tracked.map((job) => job.key));
+
+    for (const key of this.seen.keys()) {
+      if (!keys.has(key)) {
+        this.seen.delete(key);
+      }
+    }
   }
 
-  private async check(job: TrackedJob): Promise<Check> {
+  private async checkGroup(group: [TrackedJob, ...TrackedJob[]]): Promise<GroupCheck> {
     const { runners, onSession, log } = this.options;
+    const runner = runners[group[0].runner] as Runner;
     const startedAt = Date.now();
-    const last = this.checks.get(job.key)?.seen;
-    let session: SessionLookup;
-
-    try {
-      session = await runnerFor(runners, job).show(job.threadId);
-    } catch (error) {
-      log(`reading session ${job.threadId} of ${job.id} failed: ${String(error)}`);
-
-      return { startedAt, failed: true, recheckAt: Infinity, seen: last };
-    }
-
-    const now = Date.now();
-    const idling = session !== "gone" && justWentIdle(session, now);
-    const seen = `${job.state} ${idling} ${JSON.stringify(session)}`;
     let failed = false;
+    let recheckAt = Infinity;
 
-    if (RECHECKED_STATES.includes(job.state as JobState) || seen !== last) {
-      await onSession(job, session).catch((error: unknown) => {
-        failed = true;
-        log(`handling session ${job.threadId} of ${job.id} failed: ${String(error)}`);
+    for (const job of group) {
+      const session = await runner.show(job.threadId).catch((error: unknown) => {
+        log(`reading session ${job.threadId} of ${job.id} failed: ${String(error)}`);
+
+        return undefined;
       });
+
+      if (!session) {
+        failed = true;
+        continue;
+      }
+
+      const now = Date.now();
+      const idling = session !== "gone" && justWentIdle(session, now);
+      const seen = `${job.state} ${idling} ${JSON.stringify(session)}`;
+
+      if (RECHECKED_STATES.includes(job.state as JobState) || this.seen.get(job.key) !== seen) {
+        this.seen.set(job.key, seen);
+        await onSession(job, session).catch((error: unknown) => {
+          failed = true;
+          log(`handling session ${job.threadId} of ${job.id} failed: ${String(error)}`);
+        });
+      }
+
+      if (session !== "gone") {
+        recheckAt = Math.min(recheckAt, this.options.recheckAt(job, session, now) ?? Infinity);
+      }
     }
 
-    const recheckAt = session === "gone" ? undefined : this.options.recheckAt(job, session, now);
-
-    return { startedAt, failed, recheckAt: recheckAt ?? Infinity, seen };
+    return { startedAt, failed, recheckAt };
   }
 }
