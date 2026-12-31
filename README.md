@@ -93,7 +93,7 @@ Watch jobs from the terminal:
 ```sh
 openmill ls
 openmill watch
-openmill open eng-142
+openmill show eng-142
 openmill prune --dry-run
 ```
 

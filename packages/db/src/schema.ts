@@ -83,6 +83,7 @@ export interface Job {
   prUrl: string | null;
   prTitle: string | null;
   threadId: string | null;
+  sessionLabel: string | null;
   // Only jobs that ran in T3 Code have one.
   threadLink: string | null;
   agentSessionId: string | null;

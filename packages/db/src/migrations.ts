@@ -160,4 +160,7 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE jobs ADD COLUMN waitReason text;
   `,
+  `
+  ALTER TABLE jobs ADD COLUMN sessionLabel text;
+  `,
 ];

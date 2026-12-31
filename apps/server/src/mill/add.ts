@@ -196,6 +196,7 @@ async function addJobs(
             prUrl: null,
             prTitle: null,
             threadId: null,
+            sessionLabel: null,
             threadLink: null,
             agentSessionId: null,
             nextRun: null,

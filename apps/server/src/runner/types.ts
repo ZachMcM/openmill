@@ -66,27 +66,28 @@ export interface SessionRef {
   callerSessionId: string | null;
 }
 
-export interface OpenInput extends SessionRef, WorktreeSetup {
+export interface ReopenInput extends SessionRef, WorktreeSetup {
   // Turns false when the job no longer wants its session, which a slow reopen must respect.
   isCurrent: () => boolean;
 }
 
-export interface SendInput extends OpenInput {
+export interface SendInput extends ReopenInput {
   message: string;
   // The run's full prompt, for starting over when the conversation can't be found. It equals
   // message unless message only continues earlier work, and is null when the job has no target.
   prompt: string | null;
 }
 
-export interface SessionReplacement {
-  threadId?: string;
-  // Null means the new conversation's ID isn't known yet, so the old one must be forgotten.
-  agentSessionId?: string | null;
+export interface StartedSession {
+  threadId: string;
+  sessionLabel?: string | null;
 }
 
-export interface OpenedSession extends SessionReplacement {
-  // Where to find the session, for a runner that may not bring it into view.
-  hint?: string;
+export interface SessionReplacement {
+  threadId?: string;
+  sessionLabel?: string | null;
+  // Null means the new conversation's ID isn't known yet, so the old one must be forgotten.
+  agentSessionId?: string | null;
 }
 
 export type Readiness = { ok: true } | { ok: false; reason: string };
@@ -111,16 +112,20 @@ export interface Runner {
   // With an agent, also checks that the runner can use it.
   ready(agent?: string | null): Promise<Readiness>;
   callerSessionId?(blockId: string | undefined): Promise<string | null>;
-  // Resolves to the new session's threadId, or undefined when isCurrent turns false before it starts.
-  start(input: StartSessionInput): Promise<string | undefined>;
-  // Finds the threadId of a session that start created but openmill stopped before saving. Throws
+  // Resolves to the new session, or undefined when isCurrent turns false before it starts.
+  start(input: StartSessionInput): Promise<StartedSession | undefined>;
+  // Finds a session that start created but openmill stopped before saving. Throws
   // when it can't tell whether there is one.
-  findSession?(input: FindSessionInput): Promise<string | undefined>;
+  findSession?(input: FindSessionInput): Promise<StartedSession | undefined>;
   // Resolves to undefined when isCurrent turns false before the message is delivered.
   send(input: SendInput): Promise<SessionReplacement | undefined>;
+  // Reopens a closed session without starting a new turn, so the user can reply.
+  // Resolves to undefined when isCurrent turns false before the tab opens.
+  reopen?(input: ReopenInput): Promise<SessionReplacement | undefined>;
+  // Returns a human-readable location label for an existing session, or null if unavailable.
+  describeSession?(threadId: string): Promise<string | null>;
   show(threadId: string): Promise<SessionLookup>;
-  open(input: OpenInput): Promise<OpenedSession>;
-  rename?(threadId: string, name: string): Promise<void>;
+  rename?(threadId: string, name: string): Promise<string | null | void>;
   interrupt?(target: { threadId: string; agent: string | null }): Promise<void>;
   close?(threadId: string): Promise<void>;
   // Explains why a gone session's agent exited, when the runner can tell.

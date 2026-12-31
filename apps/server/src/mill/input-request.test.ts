@@ -455,7 +455,7 @@ describe("dropping a question", () => {
 
     await ask(ctx);
     await applySession(ctx, job.key, session({ status: "running", pendingRequestCount: 1 }));
-    expect(await requeueJob(ctx, getJob(db, job.key)!)).toBe("done");
+    expect(await requeueJob(ctx, getJob(db, job.key)!, DEFAULT_CONFIG)).toEqual({ state: "done" });
     expect(getJob(db, job.key)?.pendingInputReason).toBeNull();
   });
 
@@ -464,7 +464,7 @@ describe("dropping a question", () => {
     const ctx = makeDeps(OPEN_PR);
 
     await ask(ctx);
-    expect(await requeueJob(ctx, getJob(db, job.key)!)).toBe("done");
+    expect(await requeueJob(ctx, getJob(db, job.key)!, DEFAULT_CONFIG)).toEqual({ state: "done" });
     expect(getJob(db, job.key)?.pendingInputReason).toBeNull();
   });
 
@@ -474,7 +474,9 @@ describe("dropping a question", () => {
     await ask(makeDeps());
     await applySession(makeDeps(), job.key, session());
 
-    expect(await requeueJob(makeDeps(OPEN_PR), getJob(db, job.key)!)).toBe("done");
+    expect(await requeueJob(makeDeps(OPEN_PR), getJob(db, job.key)!, DEFAULT_CONFIG)).toEqual({
+      state: "done",
+    });
     expect(getJob(db, job.key)).toMatchObject({
       state: "done",
       prUrl: PR_URL,

@@ -1,5 +1,5 @@
 import { cleanPrTitle, prLabel } from "@openmill/core";
-import { getJob, setPrTitle, type Job } from "@openmill/db";
+import { getJob, setPrTitle, setSessionLabel, type Job } from "@openmill/db";
 import { runnerFor } from "../runner/types.ts";
 import type { MillDeps } from "./context.ts";
 
@@ -30,6 +30,16 @@ async function renameSession(ctx: MillDeps, key: number): Promise<void> {
   const label = job && prLabel(job);
 
   if (job?.threadId && label) {
-    await runnerFor(ctx.runners, job).rename?.(job.threadId, label);
+    const sessionLabel = await runnerFor(ctx.runners, job).rename?.(job.threadId, label);
+    const latest = getJob(ctx.db, key);
+
+    if (
+      sessionLabel !== undefined &&
+      latest?.threadId === job.threadId &&
+      prLabel(latest) === label
+    ) {
+      setSessionLabel(ctx.db, key, sessionLabel);
+      ctx.onChange();
+    }
   }
 }

@@ -32,6 +32,7 @@ export const jobs: Table<Job> = {
     prUrl: "text",
     prTitle: "text",
     threadId: "text",
+    sessionLabel: "text",
     threadLink: "text",
     agentSessionId: "text",
     rexSessionId: "text",

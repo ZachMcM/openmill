@@ -21,6 +21,7 @@ function makeJob(overrides: Partial<JobSummary> = {}): JobSummary {
     reason: null,
     runner: "rex",
     threadId: "thr_1",
+    sessionLabel: null,
     threadLink: null,
     prUrl: "https://github.com/org/app/pull/1",
     prTitle: null,
@@ -47,7 +48,6 @@ describe("parseKeys", () => {
       { kind: "move", delta: 1 },
       { kind: "move", delta: -1 },
       { kind: "details" },
-      { kind: "action", action: "open-thread" },
       { kind: "action", action: "open-pr" },
       { kind: "action", action: "requeue" },
       { kind: "action", action: "cancel" },
@@ -243,27 +243,22 @@ describe("fitFrame", () => {
 });
 
 describe("unavailableReason", () => {
-  it("reports missing thread or PR", () => {
+  it("reports missing PR", () => {
     const queued = makeJob({ state: "queued", threadId: null, threadLink: null, prUrl: null });
 
-    expect(unavailableReason(queued, "open-thread")).toContain("no Rex thread");
     expect(unavailableReason(queued, "open-pr")).toContain("no PR");
-    expect(
-      unavailableReason(
-        makeJob({ threadId: null, threadLink: "https://example.com/thread" }),
-        "open-thread",
-      ),
-    ).toBeNull();
+    expect(unavailableReason(makeJob(), "open-pr")).toBeNull();
   });
 
-  it("distinguishes requeueable states including needs_input with and without a PR", () => {
+  it("distinguishes requeueable states including needs_input with and without a PR or thread", () => {
     expect(unavailableReason(makeJob({ state: "failed" }), "requeue")).toBeNull();
     expect(
       unavailableReason(makeJob({ state: "needs_input", prUrl: "https://gh/1" }), "requeue"),
     ).toBeNull();
-    expect(unavailableReason(makeJob({ state: "needs_input", prUrl: null }), "requeue")).toContain(
-      "open its Rex thread",
-    );
+    expect(unavailableReason(makeJob({ state: "needs_input", prUrl: null }), "requeue")).toBeNull();
+    expect(
+      unavailableReason(makeJob({ state: "needs_input", prUrl: null, threadId: null }), "requeue"),
+    ).toContain("has no open PR yet");
     expect(unavailableReason(makeJob({ state: "running" }), "requeue")).toContain(
       "can't be requeued",
     );
@@ -273,9 +268,11 @@ describe("unavailableReason", () => {
     const job = makeJob({ state: "awaiting_push", prUrl: "https://gh/1" });
 
     expect(unavailableReason(job, "requeue")).toContain(
-      "push the branch from git or open the session with o",
+      "push the branch from git or ask the agent in its Rex session",
     );
-    expect(unavailableReason(job, "open-thread")).toBeNull();
+    expect(
+      unavailableReason({ ...job, sessionLabel: "openmill / #1 Fix bug" }, "requeue"),
+    ).toContain("ask the agent in openmill / #1 Fix bug");
     expect(unavailableReason(job, "open-pr")).toBeNull();
   });
 

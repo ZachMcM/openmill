@@ -19,7 +19,6 @@ export function makeRunner(overrides: Partial<Runner> = {}): Runner {
     start: unexpected,
     send: unexpected,
     show: unexpected,
-    open: async () => ({}),
     ...overrides,
   };
 }

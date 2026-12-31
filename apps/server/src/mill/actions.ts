@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import {
   FINISHED_STATES,
   HAND_OFF_STATES,
@@ -16,7 +15,7 @@ import {
   type JobListQuery,
   type JobState,
   type JobSummary,
-  type OpenResult,
+  type RequeueResult,
   type RunSummary,
 } from "@openmill/core";
 import {
@@ -154,57 +153,6 @@ export function showJob(db: Queryable, job: Job): JobDetail {
   };
 }
 
-export async function openJob(ctx: MillDeps, requested: Job, config: Config): Promise<OpenResult> {
-  const { key } = requested;
-
-  requireThread(ctx, requested);
-
-  return ctx.launches.track(key, async () => {
-    const job = getJob(ctx.db, key) ?? requested;
-    const threadId = requireThread(ctx, job);
-
-    // Reopening would bring back a worktree and branch that were cleaned up after the merge.
-    if (job.state === "merged" && !existsSync(job.worktreePath) && (await sessionGone(ctx, job))) {
-      throw new ApiError(409, `${job.id} is merged and its worktree was removed`);
-    }
-
-    const { hint, ...replacement } = await runnerFor(ctx.runners, job).open({
-      ...sessionRef(job, threadId, latestRun(ctx.db, key)),
-      worktreeSetup: resolveRepoConfig(config, job.repoPath).rex_worktree_setup,
-      isCurrent: () => ownsSession(ctx, job),
-    });
-
-    saveReplacement(ctx, key, threadId, replacement);
-
-    const run = latestRun(ctx.db, key);
-
-    // Otherwise the status a reopened agent starts with would look like a new turn.
-    if (run && replacement.threadId) {
-      updateRun(ctx.db, run.id, { statusAt: new Date() });
-    }
-
-    return { hint: hint ?? null };
-  });
-}
-
-function requireThread(ctx: MillDeps, job: Job): string {
-  if (!job.threadId) {
-    throw new ApiError(409, `${job.id} has no ${RUNNER_LABELS[job.runner]} thread yet`);
-  }
-
-  return job.threadId;
-}
-
-// add --force, prune and a merged PR all drop the session a job had.
-function ownsSession(ctx: MillDeps, { key, threadId, state }: Job): boolean {
-  const current = getJob(ctx.db, key);
-
-  return (
-    current?.threadId === threadId &&
-    (current.state === state || !FINISHED_STATES.includes(current.state as JobState))
-  );
-}
-
 export async function cancelJob(ctx: MillDeps, job: Job): Promise<CancelResult> {
   if (!canTransition(job.state as JobState, "cancelled")) {
     throw new ApiError(409, `${job.id} is ${job.state} and can't be cancelled`);
@@ -255,7 +203,7 @@ async function interruptSession(ctx: MillDeps, job: Job, run: Run | undefined): 
   }
 }
 
-export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
+export async function requeueJob(ctx: MillDeps, job: Job, config: Config): Promise<RequeueResult> {
   const { db } = ctx;
 
   const moved = (await detectHandFinished(ctx, [job])).has(job.key);
@@ -267,15 +215,17 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
     updateJob(db, job.key, { pendingInputReason: null });
     ctx.onSchedule();
 
-    return state;
+    return { state };
   }
 
   const run = latestRun(db, job.key);
 
   if (current && state === "awaiting_push") {
+    const where = current.sessionLabel ?? `openmill show ${job.id}`;
+
     throw new ApiError(
       409,
-      `${job.id} is waiting for a push, and openmill detects it automatically; push ${current.branchName} yourself, or ask the agent to push (openmill open ${job.id})`,
+      `${job.id} is waiting for a push, and openmill detects it automatically; push ${current.branchName} yourself, or ask the agent to push (${where})`,
     );
   }
 
@@ -287,13 +237,19 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
   }
 
   if (state === "needs_input") {
+    if (canReopenNeedsInput(current) && (await sessionGone(ctx, current))) {
+      return reopenNeedsInput(ctx, current, config);
+    }
+
     if (!current.prUrl) {
-      throw new ApiError(
-        409,
-        current.threadId
-          ? `${job.id} is waiting for an answer; reply in its ${RUNNER_LABELS[job.runner]} thread (openmill open ${job.id})`
-          : `${job.id} has no open PR yet; open a PR for ${current.branchName} first`,
-      );
+      if (!current.threadId) {
+        throw new ApiError(
+          409,
+          `${job.id} has no open PR yet; open a PR for ${current.branchName} first`,
+        );
+      }
+
+      throw needsInputReplyError(current);
     }
 
     transition(ctx, job.key, {
@@ -303,7 +259,7 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
     });
     ctx.onSchedule();
 
-    return "done";
+    return { state: "done" };
   }
 
   if (!isRunner(current.runner)) {
@@ -322,7 +278,84 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
   });
   ctx.onSchedule();
 
-  return "queued";
+  return { state: "queued" };
+}
+
+function canReopenNeedsInput(
+  job: Job | undefined,
+  threadId?: string,
+): job is Job & { threadId: string } {
+  return (
+    job !== undefined &&
+    job.state === "needs_input" &&
+    job.threadId !== null &&
+    (threadId === undefined || job.threadId === threadId) &&
+    (job.prUrl === null || job.pendingInputReason !== null)
+  );
+}
+
+function needsInputReplyError(job: Job): ApiError {
+  const where = job.sessionLabel ?? `openmill show ${job.id}`;
+
+  return new ApiError(
+    409,
+    `${job.id} is waiting for an answer; reply in its ${RUNNER_LABELS[job.runner]} session (${where})`,
+  );
+}
+
+async function reopenNeedsInput(
+  ctx: MillDeps,
+  requested: Job,
+  config: Config,
+): Promise<RequeueResult> {
+  const runner = runnerFor(ctx.runners, requested);
+
+  if (!runner.reopen) {
+    throw new ApiError(
+      409,
+      `${requested.id}'s session is closed and ${RUNNER_LABELS[requested.runner]} can't reopen it; add its target again with --id ${requested.id} --force to start over`,
+    );
+  }
+
+  return ctx.launches.track(requested.key, async () => {
+    const job = getJob(ctx.db, requested.key);
+
+    if (!canReopenNeedsInput(job)) {
+      throw new ApiError(409, `${requested.id} changed while reopening its session; try again`);
+    }
+
+    const threadId = job.threadId;
+    const replacement = await runner.reopen!({
+      ...sessionRef(job, threadId, latestRun(ctx.db, job.key)),
+      worktreeSetup: resolveRepoConfig(config, job.repoPath).rex_worktree_setup,
+      isCurrent: () => canReopenNeedsInput(getJob(ctx.db, job.key), threadId),
+    });
+
+    if (!replacement) {
+      throw new ApiError(409, `${job.id} changed while reopening its session; try again`);
+    }
+
+    if (!replacement.threadId) {
+      throw needsInputReplyError(job);
+    }
+
+    saveReplacement(ctx, job.key, threadId, replacement);
+
+    const run = latestRun(ctx.db, job.key);
+
+    // Otherwise the status a reopened agent starts with would look like a new turn.
+    if (run) {
+      updateRun(ctx.db, run.id, { statusAt: new Date() });
+    }
+
+    ctx.onSchedule();
+
+    return {
+      state: "needs_input",
+      reopened: true,
+      sessionLabel: getJob(ctx.db, job.key)?.sessionLabel ?? null,
+    };
+  });
 }
 
 export function awaitsHandOff(job: Job): boolean {
@@ -366,6 +399,7 @@ function summary(
     reason: job.blockedReason ?? job.waitReason ?? runReason,
     runner: job.runner,
     threadId: job.threadId,
+    sessionLabel: job.sessionLabel,
     threadLink: job.threadLink,
     prUrl: job.prUrl,
     prTitle: job.prTitle,

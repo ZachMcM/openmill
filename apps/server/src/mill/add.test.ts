@@ -513,6 +513,7 @@ describe("addBatch", () => {
     updateJob(db, stored()?.key as number, {
       state: "failed",
       threadId: "block-1",
+      sessionLabel: "openmill / repo/job",
       agentSessionId: "session-1",
     });
     await addJob(ctx, promptReq(repo, { id: "job", force: true }), CONFIG);
@@ -521,6 +522,7 @@ describe("addBatch", () => {
       agent: "claude",
       effort: null,
       threadId: null,
+      sessionLabel: null,
       agentSessionId: null,
     });
   });

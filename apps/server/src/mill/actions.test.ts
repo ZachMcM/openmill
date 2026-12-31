@@ -1,3 +1,4 @@
+import { DEFAULT_CONFIG } from "@openmill/core";
 import {
   getJob,
   insertJob,
@@ -149,14 +150,20 @@ it("requeues failed and needs_input jobs but leaves the push of an awaiting_push
   const waiting = add("waiting", "needs_input");
   const unpushed = add("unpushed", "awaiting_push");
 
-  expect(await requeueJob(ctx, failed)).toBe("queued");
+  expect(await requeueJob(ctx, failed, DEFAULT_CONFIG)).toEqual({ state: "queued" });
   expect(getJob(db, failed.key)?.nextRun).toMatchObject({ gate: "closed", resume: true });
-  expect(await requeueJob(ctx, waiting)).toBe("done");
+  expect(await requeueJob(ctx, waiting, DEFAULT_CONFIG)).toEqual({ state: "done" });
 
-  await expect(requeueJob(ctx, unpushed)).rejects.toMatchObject({
+  await expect(requeueJob(ctx, unpushed, DEFAULT_CONFIG)).rejects.toMatchObject({
     status: 409,
-    message: expect.stringMatching(/detects it automatically.*openmill open unpushed/),
+    message: expect.stringMatching(/detects it automatically.*openmill show unpushed/),
   });
+  updateJob(db, unpushed.key, { sessionLabel: "openmill / #7 Fix push" });
+  await expect(requeueJob(ctx, getJob(db, unpushed.key)!, DEFAULT_CONFIG)).rejects.toMatchObject({
+    status: 409,
+    message: expect.stringContaining("openmill / #7 Fix push"),
+  });
+  expect(showJob(db, getJob(db, unpushed.key)!).sessionLabel).toBe("openmill / #7 Fix push");
   expect(getJob(db, unpushed.key)).toMatchObject({ state: "awaiting_push", nextRun: null });
 });
 
@@ -167,7 +174,7 @@ it("won't requeue a failed T3 Code job, and leaves it as it was", async () => {
 
   const job = getJob(db, key)!;
 
-  await expect(requeueJob(makeMillDeps({ db }), job)).rejects.toMatchObject({
+  await expect(requeueJob(makeMillDeps({ db }), job, DEFAULT_CONFIG)).rejects.toMatchObject({
     status: 409,
     message: expect.stringContaining("--id old --force"),
   });

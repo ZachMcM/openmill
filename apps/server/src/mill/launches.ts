@@ -1,7 +1,7 @@
 export interface LaunchTracker {
   // While a launch is in flight, the runner may still be creating or replacing the job's session.
   isLaunching(jobKey: number): boolean;
-  // Runs a job's launches one at a time, so a follow-up and an open can't both reopen its session.
+  // Runs a job's launches one at a time, so overlapping launches can't both create or reopen its session.
   track<T>(jobKey: number, task: () => Promise<T>): Promise<T>;
   waitFor(jobKey: number): Promise<void>;
   drain(): Promise<void>;

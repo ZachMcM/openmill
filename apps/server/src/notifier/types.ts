@@ -6,7 +6,8 @@ export interface NotificationPayload {
   reason: string | null;
   pr_url: string | null;
   thread_link?: string | null;
-  open: string;
+  session_label: string | null;
+  show: string;
 }
 
 export const EVENT_LABELS: Record<NotificationEvent, string> = {

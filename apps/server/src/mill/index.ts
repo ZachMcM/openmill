@@ -1,5 +1,6 @@
 import { iconPath } from "@openmill/assets";
 import {
+  FINISHED_STATES,
   jobsToStart,
   prioritize,
   resolveRepoConfig,
@@ -17,13 +18,22 @@ import {
   type JobState,
   type NeedsInputRequest,
   type NeedsInputResult,
-  type OpenResult,
   type Paths,
   type PruneRequest,
   type PruneResult,
+  type RequeueResult,
   type SchedulableJob,
 } from "@openmill/core";
-import { latestRun, listDependencies, listJobs, updateJob, type Db, type Job } from "@openmill/db";
+import {
+  getJob,
+  latestRun,
+  listDependencies,
+  listJobs,
+  setSessionLabel,
+  updateJob,
+  type Db,
+  type Job,
+} from "@openmill/db";
 import type { GitHub } from "../github/client.ts";
 import { PrWatcher } from "../github/watcher.ts";
 import { repoRoot } from "../http/validate.ts";
@@ -37,7 +47,6 @@ import {
   cancelJob,
   detectHandFinished,
   listJobsView,
-  openJob,
   requeueJob,
   resolveJob,
   showJob,
@@ -80,6 +89,7 @@ export class Mill {
   private readonly watcher: PrWatcher;
   private readonly sessions: SessionWatcher;
   private readonly handOffCheckedAt = new Map<number, number>();
+  private readonly backfills = new Set<Promise<void>>();
   private handOffTimer: NodeJS.Timeout | undefined;
   private handOffCheck: Promise<void> | undefined;
   private closed = false;
@@ -172,16 +182,12 @@ export class Mill {
     return showJob(this.ctx.db, job);
   }
 
-  open(job: Job): Promise<OpenResult> {
-    return openJob(this.ctx, job, this.config.get());
-  }
-
   cancel(job: Job): Promise<CancelResult> {
     return cancelJob(this.ctx, job);
   }
 
-  requeue(job: Job): Promise<JobState> {
-    return requeueJob(this.ctx, job);
+  requeue(job: Job): Promise<RequeueResult> {
+    return requeueJob(this.ctx, job, this.config.get());
   }
 
   async prune({ states, before, repo, dryRun }: PruneRequest): Promise<PruneResult> {
@@ -325,20 +331,60 @@ export class Mill {
     const { db } = this.ctx;
 
     for (const job of listJobs(db)) {
-      if (job.state !== "running") {
-        continue;
+      if (job.state === "running") {
+        if (this.ctx.runners[job.runner] === undefined) {
+          fail(this.ctx, job.key, latestRun(db, job.key), unavailableRunnerReason(job.runner));
+        } else if (job.threadId === null) {
+          recoverLaunch(this.ctx, job, () => this.sessions.wake());
+        }
       }
 
-      if (this.ctx.runners[job.runner] === undefined) {
-        fail(this.ctx, job.key, latestRun(db, job.key), unavailableRunnerReason(job.runner));
-      } else if (job.threadId === null) {
-        recoverLaunch(this.ctx, job, () => this.sessions.wake());
+      if (
+        !FINISHED_STATES.includes(job.state as JobState) &&
+        job.threadId !== null &&
+        job.sessionLabel === null
+      ) {
+        this.backfillSessionLabel(job.key, job.runner, job.threadId);
       }
     }
 
     this.schedule();
     this.watcher.poll();
     void this.sessions.poll();
+  }
+
+  private backfillSessionLabel(key: number, runnerName: Job["runner"], threadId: string): void {
+    const runner = this.ctx.runners[runnerName];
+
+    if (!runner?.describeSession) {
+      return;
+    }
+
+    const task = runner
+      .describeSession(threadId)
+      .then((label) => {
+        if (!label) {
+          return;
+        }
+
+        const current = getJob(this.ctx.db, key);
+
+        if (current?.threadId === threadId && current.sessionLabel === null) {
+          setSessionLabel(this.ctx.db, key, label);
+
+          if (!this.closed) {
+            this.ctx.onChange();
+          }
+        }
+      })
+      .catch((error: unknown) =>
+        this.ctx.log(`describing session ${threadId} failed: ${String(error)}`),
+      )
+      .finally(() => {
+        this.backfills.delete(task);
+      });
+
+    this.backfills.add(task);
   }
 
   async close(): Promise<void> {
@@ -350,6 +396,7 @@ export class Mill {
       this.handOffCheck,
       this.ctx.launches.drain(),
       this.followups.close(),
+      Promise.allSettled(this.backfills),
     ]);
   }
 }

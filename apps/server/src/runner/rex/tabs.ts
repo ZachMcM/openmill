@@ -1,12 +1,10 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename } from "node:path";
 import { z } from "zod";
-import { errorDetail, exec } from "../../sys/exec.ts";
+import { errorDetail } from "../../sys/exec.ts";
 import { isNotFound, type Rex, type RexCallOptions } from "./cli.ts";
 
 const SESSION_LABEL = "openmill";
-const APP_BUNDLE_ID = "com.superlogical.rex";
 
 // Rex rejects a tab name with more code points than this, and GitHub allows longer titles.
 const MAX_LABEL_LENGTH = 128;
@@ -51,17 +49,32 @@ interface Tab extends TabName {
   isCurrent: () => boolean;
 }
 
+export interface OpenedTab {
+  blockId: string;
+  sessionLabel: string;
+}
+
 export interface Tabs {
   callerSessionId(blockId: string | undefined): Promise<string | null>;
   // Resolves to undefined when isCurrent turns false before the tab opens.
-  open(tab: Tab, command: string[]): Promise<string | undefined>;
+  open(tab: Tab, command: string[]): Promise<OpenedTab | undefined>;
   // Lists the blocks of every tab that open could have created under this name.
   find(tab: TabName & Pick<Tab, "callerSessionId">): Promise<string[]>;
-  // Returns where to find the tab.
-  focus(blockId: string): Promise<string>;
-  // Renames the tab the block is in, never its session.
-  rename(blockId: string, label: string): Promise<void>;
+  // Renames the tab the block is in, never its session, and returns the updated label.
+  rename(blockId: string, label: string): Promise<string>;
+  // Formats a human-readable location label for the block's session and tab.
+  describeTab(blockId: string): Promise<string>;
   close(blockId: string): Promise<void>;
+}
+
+function formatSessionLabel(session: string, tab: string): string {
+  return `${session} / ${tab}`;
+}
+
+function nonEmpty(value: string | null | undefined): string | undefined {
+  const trimmed = value?.trim();
+
+  return trimmed ? trimmed : undefined;
 }
 
 export function fitLabel(label: string): string {
@@ -110,14 +123,25 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
     return found?.block.block_id === blockId ? found.session_id : null;
   }
 
-  async function findSharedSession(): Promise<string | undefined> {
+  async function sessionName(sessionId: string): Promise<string> {
+    const { sessions } = await rexJson(sessionsSchema, ["ls", "--json"]).catch(() => ({
+      sessions: [],
+    }));
+    const session = sessions.find((entry) => entry.session_id === sessionId);
+
+    return nonEmpty(session?.label) ?? sessionId;
+  }
+
+  async function findSharedSession(): Promise<{ sessionId: string; label: string } | undefined> {
     const { sessions } = await rexJson(sessionsSchema, ["ls", "--json"], { startServer: true });
     const stored = (await readFile(sessionFile, "utf8").catch(() => "")).trim();
     const found =
       sessions.find((session) => session.session_id === stored) ??
       sessions.find((session) => session.label === SESSION_LABEL);
 
-    return found?.session_id;
+    return found
+      ? { sessionId: found.session_id, label: nonEmpty(found.label) ?? found.session_id }
+      : undefined;
   }
 
   async function openWindow(session: string, label: string, terminal: string[]): Promise<string> {
@@ -138,13 +162,19 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
     return created.block_ids[0];
   }
 
-  async function openBlock(tab: Tab, command: string[]): Promise<string> {
+  async function openBlock(tab: Tab, command: string[]): Promise<OpenedTab> {
     const label = tab.prLabel ? fitLabel(tab.prLabel) : defaultLabel(tab);
     const terminal = ["--cwd", tab.worktreePath, "--json", "--", ...command];
 
     if (tab.callerSessionId) {
       try {
-        return await openWindow(tab.callerSessionId, label, terminal);
+        const session = await sessionName(tab.callerSessionId);
+        const blockId = await openWindow(tab.callerSessionId, label, terminal);
+
+        return {
+          blockId,
+          sessionLabel: formatSessionLabel(session, label),
+        };
       } catch (error) {
         if (!isNotFound(error)) {
           throw error;
@@ -155,9 +185,12 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
     const session = await findSharedSession();
 
     if (session) {
-      await writeFile(sessionFile, session);
+      await writeFile(sessionFile, session.sessionId);
 
-      return openWindow(session, label, terminal);
+      return {
+        blockId: await openWindow(session.sessionId, label, terminal),
+        sessionLabel: formatSessionLabel(session.label, label),
+      };
     }
 
     const created = await rexJson(newSessionSchema, [
@@ -176,7 +209,7 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
       throw error;
     }
 
-    return blockId;
+    return { blockId, sessionLabel: formatSessionLabel(SESSION_LABEL, label) };
   }
 
   // Jobs open one at a time so two can't both create the session.
@@ -188,21 +221,21 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
     return next;
   }
 
-  function open(tab: Tab, command: string[]): Promise<string | undefined> {
+  function open(tab: Tab, command: string[]): Promise<OpenedTab | undefined> {
     return whenIdle(async () => {
       if (!tab.isCurrent()) {
         return undefined;
       }
 
-      const blockId = await openBlock(tab, command);
+      const opened = await openBlock(tab, command);
 
       if (!tab.isCurrent()) {
-        await close(blockId);
+        await close(opened.blockId);
 
         return undefined;
       }
 
-      return blockId;
+      return opened;
     });
   }
 
@@ -214,7 +247,8 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
 
   async function find(tab: TabName & Pick<Tab, "callerSessionId">): Promise<string[]> {
     const labels = [defaultLabel(tab), ...(tab.prLabel ? [fitLabel(tab.prLabel)] : [])];
-    const sessions = new Set([await findSharedSession(), tab.callerSessionId]);
+    const shared = await findSharedSession();
+    const sessions = new Set([shared?.sessionId, tab.callerSessionId]);
     const blocks: string[] = [];
 
     for (const session of sessions) {
@@ -241,22 +275,13 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
     return blocks;
   }
 
-  async function focus(blockId: string): Promise<string> {
-    await rex(["focus", blockId]);
-
-    const hint = await describeTab(blockId);
-
-    if (process.platform === "darwin") {
-      await exec("open", ["-b", APP_BUNDLE_ID], homedir()).catch(() => {});
-    }
-
-    return hint;
-  }
-
-  async function rename(blockId: string, label: string): Promise<void> {
+  async function rename(blockId: string, label: string): Promise<string> {
     const { session_id: sessionId, block } = await inspectBlock(blockId);
+    const fitted = fitLabel(label);
 
-    await rex(["window", "rename", "-s", sessionId, "--", block.window_id, fitLabel(label)]);
+    await rex(["window", "rename", "-s", sessionId, "--", block.window_id, fitted]);
+
+    return formatSessionLabel(await sessionName(sessionId), fitted);
   }
 
   async function describeTab(blockId: string): Promise<string> {
@@ -268,8 +293,11 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
     const session = sessions.find((entry) => entry.session_id === sessionId);
     const window = windows.find((entry) => entry.window_id === block.window_id);
 
-    return `Rex session "${session?.label ?? sessionId}", tab "${window?.label ?? block.window_id}"`;
+    return formatSessionLabel(
+      nonEmpty(session?.label) ?? sessionId,
+      nonEmpty(window?.label) ?? block.window_id,
+    );
   }
 
-  return { callerSessionId, open, find, focus, rename, close };
+  return { callerSessionId, open, find, rename, describeTab, close };
 }
