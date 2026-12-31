@@ -187,8 +187,9 @@ openmill needs-input "Should sessions expire after 1 or 24 hours?"
 
 It finds the job from the current directory, which can be anywhere in the job's worktree, and never
 prompts. Running it again in the same turn replaces the reason. It exits with code 1 and records
-nothing if the reason is blank, the directory isn't in the worktree of exactly one active job, or
-the job's agent isn't running a turn. See [Questions from the
+nothing if the reason is blank, the directory isn't in the worktree of exactly one active job, the
+worktree is on another branch, the job's agent isn't running a turn, or the server can't be reached.
+Unlike other commands, it never starts or restarts the server. See [Questions from the
 agent](./how-it-works.md#questions-from-the-agent).
 
 ### `openmill prune`

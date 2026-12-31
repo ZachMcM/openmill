@@ -27,6 +27,7 @@ import {
   listDependencies,
   listJobs,
   listRuns,
+  updateJob,
   updateRun,
   type Job,
   type NextRunRecord,
@@ -37,7 +38,7 @@ import { ApiError } from "../http/validate.ts";
 import { liveSession, runnerFor } from "../runner/types.ts";
 import { gitRoot } from "../sys/git.ts";
 import { sessionRef, type MillDeps } from "./context.ts";
-import { answeredFields, endRun, findPr, sessionGone, transition } from "./lifecycle.ts";
+import { endRun, findPr, sessionGone, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
 import { graphFor, saveReplacement } from "./session.ts";
 import { busy } from "./turns.ts";
@@ -263,6 +264,7 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
 
   // Finding the PR of a job that asked a question leaves it in needs_input.
   if (moved && state && state !== "needs_input") {
+    updateJob(db, job.key, { pendingInputReason: null });
     ctx.onSchedule();
 
     return state;
@@ -297,7 +299,7 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
     transition(ctx, job.key, {
       from: ["needs_input"],
       to: "done",
-      fields: answeredFields(current),
+      fields: { blockedReason: null, pendingInputReason: null },
     });
     ctx.onSchedule();
 
@@ -316,7 +318,7 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
   transition(ctx, job.key, {
     from: ["failed"],
     to: "queued",
-    fields: { blockedReason: null, nextRun },
+    fields: { blockedReason: null, pendingInputReason: null, nextRun },
   });
   ctx.onSchedule();
 

@@ -1,10 +1,12 @@
 import type { NeedsInputRequest, NeedsInputResult } from "@openmill/core";
-import { getJob, listJobs, updateJob, type Job } from "@openmill/db";
+import { getJob, listJobs, updateJob, type Job, type Run } from "@openmill/db";
 import { ApiError, repoRoot } from "../http/validate.ts";
 import { isTracked } from "../runner/session-watcher.ts";
-import { gitDirs, samePath } from "../sys/git.ts";
+import { justWentIdle, liveSession } from "../runner/types.ts";
+import { checkedOutBranch, gitDirs, samePath } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
-import { sessionBusy } from "./lifecycle.ts";
+import { hasOpenWork, sessionBusy } from "./lifecycle.ts";
+import { hasNewerTurn } from "./turns.ts";
 
 // Only records the question. The job moves to needs_input when the agent's turn ends.
 export async function requestInput(
@@ -14,7 +16,7 @@ export async function requestInput(
   const job = await jobAt(ctx, await repoRoot(cwd));
 
   // Without a turn to end, the question would hold up the job's follow-ups and never be asked.
-  if (job.state !== "running" && !(await sessionBusy(ctx, job))) {
+  if (!(await sessionBusy(ctx, job))) {
     throw new ApiError(409, `the agent of ${job.id} isn't running a turn`);
   }
 
@@ -32,6 +34,40 @@ export async function requestInput(
   return { id: job.id };
 }
 
+// An older version of openmill can finish a turn without asking its question, which would then hold
+// up the job for good. The session is read again, because a new turn may have just asked it.
+export async function dropStaleQuestion(
+  ctx: MillDeps,
+  job: Job,
+  run: Run | undefined,
+): Promise<boolean> {
+  if (!run || job.threadId === null) {
+    return false;
+  }
+
+  const session = liveSession(
+    await ctx.runners[job.runner]?.show(job.threadId).catch(() => undefined),
+  );
+  const current = getJob(ctx.db, job.key);
+
+  if (
+    !session?.statusUpdatedAt ||
+    hasOpenWork(session) ||
+    justWentIdle(session, Date.now()) ||
+    hasNewerTurn(run, session) ||
+    current?.state !== job.state ||
+    current.threadId !== job.threadId ||
+    current.pendingInputReason !== job.pendingInputReason
+  ) {
+    return false;
+  }
+
+  updateJob(ctx.db, job.key, { pendingInputReason: null });
+  ctx.onChange();
+
+  return true;
+}
+
 function canAsk(ctx: MillDeps, job: Job): boolean {
   return ctx.runners[job.runner] !== undefined && (job.state === "running" || isTracked(job));
 }
@@ -40,7 +76,7 @@ async function jobAt(ctx: MillDeps, worktree: string): Promise<Job> {
   const found: Job[] = [];
 
   for (const job of listJobs(ctx.db)) {
-    if (samePath(job.worktreePath, worktree) && (await sameClone(job.repoPath, worktree))) {
+    if (samePath(job.worktreePath, worktree) && (await ownsWorktree(job, worktree))) {
       found.push(job);
     }
   }
@@ -63,15 +99,19 @@ async function jobAt(ctx: MillDeps, worktree: string): Promise<Job> {
     throw new ApiError(409, `${worktree} has no active job (${states})`);
   }
 
-  throw new ApiError(404, `${worktree} isn't the worktree of an openmill job`);
+  throw new ApiError(404, `${worktree} isn't on the branch of an openmill job`);
 }
 
-// Another clone can replace a worktree that was removed.
-async function sameClone(repoPath: string, worktree: string): Promise<boolean> {
+// Another clone or branch can replace a worktree that was removed.
+async function ownsWorktree(job: Job, worktree: string): Promise<boolean> {
   try {
-    const [repo, current] = await Promise.all([gitDirs(repoPath), gitDirs(worktree)]);
+    const [repo, current, branch] = await Promise.all([
+      gitDirs(job.repoPath),
+      gitDirs(worktree),
+      checkedOutBranch(worktree),
+    ]);
 
-    return samePath(repo.gitCommonDir, current.gitCommonDir);
+    return branch === job.branchName && samePath(repo.gitCommonDir, current.gitCommonDir);
   } catch {
     return false;
   }

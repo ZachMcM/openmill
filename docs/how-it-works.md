@@ -100,6 +100,11 @@ PR to `done`.
 The question is also dropped if the turn ends in an error, the PR merges or closes, or you cancel
 the job or replace it with `--force`.
 
+Before you install a version of openmill without `needs-input`, answer or requeue the jobs waiting
+on a question. Older versions don't resume those jobs when you reply. If one of them finishes such a
+job anyway, openmill drops the leftover question after you upgrade again, or asks it once more if
+the session has closed or restarted.
+
 ## PR watching
 
 Once a job has an open draft PR, the PR watcher tracks it through three layers:

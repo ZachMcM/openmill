@@ -19,6 +19,7 @@ import {
   type RefreshPr,
 } from "./finish-run.ts";
 import { agentRebasedOnto, completeFollowup } from "./followups.ts";
+import { dropStaleQuestion } from "./input-request.ts";
 import {
   SESSION_OPEN_REASON,
   answeredFields,
@@ -107,7 +108,9 @@ export async function applyGoneSession(
       to: "running",
     })
   ) {
-    await finishRun(ctx, { ...job, state: "running" }, run, "gone", refreshPr);
+    const asking = job.state === "failed" ? resumeFailedRun(ctx, job, run) : run;
+
+    await finishRun(ctx, { ...job, state: "running" }, asking, "gone", refreshPr);
 
     return;
   }
@@ -201,6 +204,10 @@ async function onAwaitingPush(
     }
 
     if (!hasNewerTurn(run, session)) {
+      if (job.pendingInputReason !== null && !(await dropStaleQuestion(ctx, job, run))) {
+        return;
+      }
+
       await completeIfPushed(ctx, job, run, refreshPr, session);
 
       return;
@@ -260,8 +267,11 @@ async function completeIfPushed(
 
   await refreshAfterRun(ctx, job, run, refreshPr);
 
+  const current = getJob(ctx.db, job.key);
+
   if (
-    getJob(ctx.db, job.key)?.state !== "awaiting_push" ||
+    current?.state !== "awaiting_push" ||
+    current.pendingInputReason !== null ||
     latestRun(ctx.db, job.key)?.id !== run.id
   ) {
     return;
@@ -283,6 +293,33 @@ async function completeIfPushed(
 
   endRun(ctx, updated, { status: "done" });
   await completeFollowup(ctx, job.key, updated);
+}
+
+// A failed run is over, so its work goes on in a new one. A feature run whose PR is open has nothing
+// left to track, so the turn counts as an edit instead.
+function resumeFailedRun(
+  ctx: MillDeps,
+  job: Job,
+  run: Run | undefined,
+  session?: SessionState,
+): Run | undefined {
+  if (job.prUrl !== null && (run === undefined || run.kind === "feature")) {
+    return run && session ? syncRun(ctx.db, run, session) : run;
+  }
+
+  return insertRun(ctx.db, {
+    jobKey: job.key,
+    agent: run?.agent ?? job.agent ?? null,
+    model: run?.model ?? job.model ?? null,
+    effort: run?.effort ?? job.effort ?? null,
+    kind: run?.kind ?? "feature",
+    trigger: run?.trigger ?? null,
+    gate: run?.gate ?? null,
+    startSha: run?.startSha ?? null,
+    restack: run?.restack ?? null,
+    threadId: job.threadId,
+    ...(session ? statusFields(session) : {}),
+  });
 }
 
 async function onFailed(
@@ -310,27 +347,7 @@ async function onFailed(
     return;
   }
 
-  let resumed: Run | undefined;
-
-  if (job.prUrl !== null && (run === undefined || run.kind === "feature")) {
-    if (run) {
-      resumed = syncRun(ctx.db, run, session);
-    }
-  } else {
-    resumed = insertRun(ctx.db, {
-      jobKey: job.key,
-      agent: run?.agent ?? job.agent ?? null,
-      model: run?.model ?? job.model ?? null,
-      effort: run?.effort ?? job.effort ?? null,
-      kind: run?.kind ?? "feature",
-      trigger: run?.trigger ?? null,
-      gate: run?.gate ?? null,
-      startSha: run?.startSha ?? null,
-      restack: run?.restack ?? null,
-      threadId: job.threadId,
-      ...statusFields(session),
-    });
-  }
+  const resumed = resumeFailedRun(ctx, job, run, session);
 
   if (!hasOpenWork(session)) {
     await finishRun(ctx, { ...job, state: "running" }, resumed, session, refreshPr);
@@ -344,7 +361,15 @@ async function onDone(
   session: SessionState,
   refreshPr: RefreshPr,
 ): Promise<void> {
-  if (!job.prUrl || !(busy(session) || askedUnseen(job, run, session))) {
+  if (!job.prUrl) {
+    return;
+  }
+
+  if (!busy(session) && !askedUnseen(job, run, session)) {
+    if (job.pendingInputReason !== null && (await dropStaleQuestion(ctx, job, run))) {
+      ctx.onSchedule();
+    }
+
     return;
   }
 

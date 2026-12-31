@@ -169,6 +169,23 @@ describe("finding the job", () => {
     await expect(ask(makeDeps())).rejects.toMatchObject({ status: 404 });
   });
 
+  it("needs the job's branch, but accepts it in the middle of a rebase", async () => {
+    addJob();
+    git(worktree, "checkout", "-q", "-b", "unrelated");
+    await expect(ask(makeDeps())).rejects.toMatchObject({ status: 404 });
+
+    git(worktree, "checkout", "-q", BRANCH);
+    writeFileSync(join(worktree, "file.txt"), "ours\n");
+    git(worktree, "add", ".");
+    git(worktree, "commit", "-q", "-m", "ours");
+    writeFileSync(join(repo, "file.txt"), "theirs\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-q", "-m", "theirs");
+    expect(() => git(worktree, "rebase", "main")).toThrow("rebase");
+
+    expect(await ask(makeDeps())).toEqual({ id: "job-1" });
+  });
+
   it("rejects a worktree shared by active jobs, but ignores finished ones", async () => {
     const job = addJob();
     const other = addJob({ id: "job-2" });
@@ -186,7 +203,11 @@ describe("finding the job", () => {
   it("rejects jobs that have no turn to end", async () => {
     const job = addJob(...doneJob);
 
-    await expect(ask(makeDeps(undefined, session()))).rejects.toMatchObject({ status: 409 });
+    for (const state of ["done", "running"]) {
+      updateJob(db, job.key, { state });
+      await expect(ask(makeDeps(undefined, session()))).rejects.toMatchObject({ status: 409 });
+      await expect(ask(makeDeps(undefined, "gone"))).rejects.toMatchObject({ status: 409 });
+    }
 
     for (const state of ["queued", "merged", "closed", "cancelled"]) {
       updateJob(db, job.key, { state });
@@ -277,8 +298,6 @@ describe("asking a question", () => {
     const ctx = makeDeps();
 
     await ask(ctx);
-    // Read before the turn started, so it says nothing about the question.
-    await applySession(ctx, job.key, session({ statusUpdatedAt: ACTED_AT }));
     createFollowupRunner(ctx, { get: () => DEFAULT_CONFIG }).run();
     expect(getJob(db, job.key)?.state).toBe("done");
 
@@ -314,6 +333,49 @@ describe("asking a question", () => {
       expect(events()).toEqual(["needs_input"]);
     },
   );
+
+  it.each([
+    ["feature", null, "done"],
+    ["followup", "closed", "awaiting_push"],
+  ] as const)("resumes a failed %s job whose session closed first", async (kind, gate, state) => {
+    const startSha = git(worktree, "rev-parse", "HEAD");
+    const prUrl = kind === "feature" ? null : PR_URL;
+    const job = addJob(
+      { state: "failed", prUrl },
+      { kind, gate, startSha, endedAt: ACTED_AT, result: { status: "failed" } },
+    );
+
+    await ask(makeDeps());
+    await applyGoneSession(makeDeps(), job.key, "t-1");
+    expect(getJob(db, job.key)?.state).toBe("needs_input");
+
+    git(worktree, "commit", "-q", "--allow-empty", "-m", "fix");
+
+    const replyAt = Date.now() + 60_000;
+    const ctx = makeDeps(OPEN_PR);
+
+    await applySession(
+      ctx,
+      job.key,
+      session({ status: "running", statusUpdatedAt: new Date(replyAt) }),
+    );
+    await applySession(ctx, job.key, session({ statusUpdatedAt: new Date(replyAt + 1_000) }));
+
+    expect(getJob(db, job.key)).toMatchObject({ state, prUrl: PR_URL });
+  });
+
+  it("asks before finishing an awaiting_push job whose branch is already pushed", async () => {
+    const job = addJob({ state: "awaiting_push", prUrl: PR_URL }, { kind: "followup" });
+    const ctx = makeDeps();
+
+    await ask(ctx);
+    // Idle hasn't lasted long enough to end the turn.
+    await applySession(ctx, job.key, session({ status: "idle", statusUpdatedAt: new Date() }));
+    expect(getJob(db, job.key)?.state).toBe("awaiting_push");
+
+    await applySession(ctx, job.key, session({ status: "idle" }));
+    expect(getJob(db, job.key)).toMatchObject({ state: "needs_input", blockedReason: QUESTION });
+  });
 
   it("keeps a gated follow-up's push gate across the question", async () => {
     const startSha = git(worktree, "rev-parse", "HEAD");
@@ -355,6 +417,41 @@ describe("dropping a question", () => {
 
     expect(getJob(db, job.key)).toMatchObject({ state: "failed", pendingInputReason: null });
     expect(events()).toEqual(["failed"]);
+  });
+
+  // An older version moves a waiting job to done without clearing the question.
+  it("drops a done job's question when no newer turn could have asked it", async () => {
+    const job = addJob({ ...doneJob[0], pendingInputReason: QUESTION }, doneJob[1]);
+    const ctx = makeDeps();
+
+    const settled = session({ statusUpdatedAt: ACTED_AT });
+
+    // The session was read just before the turn that asked the question.
+    await applySession(ctx, job.key, settled);
+    expect(getJob(db, job.key)?.pendingInputReason).toBe(QUESTION);
+
+    await applySession(makeDeps(undefined, settled), job.key, settled);
+    expect(getJob(db, job.key)).toMatchObject({ state: "done", pendingInputReason: null });
+    expect(notified).toEqual([]);
+  });
+
+  it("requeues a job that is blocked on something else first", async () => {
+    const job = addJob({ prUrl: PR_URL });
+    const ctx = makeDeps();
+
+    await ask(ctx);
+    await applySession(ctx, job.key, session({ status: "running", pendingRequestCount: 1 }));
+    expect(await requeueJob(ctx, getJob(db, job.key)!)).toBe("done");
+    expect(getJob(db, job.key)?.pendingInputReason).toBeNull();
+  });
+
+  it("requeues a failed job whose agent opened a PR and asked", async () => {
+    const job = addJob({ state: "failed" }, { endedAt: ACTED_AT, result: { status: "failed" } });
+    const ctx = makeDeps(OPEN_PR);
+
+    await ask(ctx);
+    expect(await requeueJob(ctx, getJob(db, job.key)!)).toBe("done");
+    expect(getJob(db, job.key)?.pendingInputReason).toBeNull();
   });
 
   it("requeues to done, even when that is what finds the PR", async () => {
