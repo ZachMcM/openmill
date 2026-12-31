@@ -658,6 +658,69 @@ describe("session labels", () => {
     expect(getJob(db, job.key)?.state).toBe("needs_input");
   });
 
+  it("reopens a closed tab for a needs_input job with a PR when a question is pending, then allows clearing to done", async () => {
+    const withQuestion = addStarted(
+      {
+        id: "with-q",
+        state: "needs_input",
+        prUrl: PR_URL,
+        blockedReason: "Ship now?",
+        pendingInputReason: "Ship now?",
+      },
+      { endedAt: new Date() },
+    );
+    const withoutQuestion = addStarted(
+      {
+        id: "no-q",
+        state: "needs_input",
+        prUrl: PR_URL,
+        blockedReason: "follow-ups exhausted",
+        pendingInputReason: null,
+      },
+      { endedAt: new Date() },
+    );
+    let reopened = 0;
+    const ctx = makeDeps({
+      rex: makeRunner({
+        show: async (threadId) =>
+          threadId === "block-2" ? makeSession({ threadId, status: "idle" }) : "gone",
+        reopen: async () => {
+          reopened += 1;
+
+          return {
+            threadId: "block-2",
+            sessionLabel: "openmill / #42 Add OAuth",
+            agentSessionId: "session-2",
+          };
+        },
+      }),
+    });
+
+    expect(await requeueJob(ctx, withQuestion, CONFIG)).toEqual({
+      state: "needs_input",
+      reopened: true,
+      sessionLabel: "openmill / #42 Add OAuth",
+    });
+    expect(getJob(db, withQuestion.key)).toMatchObject({
+      state: "needs_input",
+      pendingInputReason: "Ship now?",
+      threadId: "block-2",
+      sessionLabel: "openmill / #42 Add OAuth",
+    });
+
+    // Once the reopened session is live, requeue clears the question and moves to done.
+    expect(await requeueJob(ctx, getJob(db, withQuestion.key)!, CONFIG)).toEqual({ state: "done" });
+    expect(getJob(db, withQuestion.key)).toMatchObject({
+      state: "done",
+      pendingInputReason: null,
+      blockedReason: null,
+    });
+
+    // A PR job with no pending question moves straight to done without reopening.
+    expect(await requeueJob(ctx, withoutQuestion, CONFIG)).toEqual({ state: "done" });
+    expect(reopened).toBe(1);
+  });
+
   it("backfills missing sessionLabel for pre-upgrade live jobs on reconcile", async () => {
     const live = addStarted({
       id: "live",

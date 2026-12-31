@@ -237,16 +237,16 @@ export async function requeueJob(ctx: MillDeps, job: Job, config: Config): Promi
   }
 
   if (state === "needs_input") {
+    if (canReopenNeedsInput(current) && (await sessionGone(ctx, current))) {
+      return reopenNeedsInput(ctx, current, config);
+    }
+
     if (!current.prUrl) {
       if (!current.threadId) {
         throw new ApiError(
           409,
           `${job.id} has no open PR yet; open a PR for ${current.branchName} first`,
         );
-      }
-
-      if (await sessionGone(ctx, current)) {
-        return reopenNeedsInput(ctx, current, config);
       }
 
       throw needsInputReplyError(current);
@@ -281,6 +281,19 @@ export async function requeueJob(ctx: MillDeps, job: Job, config: Config): Promi
   return { state: "queued" };
 }
 
+function canReopenNeedsInput(
+  job: Job | undefined,
+  threadId?: string,
+): job is Job & { threadId: string } {
+  return (
+    job !== undefined &&
+    job.state === "needs_input" &&
+    job.threadId !== null &&
+    (threadId === undefined || job.threadId === threadId) &&
+    (job.prUrl === null || job.pendingInputReason !== null)
+  );
+}
+
 function needsInputReplyError(job: Job): ApiError {
   const where = job.sessionLabel ?? `openmill show ${job.id}`;
 
@@ -307,7 +320,7 @@ async function reopenNeedsInput(
   return ctx.launches.track(requested.key, async () => {
     const job = getJob(ctx.db, requested.key);
 
-    if (!job || job.state !== "needs_input" || job.prUrl !== null || !job.threadId) {
+    if (!canReopenNeedsInput(job)) {
       throw new ApiError(409, `${requested.id} changed while reopening its session; try again`);
     }
 
@@ -315,11 +328,7 @@ async function reopenNeedsInput(
     const replacement = await runner.reopen!({
       ...sessionRef(job, threadId, latestRun(ctx.db, job.key)),
       worktreeSetup: resolveRepoConfig(config, job.repoPath).rex_worktree_setup,
-      isCurrent: () => {
-        const now = getJob(ctx.db, job.key);
-
-        return now?.threadId === threadId && now.state === "needs_input" && now.prUrl === null;
-      },
+      isCurrent: () => canReopenNeedsInput(getJob(ctx.db, job.key), threadId),
     });
 
     if (!replacement) {

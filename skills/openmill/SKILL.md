@@ -79,8 +79,8 @@ stacking choice that isn't obvious. Don't poll afterward unless the user asks.
 - A `needs_input` job may be waiting for the user to make a decision, even if its PR is open. Tell
   the user the reason from `openmill ls`, and have them locate the job's session with `openmill
   show <id>` and reply there. Don't answer for them, and don't requeue the job unless they say to
-  (requeueing reopens a closed session if no PR is open yet, or clears the question and moves the
-  job to `done` once a PR exists).
+  (requeueing reopens a closed session if no PR is open or a question is pending, or clears the
+  question and moves the job to `done` once a PR exists and the session is open).
 - `openmill needs-input` is for the agent working on a job. Don't run it to manage jobs.
 - Ask before you run `openmill cancel` or `openmill add --force`. Force replaces a job from scratch.
 
