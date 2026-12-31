@@ -77,6 +77,9 @@ export interface Job {
   // The question the agent asked with needs-input, from when it asks until it's answered.
   // While a needs_input job waits for that answer, blockedReason holds it too.
   pendingInputReason: string | null;
+  // Why a needs_input job is waiting when it has no open run to hold the reason, as in a turn the
+  // user started on a done job. Only for display, unlike blockedReason.
+  waitReason: string | null;
   prUrl: string | null;
   prTitle: string | null;
   threadId: string | null;

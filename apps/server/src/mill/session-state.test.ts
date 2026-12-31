@@ -20,6 +20,7 @@ import type { NotificationPayload } from "../notifier/types.ts";
 import type { SessionState } from "../runner/types.ts";
 import { isTracked } from "../runner/session-watcher.ts";
 import type { MillDeps } from "./context.ts";
+import { showJob } from "./actions.ts";
 import { SESSION_OPEN_REASON } from "./lifecycle.ts";
 import { makeMillDeps } from "./test-helpers.ts";
 import { applySession } from "./session-state.ts";
@@ -401,6 +402,31 @@ function addAwaitingPushJob(worktreePath: string, startSha: string) {
 function manualTurn(overrides: Partial<SessionState> = {}): SessionState {
   return { ...doneSession, statusUpdatedAt: NEXT_TURN_AT, ...overrides };
 }
+
+describe("a turn the user starts on a done job", () => {
+  it("shows why the job needs input until the next turn starts", async () => {
+    const { worktreePath, startSha } = createRepoWithUnpushedCommit();
+    const job = addAwaitingPushJob(worktreePath, startSha);
+    const ctx = makeDeps();
+
+    updateJob(db, job.key, { state: "done" });
+    updateRun(db, latestRun(db, job.key)!.id, { endedAt: ACTED_AT, result: { status: "done" } });
+
+    await applySession(ctx, job.key, manualTurn({ status: "running" }));
+    await applySession(ctx, job.key, manualTurn());
+
+    expect(showJob(db, job)).toMatchObject({
+      state: "needs_input",
+      reason: "the agent stopped with uncommitted or unpushed edits",
+      lastResult: { status: "done" },
+    });
+    expect(isTracked(getJob(db, job.key)!)).toBe(true);
+
+    await applySession(ctx, job.key, manualTurn({ status: "running", statusUpdatedAt: LATER_AT }));
+
+    expect(showJob(db, job)).toMatchObject({ state: "running", reason: null });
+  });
+});
 
 describe("awaiting_push", () => {
   it("runs a turn the user starts, then returns to awaiting_push if nothing was pushed", async () => {

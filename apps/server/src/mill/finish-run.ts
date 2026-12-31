@@ -155,18 +155,20 @@ function pauseForInput(
   reason: string,
   blockedReason: string | null = null,
 ): boolean {
+  const openRun = run && !run.endedAt ? run : undefined;
+
   if (
     !transition(ctx, job.key, {
       from: ["running"],
       to: "needs_input",
-      fields: { blockedReason },
+      fields: { blockedReason, waitReason: openRun ? null : reason },
     })
   ) {
     return false;
   }
 
-  if (run && !run.endedAt) {
-    updateRun(ctx.db, run.id, { result: { status: "needs_input", reason } });
+  if (openRun) {
+    updateRun(ctx.db, openRun.id, { result: { status: "needs_input", reason } });
   }
 
   return true;

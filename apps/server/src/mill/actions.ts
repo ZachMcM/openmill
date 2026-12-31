@@ -363,7 +363,7 @@ function summary(
     id: job.id,
     repo: job.repoPath,
     state: job.state,
-    reason: job.blockedReason ?? runReason,
+    reason: job.blockedReason ?? job.waitReason ?? runReason,
     runner: job.runner,
     threadId: job.threadId,
     threadLink: job.threadLink,
