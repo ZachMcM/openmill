@@ -12,7 +12,7 @@ export const DEFAULT_FEATURE_PROMPT = `Implement the task above and open it as a
 6. Organize the changes into focused commits. A single commit is appropriate for a cohesive change.
 7. Push the branch and open a draft PR against the PR base above. Never mark it ready for review, merge it, or deploy.
 
-If an ambiguity or missing access blocks you, stop and write a clear question as a normal message. A human may answer in this session.`;
+If an ambiguity or missing access blocks you, ask for human input as described above.`;
 
 export const DEFAULT_FOLLOWUP_PROMPT = `Address the feedback on the pull request above.
 
@@ -22,7 +22,7 @@ export const DEFAULT_FOLLOWUP_PROMPT = `Address the feedback on the pull request
 4. Run the repository's checks until they pass.
 5. Follow the push mode above. Do not post GitHub comments, reply to review threads, resolve threads, mark the PR ready for review, or merge it.
 
-If an ambiguity or missing access blocks you, stop and write a clear question as a normal message. A human may answer in this session.`;
+If an ambiguity or missing access blocks you, ask for human input as described above.`;
 
 export const DEFAULT_PROMPTS: Record<PromptKind, string> = {
   feature: DEFAULT_FEATURE_PROMPT,
@@ -68,6 +68,9 @@ export interface InteractivePromptInput {
   prBaseBranch: string;
   renameNote?: string;
 }
+
+const HUMAN_INPUT =
+  "Human input: if you can't continue without a human's decision or access, explain what you need in this session, run `openmill needs-input \"<brief reason>\"` from this worktree, then stop. Do this even if a draft PR is already open. If the command is missing or fails, ask in this session, say that it failed, and stop. Don't run it when the work is finished, when changes are only waiting for review or a push, or when you're waiting for the next instruction.";
 
 const TICKET_LABELS = { linear: "Linear issue", jira: "Jira issue", notion: "Notion page" };
 
@@ -129,7 +132,10 @@ export function buildFeaturePrompt({
   instructions = DEFAULT_FEATURE_PROMPT,
 }: FeaturePromptInput): string {
   return compose([
-    ["Context", context(target, [inWorktree(branch), ...prFacts(prBaseBranch), renameNote])],
+    [
+      "Context",
+      context(target, [inWorktree(branch), ...prFacts(prBaseBranch), HUMAN_INPUT, renameNote]),
+    ],
     ["Instructions", instructions],
   ]);
 }
@@ -159,6 +165,7 @@ export function buildFollowupPrompt({
         push
           ? "Push mode: commit and push your changes after the checks pass."
           : "Push mode: commit your changes locally, then stop and say the changes are ready for review. Do not push.",
+        HUMAN_INPUT,
         renameNote,
       ]),
     ],
@@ -185,7 +192,7 @@ export function buildRestackPrompt({
       ? `Push mode: when the rebase is done, push with \`git push --force-with-lease origin ${branch}\` and stop.`
       : "Push mode: finish the rebase but don't push, then stop and say the changes are ready for review.",
     "Don't change the PR's base branch. openmill retargets it after the push.",
-    "To ask a question or report a blocker, write it as a normal message and stop.",
+    HUMAN_INPUT,
   ])}\n`;
 }
 
@@ -206,7 +213,10 @@ export function buildInteractivePrompt({
   const instructions = `Read the repository's guidance${subject}, then wait for the user to tell you what to do. The user drives this session.`;
 
   return compose([
-    ["Context", context(target, [inWorktree(branch), ...prFacts(prBaseBranch), renameNote])],
+    [
+      "Context",
+      context(target, [inWorktree(branch), ...prFacts(prBaseBranch), HUMAN_INPUT, renameNote]),
+    ],
     ["Instructions", instructions],
   ]);
 }

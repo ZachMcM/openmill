@@ -4,6 +4,7 @@ import {
   buildFeaturePrompt,
   buildFollowupPrompt,
   buildInteractivePrompt,
+  buildRestackPrompt,
 } from "./prompts.ts";
 
 const base = {
@@ -125,6 +126,34 @@ describe("PR context", () => {
         "- PR base: `main`\n- Any PR you open must be a regular PR against that base. Don't add it to a native GitHub stack,",
       );
     }
+  });
+});
+
+describe("human input", () => {
+  const target = { kind: "prompt", text: "Add rate limiting" } as const;
+  const followup = {
+    target,
+    prUrl: "https://github.com/acme/repo/pull/42",
+    branch: base.branch,
+    threads: ["t1"],
+    checks: [],
+    push: false,
+  };
+  const restack = { branch: base.branch, base: "main", cut: "abc123", baseSha: null, push: false };
+  const instructions = "Custom instructions.";
+
+  it.each([
+    ["feature", buildFeaturePrompt({ ...base, target })],
+    ["feature with custom instructions", buildFeaturePrompt({ ...base, target, instructions })],
+    ["follow-up", buildFollowupPrompt(followup)],
+    ["follow-up with custom instructions", buildFollowupPrompt({ ...followup, instructions })],
+    ["restack", buildRestackPrompt(restack)],
+    ["interactive", buildInteractivePrompt({ ...base, target })],
+  ])("is explained once, outside the instructions, in a %s prompt", (_, prompt) => {
+    const [context] = prompt.split("## Instructions");
+
+    expect(context).toContain('run `openmill needs-input "<brief reason>"` from this worktree');
+    expect(prompt.split("openmill needs-input")).toHaveLength(2);
   });
 });
 
