@@ -4,6 +4,7 @@ import {
   buildFollowupPrompt,
   buildInteractivePrompt,
   buildRestackPrompt,
+  buildTakeoverPrompt,
   prLabel,
   resolvePrompt,
   resolveRepoConfig,
@@ -28,7 +29,7 @@ import {
 import { fetchDefaultBranch, git, remoteBranchExists, withRepoLock } from "../sys/git.ts";
 import { runnerFor, type SessionReplacement, type StartedSession } from "../runner/types.ts";
 import { sessionRef, type MillDeps } from "./context.ts";
-import { fail, send, transition } from "./lifecycle.ts";
+import { closeSession, fail, send, transition } from "./lifecycle.ts";
 import { interactiveReadyReason } from "./finish-run.ts";
 
 export const RESUMED_MESSAGE =
@@ -63,7 +64,7 @@ export function launch(
     restack: next?.restack ?? null,
     threadId: job.threadId,
   });
-  const resumed = job.threadId !== null && (next === null || next.resume);
+  const resumed = job.threadId !== null && !job.takeover && (next === null || next.resume);
   const message = resumed ? RESUMED_MESSAGE : undefined;
 
   void ctx.launches.track(key, async () => {
@@ -127,7 +128,17 @@ async function startRun(
     return;
   }
 
-  const prompt = buildPrompt(ctx, job, run, branches.prBaseBranch, config);
+  const runPrompt = buildPrompt(ctx, job, run, branches.prBaseBranch, config);
+  const prompt =
+    runPrompt !== null && job.takeover
+      ? buildTakeoverPrompt({
+          prompt: runPrompt,
+          kind: run.kind,
+          branch: job.branchName,
+          base: run.restack ? `origin/${run.restack.base}` : branches.baseBranch,
+          prUrl: job.prUrl,
+        })
+      : runPrompt;
   const text = message ?? prompt;
 
   if (text === null) {
@@ -143,7 +154,7 @@ async function startRun(
 
   markDelivered();
 
-  if (job.threadId) {
+  if (job.threadId && !job.takeover) {
     const sent = await runner.send({
       ...sessionRef(job, job.threadId, run),
       ...setup,
@@ -162,6 +173,13 @@ async function startRun(
       return;
     }
   } else {
+    // The agent taking over never started a turn in this session, so there is nothing to resume.
+    // Sending to it could make the runner reopen an older conversation from this worktree.
+    if (job.threadId) {
+      await closeSession(ctx, job);
+      updateJob(ctx.db, job.key, { threadId: null, sessionLabel: null, agentSessionId: null });
+    }
+
     const existingBranch = run.kind !== "feature";
     const started = await runner.start({
       ...setup,
@@ -175,6 +193,7 @@ async function startRun(
       worktreePath: job.worktreePath,
       interactive: job.interactive,
       existingBranch,
+      takeover: job.takeover,
       isCurrent: isCurrentRun,
       onAgentSession: (agentSessionId) => updateJob(ctx.db, job.key, { agentSessionId }),
       agent: run.agent ?? undefined,

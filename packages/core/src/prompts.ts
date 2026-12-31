@@ -1,3 +1,5 @@
+import type { RunKind } from "./followups.ts";
+
 export const PROMPT_KINDS = ["feature", "followup"] as const;
 
 export type PromptKind = (typeof PROMPT_KINDS)[number];
@@ -186,6 +188,43 @@ export function buildRestackPrompt({
     "Don't change the PR's base branch. openmill retargets it after the push.",
     ASK_USER,
   ])}\n`;
+}
+
+export interface TakeoverPromptInput {
+  // The prompt the run would get from an agent starting fresh.
+  prompt: string;
+  kind: RunKind;
+  branch: string;
+  base: string;
+  prUrl: string | null;
+}
+
+// For an agent that continues a run another agent left behind.
+export function buildTakeoverPrompt({
+  prompt,
+  kind,
+  branch,
+  base,
+  prUrl,
+}: TakeoverPromptInput): string {
+  const facts = {
+    feature: prUrl
+      ? `The PR is already open at ${prUrl}. Push to it instead of opening another one.`
+      : undefined,
+    followup: `If \`origin/${branch}\` has commits this worktree doesn't, bring them in without losing the local work.`,
+    restack:
+      "If a rebase is in progress, continue it instead of starting another one. If the rebase already finished, don't run it again.",
+  };
+
+  return `Another agent already started this job in this worktree and stopped before it finished. You can't see its conversation, but its commits and uncommitted changes are still here.
+
+${bullets([
+  `Before you continue, check \`git status\`, \`git log\`, and the diff against \`${base}\` to see what's done.`,
+  "Build on that work instead of starting over, and skip any step below that's already done.",
+  facts[kind],
+])}
+
+${prompt}`;
 }
 
 export function buildInteractivePrompt({

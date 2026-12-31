@@ -69,6 +69,28 @@ A Rex restart brings tabs back as plain shells. Rex may restart the agent itself
 30 seconds before it treats the agent as gone. It never types into a tab that isn't running the
 job's agent.
 
+### Switching agents
+
+`openmill requeue <id> --agent <name>` has another agent continue a job, such as when the first one
+hit a usage limit. It works on a `failed` job, and on a `needs_input` job whose run hasn't finished:
+
+1. openmill checks that the new agent can run, then closes the old agent's tab so that two agents
+   never share the worktree.
+2. The job goes back to `queued` with its ID, target, dependencies, base branch, PR, branch, and
+   worktree. The worktree isn't touched, so commits, uncommitted changes, and a half-finished rebase
+   are all still there.
+3. The new agent starts its own session, because agents can't resume each other's conversations. Its
+   prompt is the usual one for the feature, follow-up, or restack it's continuing. It starts with a
+   note that another agent worked here, and to check `git status`, the log, and the diff against the
+   base first.
+
+If the new agent fails to start, plain `openmill requeue <id>` tries it again with the same note.
+Later follow-ups and restacks use the new agent.
+
+The new agent doesn't see a pending question, which is dropped, or anything you asked for in the old
+session. If a turn you started yourself left the job in `needs_input` after its run had finished,
+openmill refuses to switch. If that turn failed, the new agent continues the job's last run instead.
+
 ### Turns and draft PRs
 
 openmill also tracks turns you start yourself. If you go to a `done` job's tab and ask for
@@ -98,7 +120,7 @@ gate. If no reply is needed, `openmill requeue <id>` drops the question and move
 PR to `done`.
 
 The question is also dropped if the turn ends in an error, the PR merges or closes, or you cancel
-the job or replace it with `--force`.
+the job, requeue it with other settings, or start it over with `--force`.
 
 Before you install a version of openmill without `needs-input`, answer or requeue the jobs waiting
 on a question. Older versions don't resume those jobs when you reply. If one of them finishes such a

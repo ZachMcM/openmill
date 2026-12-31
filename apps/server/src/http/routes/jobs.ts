@@ -6,6 +6,7 @@ import {
   jobQuerySchema,
   needsInputRequestSchema,
   pruneRequestSchema,
+  requeueRequestSchema,
   suggestIdSchema,
 } from "@openmill/core";
 import { Hono } from "hono";
@@ -45,9 +46,14 @@ export function jobRoutes(mill: Mill) {
 
       return c.json(await mill.cancel(job));
     })
-    .post("/:id/requeue", validate("query", jobQuerySchema), async (c) => {
-      const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);
+    .post(
+      "/:id/requeue",
+      validate("query", jobQuerySchema),
+      validate("json", requeueRequestSchema),
+      async (c) => {
+        const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);
 
-      return c.json(await mill.requeue(job));
-    });
+        return c.json(await mill.requeue(job, c.req.valid("json")));
+      },
+    );
 }

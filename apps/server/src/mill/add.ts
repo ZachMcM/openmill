@@ -210,6 +210,7 @@ async function addJobs(
             sessionLabel: null,
             threadLink: null,
             agentSessionId: null,
+            takeover: false,
             nextRun: null,
             restack: null,
           });

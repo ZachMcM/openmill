@@ -491,6 +491,31 @@ test("migrates v12 jobs to add sessionLabel and round-trips it", () => {
   expect(getJob(db, 1)?.sessionLabel).toBeNull();
 });
 
+test("migrates v14 jobs without a takeover, and keeps one across a restart", () => {
+  const path = join(dir, "openmill.db");
+  const v14 = new DatabaseSync(path);
+
+  for (const migration of migrations.slice(0, 14)) {
+    v14.exec(migration);
+  }
+
+  v14.exec(`
+    PRAGMA user_version = 14;
+    INSERT INTO jobs (id, repoPath, branchName, worktreePath, runner, state)
+      VALUES ('auth', '/repo', 'openmill/auth', '/worktrees/auth', 'rex', 'failed');
+  `);
+  v14.close();
+
+  db = openDb(path);
+  expect(userVersion(db)).toBe(migrations.length);
+  expect(getJob(db, 1)?.takeover).toBe(false);
+
+  updateJob(db, 1, { takeover: true });
+  db.close();
+  db = openDb(path);
+  expect(getJob(db, 1)?.takeover).toBe(true);
+});
+
 test("migrates v13 jobs to canonical repoId, worker identity, and pendingAction", () => {
   const path = join(dir, "openmill.db");
   const v13 = new DatabaseSync(path);

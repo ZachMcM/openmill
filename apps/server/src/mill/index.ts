@@ -22,6 +22,7 @@ import {
   type Paths,
   type PruneRequest,
   type PruneResult,
+  type RequeueRequest,
   type RequeueResult,
   type SchedulableJob,
 } from "@openmill/core";
@@ -201,8 +202,8 @@ export class Mill {
     return cancelJob(this.ctx, job);
   }
 
-  async requeue(job: Job): Promise<RequeueResult> {
-    return requeueJob(this.ctx, job, await this.currentConfig());
+  async requeue(job: Job, settings: RequeueRequest): Promise<RequeueResult> {
+    return requeueJob(this.ctx, job, await this.currentConfig(), settings);
   }
 
   async prune({ states, before, repo, dryRun }: PruneRequest): Promise<PruneResult> {

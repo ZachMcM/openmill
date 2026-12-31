@@ -29,25 +29,30 @@ function parseAgentFlag(value: string): ParsedValue<AgentFlag> {
   return clearableValue(value) === null ? { ok: true, value: "default" } : parseAgent(value);
 }
 
-export function addExecutionOptions(command: Command, work: string): Command {
+export function addAgentOptions(command: Command, work: string): Command {
   return command
-    .addOption(new Option("--runner <name>", `where ${work} run`).choices(RUNNERS))
     .option(
       "--agent <name>",
       `agent for ${work}: ${AGENTS.join(", ")}`,
       parseOption(parseAgentFlag),
-    )
-    .addOption(
-      new Option("--provider <name>", "deprecated, use --agent")
-        .argParser(parseOption(parseAgentFlag))
-        .conflicts("agent"),
     )
     .option(
       "--model <name>",
       `model for ${work}, passed as is to the agent`,
       parseOption(parseModel),
     )
-    .option("--effort <level>", `effort for ${work}`, parseOption(parseEffort))
+    .option("--effort <level>", `effort for ${work}`, parseOption(parseEffort));
+}
+
+export function addExecutionOptions(command: Command, work: string): Command {
+  command.addOption(new Option("--runner <name>", `where ${work} run`).choices(RUNNERS));
+
+  return addAgentOptions(command, work)
+    .addOption(
+      new Option("--provider <name>", "deprecated, use --agent")
+        .argParser(parseOption(parseAgentFlag))
+        .conflicts("agent"),
+    )
     .addHelpText("after", EXECUTION_HELP);
 }
 

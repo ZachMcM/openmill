@@ -27,7 +27,7 @@ shared `openmill` session. See [Rex jobs](./usage.md#rex-jobs).
 | `--provider <name>`   | Deprecated alias for `--agent`                                                                                                     |
 | `--model <name>`      | Model for this job, passed as is to the agent. `default` clears the configured one                                                 |
 | `--effort <level>`    | Effort for this job. `default` clears the configured one                                                                           |
-| `--force`             | Replace an existing job with the same ID from scratch                                                                              |
+| `--force`             | Start an existing job with the same ID over, in the same worktree                                                                  |
 | `--batch <path>`      | Queue multiple jobs and their `deps` from a JSON file, or `-` to read stdin                                                        |
 
 If you pass another agent, the job doesn't inherit the model or effort. See [Inheriting and
@@ -174,6 +174,22 @@ for an `awaiting_push` job. Push the branch yourself or ask the agent to push it
 detects the push. Requeueing a job that is waiting for an answer drops its question. A failed job
 from [T3 Code](./configuration.md#coming-from-t3-code) can't be requeued. See [Follow-ups and push
 gates](./how-it-works.md#follow-ups-and-push-gates).
+
+Pass any of these flags to continue the job's unfinished run with other settings:
+
+| Flag               | Description                                                              |
+| ------------------ | ------------------------------------------------------------------------ |
+| `--agent <name>`   | Agent that takes over the job: `claude`, `codex`, `pi`, `grok`, or `agy` |
+| `--model <name>`   | Model for the rest of the job. `default` clears the saved one            |
+| `--effort <level>` | Effort for the rest of the job. `default` clears the saved one           |
+
+Another agent doesn't inherit the job's model or effort. It starts a new session in the same
+worktree. If you only change the model or effort, the same agent resumes its conversation in a new
+tab. See [Switching agents](./how-it-works.md#switching-agents).
+
+With these flags, a `needs_input` job doesn't need an open PR, but it does need an unfinished run.
+openmill returns an error if the job is waiting for another reason, such as when its follow-up
+attempts ran out.
 
 ### `openmill needs-input <reason>`
 

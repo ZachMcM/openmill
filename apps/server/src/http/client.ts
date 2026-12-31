@@ -8,6 +8,7 @@ import type {
   JobsEvent,
   NeedsInputRequest,
   PruneRequest,
+  RequeueRequest,
 } from "@openmill/core";
 import type { AppType } from "./app.ts";
 import { createSseParser } from "./sse.ts";
@@ -151,8 +152,8 @@ export function createClient(socketPath: string) {
       get: (id: string, repo?: string) => unwrap(api.jobs[":id"].$get(jobRequest(id, repo))),
       cancel: (id: string, repo?: string) =>
         unwrap(api.jobs[":id"].cancel.$post(jobRequest(id, repo))),
-      requeue: (id: string, repo?: string) =>
-        unwrap(api.jobs[":id"].requeue.$post(jobRequest(id, repo))),
+      requeue: (id: string, repo?: string, json: RequeueRequest = {}) =>
+        unwrap(api.jobs[":id"].requeue.$post({ ...jobRequest(id, repo), json })),
       prune: (json: PruneRequest) => unwrap(api.jobs.prune.$post({ json })),
     },
     events: {

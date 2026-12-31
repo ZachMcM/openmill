@@ -5,7 +5,6 @@ import {
   RUNNER_LABELS,
   canTransition,
   filterJobs,
-  isRunner,
   resolveRepoConfig,
   treeParent,
   type CancelResult,
@@ -15,6 +14,7 @@ import {
   type JobListQuery,
   type JobState,
   type JobSummary,
+  type RequeueRequest,
   type RequeueResult,
   type RunSummary,
 } from "@openmill/core";
@@ -29,7 +29,6 @@ import {
   updateJob,
   updateRun,
   type Job,
-  type NextRunRecord,
   type Queryable,
   type Run,
 } from "@openmill/db";
@@ -40,6 +39,7 @@ import { sessionRef, type MillDeps } from "./context.ts";
 import { endRun, findPr, sessionGone, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
 import { graphFor, saveReplacement } from "./session.ts";
+import { requeueWithSettings, resumedRun, supportedRunner } from "./switch-agent.ts";
 import { busy } from "./turns.ts";
 
 export async function listJobsView(
@@ -159,6 +159,8 @@ export function showJob(db: Queryable, job: Job): JobDetail {
   const current = getJob(db, job.key) ?? job;
   const jobs = listJobs(db);
   const links = jobLinks(jobs, listDependencies(db), jobs);
+  // The last run may have used another agent than the one a waiting job starts next.
+  const started = current.state === "queued" || current.state === "blocked" ? undefined : run;
 
   return {
     ...summary(current, run, links.get(current.key)),
@@ -168,9 +170,9 @@ export function showJob(db: Queryable, job: Job): JobDetail {
     branch: current.branchName,
     worktree: current.worktreePath,
     prBaseBranch: current.prBaseBranch,
-    agent: run?.agent ?? current.agent,
-    model: run?.model ?? current.model,
-    effort: run?.effort ?? current.effort,
+    agent: started?.agent ?? current.agent,
+    model: started?.model ?? current.model,
+    effort: started?.effort ?? current.effort,
     lastResult: run?.result ?? null,
     runs: runs.map(summarizeRun),
   };
@@ -226,8 +228,14 @@ async function interruptSession(ctx: MillDeps, job: Job, run: Run | undefined): 
   }
 }
 
-export async function requeueJob(ctx: MillDeps, job: Job, config: Config): Promise<RequeueResult> {
+export async function requeueJob(
+  ctx: MillDeps,
+  job: Job,
+  config: Config,
+  settings: RequeueRequest = {},
+): Promise<RequeueResult> {
   const { db } = ctx;
+  const changesSettings = Object.values(settings).some((value) => value !== undefined);
 
   const moved = (await detectHandFinished(ctx, [job])).has(job.key);
   const current = getJob(db, job.key);
@@ -237,6 +245,13 @@ export async function requeueJob(ctx: MillDeps, job: Job, config: Config): Promi
   if (moved && state && state !== "needs_input") {
     updateJob(db, job.key, { pendingInputReason: null });
     ctx.onSchedule();
+
+    if (changesSettings) {
+      throw new ApiError(
+        409,
+        `openmill found the PR of ${job.id}, so it's ${state} now and has no unfinished run to continue`,
+      );
+    }
 
     return { state };
   }
@@ -259,8 +274,21 @@ export async function requeueJob(ctx: MillDeps, job: Job, config: Config): Promi
     );
   }
 
+  if (changesSettings) {
+    await requeueWithSettings(ctx, current, settings);
+
+    return { state: "queued" };
+  }
+
   if (state === "needs_input") {
     if (canReopenNeedsInput(current) && (await sessionGone(ctx, current))) {
+      // The agent taking over never read its prompt, so reopening its session would leave it idle.
+      if (current.takeover) {
+        await requeueWithSettings(ctx, current, settings);
+
+        return { state: "queued" };
+      }
+
       return reopenNeedsInput(ctx, current, config);
     }
 
@@ -285,19 +313,12 @@ export async function requeueJob(ctx: MillDeps, job: Job, config: Config): Promi
     return { state: "done" };
   }
 
-  if (!isRunner(current.runner)) {
-    throw new ApiError(
-      409,
-      `${job.id} ran in ${RUNNER_LABELS[current.runner]}, which openmill no longer starts jobs in; add its target again with --id ${job.id} --force to start over`,
-    );
-  }
-
-  const nextRun = run && run.kind !== "feature" ? resumeOf(run) : null;
+  supportedRunner(current);
 
   transition(ctx, job.key, {
     from: ["failed"],
     to: "queued",
-    fields: { blockedReason: null, pendingInputReason: null, nextRun },
+    fields: { blockedReason: null, pendingInputReason: null, nextRun: resumedRun(run) },
   });
   ctx.onSchedule();
 
@@ -449,16 +470,5 @@ function summarizeRun(run: Run): RunSummary {
     deliveredAt: run.deliveredAt?.getTime() ?? null,
     endedAt: run.endedAt?.getTime() ?? null,
     result: run.result,
-  };
-}
-
-function resumeOf(run: Run): NextRunRecord {
-  return {
-    kind: run.kind as NextRunRecord["kind"],
-    trigger: run.trigger,
-    gate: run.gate,
-    startSha: run.startSha,
-    resume: true,
-    ...(run.restack ? { restack: run.restack } : {}),
   };
 }

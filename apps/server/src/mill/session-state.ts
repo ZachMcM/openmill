@@ -3,6 +3,7 @@ import {
   getJob,
   insertRun,
   latestRun,
+  updateJob,
   updateRun,
   type Job,
   type NewRun,
@@ -46,6 +47,11 @@ export async function applySession(
 
   if (!job || job.threadId !== session.threadId) {
     return;
+  }
+
+  // An agent can report idle, or ask for trust or a sign-in, before it reads its prompt.
+  if (job.takeover && session.status !== "idle" && session.pendingRequestCount === 0) {
+    updateJob(ctx.db, key, { takeover: false });
   }
 
   const run = latestRun(ctx.db, key);

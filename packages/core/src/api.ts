@@ -29,6 +29,11 @@ export const executionOverridesSchema = z.object({
   effort: clearableSetting,
 });
 
+// Any setting here runs the job's unfinished run again with it.
+export const requeueRequestSchema = executionOverridesSchema.omit({ runner: true });
+
+export type RequeueRequest = z.infer<typeof requeueRequestSchema>;
+
 export const suggestIdSchema = z.object({
   repo: z.string().min(1),
   target: jobTargetSchema,

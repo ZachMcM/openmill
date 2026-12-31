@@ -33,6 +33,8 @@ export interface StartSessionInput extends WorktreeSetup {
   worktreePath: string;
   interactive: boolean;
   existingBranch: boolean;
+  // Whether the worktree may hold another agent's unfinished work, which must be left as it is.
+  takeover: boolean;
   isCurrent: () => boolean;
   // Called before the session opens. Null means the agent picks its own conversation ID.
   onAgentSession: (agentSessionId: string | null) => void;

@@ -91,6 +91,9 @@ export interface Job {
   threadLink: string | null;
   agentSessionId: string | null;
   rexSessionId: string | null;
+  // Set when the job switches agents, until the new agent starts a turn. An agent can exit as soon
+  // as its tab opens, and the next launch must still know the worktree holds another agent's work.
+  takeover: boolean;
   nextRun: NextRunRecord | null;
   restack: RestackRecord | null;
   workerId: string | null;
