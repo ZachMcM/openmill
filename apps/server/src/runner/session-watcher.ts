@@ -40,6 +40,7 @@ export interface SessionWatcherOptions {
 }
 
 interface Check {
+  startedAt: number;
   failed: boolean;
   recheckAt: number;
   // What the last session handed to onSession looked like.
@@ -56,10 +57,8 @@ function isActive(job: Job): boolean {
 
 // done jobs only change when someone picks the session up by hand, so they poll slowly. An active
 // job in the same repo can lead to a restack, which must not miss a turn on a done job.
-function pollInterval(job: TrackedJob, tracked: TrackedJob[]): number {
-  return tracked.some((other) => other.repoPath === job.repoPath && isActive(other))
-    ? ACTIVE_POLL_MS
-    : IDLE_POLL_MS;
+function pollsOften(job: TrackedJob, tracked: TrackedJob[]): boolean {
+  return tracked.some((other) => other.repoPath === job.repoPath && isActive(other));
 }
 
 export class SessionWatcher {
@@ -77,7 +76,7 @@ export class SessionWatcher {
     this.options = options;
   }
 
-  // Checks every active job, or every job of one runner.
+  // Checks every job in repos with an active job, or every job of one runner.
   wake(runner?: RecordedRunner): void {
     if (this.closed) {
       return;
@@ -204,7 +203,10 @@ export class SessionWatcher {
       return Math.min(check.finishedAt + BACKUP_POLL_MS, check.recheckAt);
     }
 
-    return check.finishedAt + pollInterval(job, tracked);
+    const next = check.finishedAt + ACTIVE_POLL_MS;
+
+    // Counts from the start, so a slow check of another job doesn't delay this one.
+    return pollsOften(job, tracked) ? next : Math.max(next, check.startedAt + IDLE_POLL_MS);
   }
 
   private async sweep(): Promise<void> {
@@ -225,7 +227,7 @@ export class SessionWatcher {
     }
 
     for (const job of tracked) {
-      const requested = (woken && isActive(job)) || changed.has(job.runner);
+      const requested = (woken && pollsOften(job, tracked)) || changed.has(job.runner);
 
       if (requested || Date.now() >= this.dueAt(job, tracked)) {
         checked.set(job.key, await this.check(job));
@@ -242,6 +244,7 @@ export class SessionWatcher {
 
   private async check(job: TrackedJob): Promise<Check> {
     const { runners, onSession, log } = this.options;
+    const startedAt = Date.now();
     const last = this.checks.get(job.key)?.seen;
     let session: SessionLookup;
 
@@ -250,7 +253,7 @@ export class SessionWatcher {
     } catch (error) {
       log(`reading session ${job.threadId} of ${job.id} failed: ${String(error)}`);
 
-      return { failed: true, recheckAt: Infinity, seen: last };
+      return { startedAt, failed: true, recheckAt: Infinity, seen: last };
     }
 
     const now = Date.now();
@@ -267,6 +270,6 @@ export class SessionWatcher {
 
     const recheckAt = session === "gone" ? undefined : this.options.recheckAt(job, session, now);
 
-    return { failed, recheckAt: recheckAt ?? Infinity, seen };
+    return { startedAt, failed, recheckAt: recheckAt ?? Infinity, seen };
   }
 }
