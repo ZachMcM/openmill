@@ -21,7 +21,6 @@ import { insertJob, listJobs, setDependencies, type Job } from "@openmill/db";
 import type { ViewedPr } from "../github/client.ts";
 import { ApiError } from "../http/validate.ts";
 import { errorDetail } from "../sys/exec.ts";
-import { liveThread, type Runner, type ThreadState } from "../runner/types.ts";
 import {
   branchExists,
   currentBranch,
@@ -29,7 +28,6 @@ import {
   gitRoot,
   remoteBranchExists,
   remoteOriginUrl,
-  samePath,
   withRepoLock,
 } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
@@ -93,8 +91,6 @@ export async function adoptJob(
     requestedBase: request.base,
     defaultBranch,
   });
-  const thread = await findMatchingThread(ctx, runner, repoPath, existing, branch, pr?.url ?? null);
-  const resolvedWorktree = await resolveWorktree(paths, repoPath, id, branch, thread);
   const state: JobState = pr ? "done" : "needs_input";
   const blockedReason = pr ? null : `waiting for an open PR on ${branch}`;
 
@@ -109,15 +105,13 @@ export async function adoptJob(
       prBaseBranch,
       requestedBase: request.base ?? null,
       branchName: branch,
-      worktreePath: resolvedWorktree,
+      worktreePath: worktreePath(paths, repoPath, id),
       ...settings.value,
       rexSessionId,
       state,
       blockedReason,
       prUrl: pr?.url ?? null,
       prTitle: pr ? cleanPrTitle(pr.title) : null,
-      threadId: thread?.threadId ?? null,
-      threadLink: thread?.link ?? null,
     });
 
     setDependencies(tx, row.key, dependsOnKeys);
@@ -134,7 +128,6 @@ export async function adoptJob(
     prBaseBranch,
     prUrl: pr?.url ?? null,
     dependsOn,
-    threadId: thread?.threadId ?? null,
   };
 }
 
@@ -386,62 +379,4 @@ function resolveBases({
   }
 
   return { baseBranch: `origin/${defaultBranch}`, prBaseBranch: defaultBranch };
-}
-
-async function findMatchingThread(
-  ctx: MillDeps,
-  runner: Runner | undefined,
-  repoPath: string,
-  existing: Job[],
-  branch: string,
-  prUrl: string | null,
-): Promise<ThreadState | undefined> {
-  if (!runner) {
-    return undefined;
-  }
-
-  const ownedThreads = new Set(
-    existing
-      .filter((job) => !FINISHED_STATES.includes(job.state as JobState) && job.threadId !== null)
-      .map((job) => job.threadId as string),
-  );
-  const listed = await runner.list(repoPath).catch((error: unknown) => {
-    ctx.debug(`${runner.displayName} thread list during adopt failed: ${String(error)}`);
-
-    return [];
-  });
-  const candidates = listed.filter(
-    (thread) =>
-      !ownedThreads.has(thread.threadId) &&
-      (thread.branch === branch || (prUrl !== null && thread.linkedPullRequestUrl === prUrl)),
-  );
-
-  // A listing can leave out the branch, and a thread can link another branch's PR.
-  for (const candidate of candidates) {
-    const shown = await runner
-      .show(candidate.threadId)
-      .then(liveThread)
-      .catch(() => undefined);
-    const thread = shown ?? candidate;
-
-    if (thread.branch === branch) {
-      return thread;
-    }
-  }
-
-  return undefined;
-}
-
-async function resolveWorktree(
-  paths: MillDeps["paths"],
-  repoPath: string,
-  id: string,
-  branch: string,
-  thread: ThreadState | undefined,
-): Promise<string> {
-  if (thread?.worktreePath && !samePath(thread.worktreePath, repoPath)) {
-    return thread.worktreePath;
-  }
-
-  return worktreePath(paths, repoPath, id);
 }

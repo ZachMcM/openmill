@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { isAgent, type AgentName } from "@openmill/core";
 import { z } from "zod";
-import type { ThreadState } from "../types.ts";
+import type { SessionState } from "../types.ts";
 
 // The exit code a shell uses for a command it can't find.
 const NOT_FOUND_EXIT_CODE = 127;
@@ -89,7 +89,7 @@ export function ownsStatus(status: unknown, pid: number): boolean {
 }
 
 type Turn = Pick<
-  ThreadState,
+  SessionState,
   "status" | "statusUpdatedAt" | "pendingRequestCount" | "pendingRequestReason" | "error"
 >;
 
@@ -127,26 +127,19 @@ function readTurn(records: StatusRecord[], now: number): Turn {
 }
 
 // Records with an id describe part of an agent's work, such as a background task.
-export function parseThread(
+export function parseSession(
   threadId: string,
   status: unknown,
   pid: number,
   now = Date.now(),
-): ThreadState {
+): SessionState {
   const records = ownedRecords(status, pid);
 
   return {
     threadId,
-    title: null,
-    link: null,
     ...readTurn(records, now),
-    activeRunId: null,
-    latestRunId: null,
     pendingBackgroundTasks: records.filter(
       ({ id, state }) => id !== undefined && state === "working",
     ).length,
-    branch: null,
-    worktreePath: null,
-    linkedPullRequestUrl: null,
   };
 }

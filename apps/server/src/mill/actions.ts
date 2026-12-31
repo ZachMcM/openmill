@@ -3,6 +3,7 @@ import {
   FINISHED_STATES,
   HAND_OFF_STATES,
   REQUEUEABLE_STATES,
+  RUNNER_LABELS,
   canTransition,
   filterJobs,
   isRunner,
@@ -33,7 +34,7 @@ import {
   type Run,
 } from "@openmill/db";
 import { ApiError } from "../http/validate.ts";
-import { liveThread, runnerFor, runnerLabel } from "../runner/types.ts";
+import { liveSession, runnerFor } from "../runner/types.ts";
 import { gitRoot } from "../sys/git.ts";
 import { sessionRef, type MillDeps } from "./context.ts";
 import { endRun, findPr, sessionGone, transition } from "./lifecycle.ts";
@@ -187,7 +188,7 @@ export async function openJob(ctx: MillDeps, requested: Job, config: Config): Pr
 
 function requireThread(ctx: MillDeps, job: Job): string {
   if (!job.threadId) {
-    throw new ApiError(409, `${job.id} has no ${runnerLabel(ctx.runners, job)} thread yet`);
+    throw new ApiError(409, `${job.id} has no ${RUNNER_LABELS[job.runner]} thread yet`);
   }
 
   return job.threadId;
@@ -211,7 +212,7 @@ export async function cancelJob(ctx: MillDeps, job: Job): Promise<CancelResult> 
   const lookup = job.threadId
     ? await ctx.runners[job.runner]?.show(job.threadId).catch(() => undefined)
     : undefined;
-  const thread = liveThread(lookup);
+  const session = liveSession(lookup);
   const run = latestRun(ctx.db, job.key);
 
   if (!transition(ctx, job.key, { to: "cancelled", fields: { blockedReason: null } })) {
@@ -230,7 +231,7 @@ export async function cancelJob(ctx: MillDeps, job: Job): Promise<CancelResult> 
 
   return {
     state: "cancelled",
-    stillRunning: !interrupted && thread !== undefined && busy(thread),
+    stillRunning: !interrupted && session !== undefined && busy(session),
     interrupted,
   };
 }
@@ -285,7 +286,7 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
       throw new ApiError(
         409,
         current.threadId
-          ? `${job.id} is waiting for an answer; reply in its ${runnerLabel(ctx.runners, job)} thread (openmill open ${job.id})`
+          ? `${job.id} is waiting for an answer; reply in its ${RUNNER_LABELS[job.runner]} thread (openmill open ${job.id})`
           : `${job.id} has no open PR yet; open a PR for ${current.branchName} first`,
       );
     }
@@ -303,7 +304,7 @@ export async function requeueJob(ctx: MillDeps, job: Job): Promise<JobState> {
   if (!isRunner(current.runner)) {
     throw new ApiError(
       409,
-      `${job.id} ran in ${runnerLabel(ctx.runners, current)}, which openmill no longer starts jobs in; add its target again with --id ${job.id} --force to start over`,
+      `${job.id} ran in ${RUNNER_LABELS[current.runner]}, which openmill no longer starts jobs in; add its target again with --id ${job.id} --force to start over`,
     );
   }
 

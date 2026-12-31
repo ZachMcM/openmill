@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { openNewBranch, openPublishedBranch, setupMarker } from "../../sys/git.ts";
-import type { StartThreadInput, WorktreeSetup } from "../types.ts";
+import type { StartSessionInput, WorktreeSetup } from "../types.ts";
 
 const SETUP_TIMEOUT_MS = 5 * 60_000;
 const CANCEL_POLL_MS = 1_000;
@@ -30,7 +30,7 @@ export function prepareWorktree({
   branchName,
   baseBranch,
   existingBranch,
-}: StartThreadInput): Promise<void> {
+}: StartSessionInput): Promise<void> {
   return existingBranch
     ? openPublishedBranch(repoPath, worktreePath, branchName)
     : openNewBranch(repoPath, worktreePath, branchName, baseBranch);

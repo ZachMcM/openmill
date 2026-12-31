@@ -16,7 +16,7 @@ drives each job through a Rex tab to a draft PR.
 
 `apps/server/src` is split by domain: `http/` (Hono app, routes, SSE, typed client), `mill/`
 (scheduler and job lifecycle), `github/` (PR watcher and GitHub API), `runner/` (the `Runner`
-interface in `types.ts`, `rex/`, and the thread watcher), `notifier/` (desktop
+interface in `types.ts`, `rex/`, and the session watcher), `notifier/` (desktop
 notifications), and `sys/` (process exec, `git`, events, config store), with `daemon.ts` wiring them
 together. Package exports:
 
@@ -53,15 +53,16 @@ Review `skills/openmill/SKILL.md` when queueing, dependency, or lifecycle comman
 - **Runtime and transport.** Node 24+ ESM. State lives under `~/.openmill` (overridden by
   `OPENMILL_HOME`, resolved via `resolvePaths()`). The daemon listens on a `0600` unix socket
   serving JSON routes and `GET /events` SSE, never TCP.
-- **Execution model.** The scheduler is event-driven, fed by two loops in `apps/server`: the thread
+- **Execution model.** The scheduler is event-driven, fed by two loops in `apps/server`: the session
   watcher and the GitHub PR watcher (REST ETag fast-lane, batched GraphQL, and 2-minute safety net).
-  `rex events` wakes the thread watcher, with a 30-second backup check.
+  `rex events` wakes the session watcher, with a 30-second backup check.
 - **Runners.** A job stores its runner when it is added, and everything after that uses the job's
   runner, never the config setting. Runner-specific behavior belongs behind the `Runner` interface.
   `RUNNERS` lists the ones new jobs can use, which is only Rex for now. `RecordedRunner` adds T3
   Code, which only finished jobs from older versions have. It has no `Runner`, so those jobs can be
   listed and shown but never run. Always pass `runner` to `insertJob`, because the column still
-  defaults to `t3`. For a Rex job, `threadId` is the block ID.
+  defaults to `t3`. `threadId` is the runner's ID for a job's session, which is the block ID in Rex.
+  `threadLink` and `runnerRunId` only hold T3 Code history, so never write them for a new job.
 - **Server factories.** Pass static daemon objects (`db`, `runners`, `github`, the config store)
   directly. Use function parameters for outbound events, named `on<Event>`, and for narrow policy or
   projection hooks that cross a domain boundary, such as `recheckAt` and `targets`.

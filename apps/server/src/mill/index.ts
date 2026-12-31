@@ -26,7 +26,7 @@ import type { GitHub } from "../github/client.ts";
 import { PrWatcher } from "../github/watcher.ts";
 import { repoRoot } from "../http/validate.ts";
 import { createNotify, type Notify } from "../notifier/index.ts";
-import { ThreadWatcher } from "../runner/thread-watcher.ts";
+import { SessionWatcher } from "../runner/session-watcher.ts";
 import { unavailableRunnerReason, type Runners } from "../runner/types.ts";
 import type { ConfigReader } from "../sys/config-store.ts";
 import type { EventBus } from "../sys/events.ts";
@@ -53,7 +53,7 @@ import { savePrTitle } from "./pr-title.ts";
 import { pruneJobs } from "./prune.ts";
 import { recoverLaunch } from "./recover.ts";
 import { graphFor, launch } from "./session.ts";
-import { applyGoneSession, applyThread } from "./threads.ts";
+import { applyGoneSession, applySession } from "./session-state.ts";
 import { recheckAt } from "./turns.ts";
 
 const HAND_OFF_CHECK_MS = 60_000;
@@ -75,7 +75,7 @@ export class Mill {
   private readonly config: ConfigReader;
   private readonly followups: FollowupRunner;
   private readonly watcher: PrWatcher;
-  private readonly threads: ThreadWatcher;
+  private readonly sessions: SessionWatcher;
   private readonly handOffCheckedAt = new Map<number, number>();
   private handOffTimer: NodeJS.Timeout | undefined;
   private handOffCheck: Promise<void> | undefined;
@@ -86,7 +86,6 @@ export class Mill {
     this.ctx = {
       ...options,
       log,
-      debug,
       notifier:
         options.notifier ??
         createNotify({ config, log, notifierApp: options.paths.notifierApp, iconPath }),
@@ -98,20 +97,20 @@ export class Mill {
     const refreshPr: RefreshPr = (job) => this.watcher.refresh(job);
 
     this.followups = createFollowupRunner(this.ctx, config);
-    this.threads = new ThreadWatcher({
+    this.sessions = new SessionWatcher({
       db: options.db,
       runners: options.runners,
-      onThread: async (job, thread) => {
-        if (thread === "gone") {
+      onSession: async (job, session) => {
+        if (session === "gone") {
           await applyGoneSession(this.ctx, job.key, job.threadId, refreshPr);
         } else {
-          await applyThread(this.ctx, job.key, thread, refreshPr);
+          await applySession(this.ctx, job.key, session, refreshPr);
         }
 
-        // Waking the thread watcher from its own check would make it check forever.
+        // Waking the session watcher from its own check would make it check forever.
         this.advanceJobs();
       },
-      recheckAt: (job, thread, now) => recheckAt(latestRun(this.ctx.db, job.key), thread, now),
+      recheckAt: (job, session, now) => recheckAt(latestRun(this.ctx.db, job.key), session, now),
       log,
     });
     this.watcher = new PrWatcher({
@@ -203,7 +202,7 @@ export class Mill {
 
   schedule(): void {
     this.advanceJobs();
-    this.threads.wake();
+    this.sessions.wake();
   }
 
   private advanceJobs(): void {
@@ -246,7 +245,7 @@ export class Mill {
     }
 
     for (const job of prioritize(candidates, config.concurrency - countRunning(jobs))) {
-      launch(this.ctx, job.key, config, () => this.threads.wake());
+      launch(this.ctx, job.key, config, () => this.sessions.wake());
     }
 
     this.followups.run();
@@ -326,13 +325,13 @@ export class Mill {
       if (this.ctx.runners[job.runner] === undefined) {
         fail(this.ctx, job.key, latestRun(db, job.key), unavailableRunnerReason(job.runner));
       } else if (job.threadId === null) {
-        recoverLaunch(this.ctx, job, () => this.threads.wake());
+        recoverLaunch(this.ctx, job, () => this.sessions.wake());
       }
     }
 
     this.schedule();
     this.watcher.poll();
-    void this.threads.poll();
+    void this.sessions.poll();
   }
 
   async close(): Promise<void> {
@@ -340,7 +339,7 @@ export class Mill {
     clearTimeout(this.handOffTimer);
     await Promise.all([
       this.watcher.close(),
-      this.threads.close(),
+      this.sessions.close(),
       this.handOffCheck,
       this.ctx.launches.drain(),
       this.followups.close(),

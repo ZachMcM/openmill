@@ -1,4 +1,5 @@
 import {
+  RUNNER_LABELS,
   SESSION_STATES,
   canTransition,
   notificationFor,
@@ -16,9 +17,10 @@ import {
 } from "@openmill/db";
 import type { DiscoveredPr } from "../github/discover.ts";
 import { notificationPayload } from "../notifier/index.ts";
-import { liveThread, runnerFor, runnerLabel, type ThreadState } from "../runner/types.ts";
+import { liveSession, runnerFor, type SessionState } from "../runner/types.ts";
 import { removalRisk, removeWorktree, withRepoLock } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
+import { busy } from "./turns.ts";
 
 export const SESSION_OPEN_REASON =
   "someone is still using the job's session; follow-ups start when it settles";
@@ -153,13 +155,8 @@ export function send(
   }
 }
 
-export function threadBusy(thread: ThreadState): boolean {
-  return (
-    thread.status === "running" ||
-    thread.activeRunId !== null ||
-    thread.pendingRequestCount > 0 ||
-    thread.pendingBackgroundTasks > 0
-  );
+export function hasOpenWork(session: SessionState): boolean {
+  return busy(session) || session.pendingRequestCount > 0 || session.pendingBackgroundTasks > 0;
 }
 
 export async function sessionBusy(ctx: MillDeps, job: Job): Promise<boolean> {
@@ -167,12 +164,12 @@ export async function sessionBusy(ctx: MillDeps, job: Job): Promise<boolean> {
     return false;
   }
 
-  const thread = await runnerFor(ctx.runners, job)
+  const session = await runnerFor(ctx.runners, job)
     .show(job.threadId)
-    .then(liveThread)
+    .then(liveSession)
     .catch(() => undefined);
 
-  return thread !== undefined && threadBusy(thread);
+  return session !== undefined && hasOpenWork(session);
 }
 
 export async function sessionGone(ctx: MillDeps, job: Job): Promise<boolean> {
@@ -193,16 +190,16 @@ async function sessionRisk(ctx: MillDeps, job: Job): Promise<string | undefined>
     return undefined;
   }
 
-  let thread: ThreadState | undefined;
+  let session: SessionState | undefined;
 
   try {
-    thread = liveThread(await runnerFor(ctx.runners, job).show(job.threadId));
+    session = liveSession(await runnerFor(ctx.runners, job).show(job.threadId));
   } catch (error) {
-    return `looking up its ${runnerLabel(ctx.runners, job)} thread failed: ${String(error)}`;
+    return `looking up its ${RUNNER_LABELS[job.runner]} thread failed: ${String(error)}`;
   }
 
-  return thread && threadBusy(thread)
-    ? `its ${runnerLabel(ctx.runners, job)} thread was still running a turn or background tasks`
+  return session && hasOpenWork(session)
+    ? `its ${RUNNER_LABELS[job.runner]} thread was still running a turn or background tasks`
     : undefined;
 }
 
@@ -212,10 +209,10 @@ export async function removeWorktreeIfSafe(
   job: Job,
   pushedSha?: string,
 ): Promise<string | undefined> {
-  const busy = await sessionRisk(ctx, job);
+  const inUse = await sessionRisk(ctx, job);
 
-  if (busy) {
-    return busy;
+  if (inUse) {
+    return inUse;
   }
 
   return withRepoLock(job.repoPath, async () => {

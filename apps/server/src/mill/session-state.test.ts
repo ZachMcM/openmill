@@ -12,16 +12,17 @@ import {
   updateJob,
   updateRun,
   type Db,
+  type NewRun,
 } from "@openmill/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DiscoveredPr } from "../github/discover.ts";
 import type { NotificationPayload } from "../notifier/types.ts";
-import type { ThreadState } from "../runner/types.ts";
-import { isTracked } from "../runner/thread-watcher.ts";
+import type { SessionState } from "../runner/types.ts";
+import { isTracked } from "../runner/session-watcher.ts";
 import type { MillDeps } from "./context.ts";
 import { SESSION_OPEN_REASON } from "./lifecycle.ts";
 import { makeMillDeps } from "./test-helpers.ts";
-import { applyThread } from "./threads.ts";
+import { applySession } from "./session-state.ts";
 
 let db: Db;
 const tempDirs: string[] = [];
@@ -38,6 +39,11 @@ afterEach(() => {
   }
 });
 
+// The status openmill last acted on, and the ones a later turn reports.
+const ACTED_AT = new Date(1_765_000_000_000);
+const NEXT_TURN_AT = new Date(1_765_000_060_000);
+const LATER_AT = new Date(1_765_000_120_000);
+
 const PR_URL = "https://github.com/org/repo/pull/42";
 
 function makeDeps(pr?: DiscoveredPr, notified: NotificationPayload[] = []): MillDeps {
@@ -48,28 +54,19 @@ function makeDeps(pr?: DiscoveredPr, notified: NotificationPayload[] = []): Mill
   });
 }
 
-function makeThread(overrides: Partial<ThreadState> = {}): ThreadState {
+function makeSession(overrides: Partial<SessionState> = {}): SessionState {
   return {
     threadId: "t-1",
-    title: "job-1",
-    link: "https://example.com/threads/t-1",
-    status: "failed",
-    activeRunId: null,
-    latestRunId: "run:1",
+    status: "error",
+    statusUpdatedAt: ACTED_AT,
     pendingRequestCount: 0,
     pendingBackgroundTasks: 0,
-    branch: "openmill/job-1",
-    worktreePath: "/worktrees/job-1",
-    linkedPullRequestUrl: null,
     error: "Claude API rate limit reached",
     ...overrides,
   };
 }
 
-function addFailedJob(
-  runnerRunId: string | null = "run:1",
-  reason = "Claude API rate limit reached",
-) {
+function addFailedJob(run: Partial<NewRun> = {}) {
   const job = insertJob(db, {
     id: "job-1",
     repoPath: "/repo",
@@ -88,15 +85,16 @@ function addFailedJob(
     effort: "medium",
     kind: "feature",
     threadId: "t-1",
-    runnerRunId,
-    endedAt: new Date(1_765_000_000_000),
-    result: { status: "failed", reason },
+    statusAt: ACTED_AT,
+    endedAt: ACTED_AT,
+    result: { status: "failed", reason: "Claude API rate limit reached" },
+    ...run,
   });
 
   return job;
 }
 
-describe("failed thread recovery", () => {
+describe("failed session recovery", () => {
   it("tracks failed jobs only when they have a threadId", () => {
     const withThread = addFailedJob();
     const withoutThread = insertJob(db, {
@@ -115,14 +113,14 @@ describe("failed thread recovery", () => {
     expect(isTracked(withoutThread)).toBe(false);
   });
 
-  it("moves a failed job back to running with a fresh open run when the thread resumes", async () => {
+  it("moves a failed job back to running with a fresh open run when the session resumes", async () => {
     const job = addFailedJob();
     const ctx = makeDeps();
 
-    await applyThread(
+    await applySession(
       ctx,
       job.key,
-      makeThread({ status: "running", latestRunId: "run:2", error: null }),
+      makeSession({ status: "running", statusUpdatedAt: NEXT_TURN_AT, error: null }),
     );
 
     const updated = getJob(db, job.key);
@@ -136,7 +134,7 @@ describe("failed thread recovery", () => {
     });
     expect(runs[1]).toMatchObject({
       kind: "feature",
-      runnerRunId: "run:2",
+      statusAt: NEXT_TURN_AT,
       endedAt: null,
       result: null,
     });
@@ -146,12 +144,12 @@ describe("failed thread recovery", () => {
     const job = addFailedJob();
     const ctx = makeDeps({ url: PR_URL, title: "Add OAuth", state: "OPEN" });
 
-    await applyThread(
+    await applySession(
       ctx,
       job.key,
-      makeThread({
-        status: "completed",
-        latestRunId: "run:2",
+      makeSession({
+        status: "done",
+        statusUpdatedAt: NEXT_TURN_AT,
         error: null,
       }),
     );
@@ -161,41 +159,37 @@ describe("failed thread recovery", () => {
 
     expect(updated?.state).toBe("done");
     expect(updated?.prUrl).toBe(PR_URL);
-    expect(run?.runnerRunId).toBe("run:2");
+    expect(run?.statusAt).toEqual(NEXT_TURN_AT);
     expect(run?.result).toEqual({ status: "done" });
   });
 
-  it("adopts its own branch's PR when the thread links another job's PR", async () => {
+  it("adopts a PR opened by hand while the session stays unchanged", async () => {
     const job = addFailedJob();
-    const thread = makeThread({
-      status: "completed",
-      error: null,
-      linkedPullRequestUrl: "https://github.com/org/repo/pull/41",
-    });
+    const session = makeSession();
 
-    await applyThread(makeDeps(), job.key, thread);
+    await applySession(makeDeps(), job.key, session);
     expect(getJob(db, job.key)).toMatchObject({ state: "failed", prUrl: null });
 
-    await applyThread(
+    await applySession(
       makeDeps({ url: PR_URL, title: "Add OAuth", state: "OPEN" }),
       job.key,
-      thread,
+      session,
     );
     expect(getJob(db, job.key)).toMatchObject({ state: "done", prUrl: PR_URL });
   });
 
-  it("stays failed on an unchanged idle thread and records a new failure without looping", async () => {
+  it("stays failed on an unchanged session and records a new failure without looping", async () => {
     const job = addFailedJob();
     const ctx = makeDeps();
 
-    await applyThread(ctx, job.key, makeThread());
+    await applySession(ctx, job.key, makeSession());
     expect(getJob(db, job.key)?.state).toBe("failed");
     expect(listRuns(db, job.key)).toHaveLength(1);
 
-    await applyThread(
+    await applySession(
       ctx,
       job.key,
-      makeThread({ latestRunId: "run:2", error: "still rate limited" }),
+      makeSession({ statusUpdatedAt: NEXT_TURN_AT, error: "still rate limited" }),
     );
     expect(getJob(db, job.key)?.state).toBe("failed");
     expect(listRuns(db, job.key)).toHaveLength(2);
@@ -204,23 +198,23 @@ describe("failed thread recovery", () => {
       reason: "still rate limited",
     });
 
-    await applyThread(
+    await applySession(
       ctx,
       job.key,
-      makeThread({ latestRunId: "run:2", error: "still rate limited" }),
+      makeSession({ statusUpdatedAt: NEXT_TURN_AT, error: "still rate limited" }),
     );
     expect(listRuns(db, job.key)).toHaveLength(2);
   });
 
-  it("does not treat a prior idle turn as newer when the failed run has no runnerRunId", async () => {
-    const job = addFailedJob(null, "rex send failed");
+  it("does not treat a prior idle turn as newer when the failed run never got a status", async () => {
+    const job = addFailedJob({
+      statusAt: null,
+      deliveredAt: NEXT_TURN_AT,
+      result: { status: "failed", reason: "rex send failed" },
+    });
     const ctx = makeDeps();
 
-    await applyThread(
-      ctx,
-      job.key,
-      makeThread({ status: "completed", latestRunId: "run:1", error: null }),
-    );
+    await applySession(ctx, job.key, makeSession({ status: "done", error: null }));
 
     expect(getJob(db, job.key)?.state).toBe("failed");
     expect(listRuns(db, job.key)).toHaveLength(1);
@@ -251,22 +245,22 @@ function addSessionJob(state: "running" | "needs_input") {
     effort: "medium",
     kind: "feature",
     threadId: "t-1",
-    runnerRunId: "run:1",
-    startedAt: new Date(1_765_000_000_000),
+    statusAt: ACTED_AT,
+    startedAt: ACTED_AT,
     result: state === "needs_input" ? { status: "needs_input", reason: "ready" } : null,
   });
 
   return job;
 }
 
-const idleThread = makeThread({ status: "completed", error: null });
+const doneSession = makeSession({ status: "done", error: null });
 
 describe("session left open by a user", () => {
-  it("returns the job to done once the thread settles", async () => {
+  it("returns the job to done once the session settles", async () => {
     const job = addSessionJob("needs_input");
 
     updateJob(db, job.key, { prUrl: PR_URL, blockedReason: SESSION_OPEN_REASON });
-    await applyThread(makeDeps(), job.key, idleThread);
+    await applySession(makeDeps(), job.key, doneSession);
 
     expect(getJob(db, job.key)).toMatchObject({ state: "done", blockedReason: null });
   });
@@ -277,10 +271,10 @@ describe("PR discovery", () => {
     const job = addFailedJob();
     const notified: NotificationPayload[] = [];
 
-    await applyThread(
+    await applySession(
       makeDeps({ url: PR_URL, title: "Add OAuth", state: "MERGED" }, notified),
       job.key,
-      makeThread(),
+      makeSession(),
     );
 
     expect(getJob(db, job.key)).toMatchObject({ state: "merged", prUrl: PR_URL });
@@ -292,10 +286,10 @@ describe("PR discovery", () => {
     const job = addSessionJob("needs_input");
     const notified: NotificationPayload[] = [];
 
-    await applyThread(
+    await applySession(
       makeDeps({ url: PR_URL, title: "Add OAuth", state: "OPEN" }, notified),
       job.key,
-      idleThread,
+      doneSession,
     );
 
     expect(getJob(db, job.key)).toMatchObject({ state: "done", prUrl: PR_URL });
@@ -307,10 +301,10 @@ describe("PR discovery", () => {
     const job = addSessionJob("needs_input");
     const notified: NotificationPayload[] = [];
 
-    await applyThread(
+    await applySession(
       makeDeps({ url: PR_URL, title: "Add OAuth", state: "MERGED" }, notified),
       job.key,
-      idleThread,
+      doneSession,
     );
 
     expect(getJob(db, job.key)).toMatchObject({ state: "merged", prUrl: PR_URL });
@@ -321,10 +315,10 @@ describe("PR discovery", () => {
   it("finishes a settled run whose PR is open and ready for review", async () => {
     const job = addSessionJob("running");
 
-    await applyThread(
+    await applySession(
       makeDeps({ url: PR_URL, title: "Add OAuth", state: "OPEN" }),
       job.key,
-      idleThread,
+      doneSession,
     );
 
     expect(getJob(db, job.key)).toMatchObject({ state: "done", prUrl: PR_URL });
@@ -335,10 +329,10 @@ describe("PR discovery", () => {
     const job = addSessionJob("running");
     const notified: NotificationPayload[] = [];
 
-    await applyThread(
+    await applySession(
       makeDeps({ url: PR_URL, title: "Add OAuth", state: "MERGED" }, notified),
       job.key,
-      idleThread,
+      doneSession,
     );
 
     expect(getJob(db, job.key)).toMatchObject({ state: "merged", prUrl: PR_URL });
@@ -348,7 +342,7 @@ describe("PR discovery", () => {
 });
 
 function createRepoWithUnpushedCommit(): { worktreePath: string; startSha: string } {
-  const dir = mkdtempSync(join(tmpdir(), "openmill-threads-"));
+  const dir = mkdtempSync(join(tmpdir(), "openmill-session-state-"));
   const remote = join(dir, "origin.git");
   const worktreePath = join(dir, "worktree");
 
@@ -397,15 +391,15 @@ function addAwaitingPushJob(worktreePath: string, startSha: string) {
     gate: "closed",
     startSha,
     threadId: "t-1",
-    runnerRunId: "run:1",
-    startedAt: new Date(1_765_000_000_000),
+    statusAt: ACTED_AT,
+    startedAt: ACTED_AT,
   });
 
   return job;
 }
 
-function manualTurn(worktreePath: string, overrides: Partial<ThreadState> = {}): ThreadState {
-  return makeThread({ ...idleThread, latestRunId: "run:2", worktreePath, ...overrides });
+function manualTurn(overrides: Partial<SessionState> = {}): SessionState {
+  return { ...doneSession, statusUpdatedAt: NEXT_TURN_AT, ...overrides };
 }
 
 describe("awaiting_push", () => {
@@ -415,24 +409,24 @@ describe("awaiting_push", () => {
     const notified: NotificationPayload[] = [];
     const ctx = makeDeps(undefined, notified);
 
-    await applyThread(ctx, job.key, manualTurn(worktreePath, { status: "running" }));
+    await applySession(ctx, job.key, manualTurn({ status: "running" }));
 
     expect(getJob(db, job.key)?.state).toBe("running");
     expect(latestRun(db, job.key)).toMatchObject({
       gate: "closed",
       endedAt: null,
-      runnerRunId: "run:2",
+      statusAt: NEXT_TURN_AT,
     });
     expect(notified).toEqual([]);
 
-    await applyThread(ctx, job.key, manualTurn(worktreePath));
+    await applySession(ctx, job.key, manualTurn());
 
     expect(getJob(db, job.key)?.state).toBe("awaiting_push");
     expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null });
     expect(listRuns(db, job.key)).toHaveLength(1);
     expect(notified.map((payload) => payload.event)).toEqual(["followup_ready"]);
 
-    await applyThread(ctx, job.key, manualTurn(worktreePath));
+    await applySession(ctx, job.key, manualTurn());
 
     expect(getJob(db, job.key)?.state).toBe("awaiting_push");
     expect(notified).toHaveLength(1);
@@ -442,11 +436,11 @@ describe("awaiting_push", () => {
     const { worktreePath, startSha } = createRepoWithUnpushedCommit();
     const job = addAwaitingPushJob(worktreePath, startSha);
 
-    await applyThread(makeDeps(), job.key, manualTurn(worktreePath, { status: "running" }));
+    await applySession(makeDeps(), job.key, manualTurn({ status: "running" }));
     expect(getJob(db, job.key)?.state).toBe("running");
 
     execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
-    await applyThread(makeDeps(), job.key, manualTurn(worktreePath));
+    await applySession(makeDeps(), job.key, manualTurn());
 
     expect(getJob(db, job.key)?.state).toBe("done");
     expect(latestRun(db, job.key)?.result).toEqual({ status: "done" });
@@ -467,7 +461,7 @@ describe("awaiting_push", () => {
 
     updateRun(db, latestRun(db, job.key)!.id, { trigger });
     execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
-    await applyThread(makeDeps(), job.key, manualTurn(worktreePath), async () => {
+    await applySession(makeDeps(), job.key, manualTurn(), async () => {
       states.push(getJob(db, job.key)?.state);
 
       return {
@@ -491,37 +485,34 @@ describe("awaiting_push", () => {
     });
   });
 
-  it.each(["running", "waiting"])(
-    "asks for input when the user's turn is blocked and the thread reports %s",
-    async (status) => {
-      const { worktreePath, startSha } = createRepoWithUnpushedCommit();
-      const job = addAwaitingPushJob(worktreePath, startSha);
+  it("asks for input when the user's turn is blocked, then picks the turn up again", async () => {
+    const { worktreePath, startSha } = createRepoWithUnpushedCommit();
+    const job = addAwaitingPushJob(worktreePath, startSha);
 
-      await applyThread(
-        makeDeps(),
-        job.key,
-        manualTurn(worktreePath, {
-          status,
-          pendingRequestCount: 1,
-          pendingRequestReason: "Allow git push?",
-        }),
-      );
+    await applySession(
+      makeDeps(),
+      job.key,
+      manualTurn({
+        status: "running",
+        pendingRequestCount: 1,
+        pendingRequestReason: "Allow git push?",
+      }),
+    );
 
-      expect(getJob(db, job.key)?.state).toBe("needs_input");
-      expect(latestRun(db, job.key)).toMatchObject({
-        gate: "closed",
-        endedAt: null,
-        result: { status: "needs_input", reason: "Allow git push?" },
-      });
+    expect(getJob(db, job.key)?.state).toBe("needs_input");
+    expect(latestRun(db, job.key)).toMatchObject({
+      gate: "closed",
+      endedAt: null,
+      result: { status: "needs_input", reason: "Allow git push?" },
+    });
 
-      await applyThread(makeDeps(), job.key, manualTurn(worktreePath, { status: "running" }));
-      expect(getJob(db, job.key)?.state).toBe("running");
+    await applySession(makeDeps(), job.key, manualTurn({ status: "running" }));
+    expect(getJob(db, job.key)?.state).toBe("running");
 
-      await applyThread(makeDeps(), job.key, manualTurn(worktreePath));
-      expect(getJob(db, job.key)?.state).toBe("awaiting_push");
-      expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null, result: null });
-    },
-  );
+    await applySession(makeDeps(), job.key, manualTurn());
+    expect(getJob(db, job.key)?.state).toBe("awaiting_push");
+    expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null, result: null });
+  });
 
   it.each([
     [true, "done"],
@@ -532,10 +523,10 @@ describe("awaiting_push", () => {
       const { worktreePath, startSha } = createRepoWithUnpushedCommit();
       const job = addAwaitingPushJob(worktreePath, startSha);
 
-      await applyThread(
+      await applySession(
         makeDeps(),
         job.key,
-        manualTurn(worktreePath, { status: "waiting", pendingRequestCount: 1 }),
+        manualTurn({ status: "running", pendingRequestCount: 1 }),
       );
       expect(getJob(db, job.key)?.state).toBe("needs_input");
 
@@ -543,7 +534,7 @@ describe("awaiting_push", () => {
         execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
       }
 
-      await applyThread(makeDeps(), job.key, manualTurn(worktreePath));
+      await applySession(makeDeps(), job.key, manualTurn({ statusUpdatedAt: LATER_AT }));
 
       expect(getJob(db, job.key)?.state).toBe(state);
       expect(latestRun(db, job.key)?.gate).toBe("closed");
@@ -554,11 +545,7 @@ describe("awaiting_push", () => {
     const { worktreePath, startSha } = createRepoWithUnpushedCommit();
     const job = addAwaitingPushJob(worktreePath, startSha);
 
-    await applyThread(
-      makeDeps(),
-      job.key,
-      manualTurn(worktreePath, { status: "failed", error: "rate limited" }),
-    );
+    await applySession(makeDeps(), job.key, manualTurn({ status: "error", error: "rate limited" }));
 
     expect(getJob(db, job.key)?.state).toBe("failed");
     expect(latestRun(db, job.key)?.result).toEqual({ status: "failed", reason: "rate limited" });
@@ -569,14 +556,14 @@ describe("awaiting_push", () => {
     const job = addAwaitingPushJob(worktreePath, startSha);
 
     writeFileSync(join(worktreePath, "file.txt"), "uncommitted\n");
-    await applyThread(makeDeps(), job.key, manualTurn(worktreePath));
+    await applySession(makeDeps(), job.key, manualTurn());
 
     expect(getJob(db, job.key)?.state).toBe("needs_input");
     expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null });
 
     const notified: NotificationPayload[] = [];
 
-    await applyThread(makeDeps(undefined, notified), job.key, manualTurn(worktreePath));
+    await applySession(makeDeps(undefined, notified), job.key, manualTurn());
     expect(getJob(db, job.key)?.state).toBe("needs_input");
     expect(notified).toEqual([]);
   });
@@ -614,7 +601,7 @@ describe("awaiting_push", () => {
     }
 
     git("reset", "--hard", "origin/openmill/job-1");
-    await applyThread(ctx, job.key, makeThread({ ...idleThread, worktreePath }));
+    await applySession(ctx, job.key, doneSession);
 
     expect(getJob(db, job.key)).toMatchObject({
       state: "needs_input",
@@ -634,27 +621,23 @@ describe("awaiting_push", () => {
     execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
     writeFileSync(join(worktreePath, "file.txt"), "uncommitted\n");
 
-    await applyThread(makeDeps(), job.key, makeThread({ ...idleThread, worktreePath }));
+    await applySession(makeDeps(), job.key, doneSession);
 
     expect(getJob(db, job.key)?.state).toBe("awaiting_push");
     expect(latestRun(db, job.key)).toMatchObject({ gate: "closed", endedAt: null });
   });
 
-  it("completes the follow-up when the branch is pushed by hand and the thread settles", async () => {
+  it("completes the follow-up when the branch is pushed by hand and the session settles", async () => {
     const { worktreePath, startSha } = createRepoWithUnpushedCommit();
     const job = addAwaitingPushJob(worktreePath, startSha);
 
     execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
 
-    await applyThread(
-      makeDeps(),
-      job.key,
-      makeThread({ status: "completed", latestRunId: "run:2", worktreePath, error: null }),
-    );
+    await applySession(makeDeps(), job.key, manualTurn());
 
     expect(getJob(db, job.key)?.state).toBe("done");
     expect(latestRun(db, job.key)).toMatchObject({
-      runnerRunId: "run:2",
+      statusAt: NEXT_TURN_AT,
       result: { status: "done" },
     });
     expect(latestRun(db, job.key)?.endedAt).not.toBeNull();
@@ -666,7 +649,7 @@ describe("awaiting_push", () => {
 
     execFileSync("git", ["push", "origin", "openmill/job-1"], { cwd: worktreePath });
 
-    await applyThread(makeDeps(), job.key, makeThread({ ...idleThread, worktreePath }));
+    await applySession(makeDeps(), job.key, doneSession);
 
     expect(getJob(db, job.key)?.state).toBe("done");
     expect(latestRun(db, job.key)?.result).toEqual({ status: "done" });

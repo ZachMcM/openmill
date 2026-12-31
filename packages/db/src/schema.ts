@@ -54,8 +54,6 @@ export interface RestackRecord {
 export interface RunResultRecord {
   status: "done" | "needs_input" | "failed" | "cancelled";
   reason?: string;
-  // Set when the agent stopped to ask something partway through a turn.
-  midTurn?: boolean;
 }
 
 export interface Job {
@@ -79,6 +77,7 @@ export interface Job {
   prUrl: string | null;
   prTitle: string | null;
   threadId: string | null;
+  // Only jobs that ran in T3 Code have one.
   threadLink: string | null;
   agentSessionId: string | null;
   rexSessionId: string | null;
@@ -104,6 +103,7 @@ export interface Run {
   startSha: string | null;
   restack: RestackRecord | null;
   threadId: string | null;
+  // Only runs in T3 Code have one.
   runnerRunId: string | null;
   statusAt: Date | null;
   deliveredAt: Date | null;

@@ -1,4 +1,5 @@
 import {
+  RUNNER_LABELS,
   buildFeaturePrompt,
   buildFollowupPrompt,
   buildInteractivePrompt,
@@ -24,13 +25,8 @@ import {
   type Queryable,
   type Run,
 } from "@openmill/db";
-import { fetchDefaultBranch, git, remoteBranchExists, samePath, withRepoLock } from "../sys/git.ts";
-import {
-  runnerFor,
-  runnerLabel,
-  type SessionReplacement,
-  type StartThreadResult,
-} from "../runner/types.ts";
+import { fetchDefaultBranch, git, remoteBranchExists, withRepoLock } from "../sys/git.ts";
+import { runnerFor, type SessionReplacement } from "../runner/types.ts";
 import { sessionRef, type MillDeps } from "./context.ts";
 import { fail, send, transition } from "./lifecycle.ts";
 import { interactiveReadyReason } from "./finish-run.ts";
@@ -42,7 +38,7 @@ export function launch(
   ctx: MillDeps,
   key: number,
   config: Config,
-  onThreadStarted: () => void = () => {},
+  onSessionStarted: () => void = () => {},
 ): void {
   const job = transition(ctx, key, {
     from: ["queued"],
@@ -73,7 +69,7 @@ export function launch(
   void ctx.launches.track(key, async () => {
     try {
       // An open that was already running may have replaced the job's session.
-      await startRun(ctx, getJob(ctx.db, key) ?? job, run, message, config, onThreadStarted);
+      await startRun(ctx, getJob(ctx.db, key) ?? job, run, message, config, onSessionStarted);
     } catch (error) {
       if (latestRun(ctx.db, key)?.id === run.id) {
         fail(ctx, key, getRun(ctx.db, run.id), (error as Error).message ?? String(error));
@@ -89,7 +85,7 @@ async function startRun(
   run: Run,
   message: string | undefined,
   config: Config,
-  onThreadStarted: () => void,
+  onSessionStarted: () => void,
 ): Promise<void> {
   const isCurrentRun = () =>
     getJob(ctx.db, job.key)?.state === "running" && latestRun(ctx.db, job.key)?.id === run.id;
@@ -160,18 +156,14 @@ async function startRun(
       return;
     }
 
-    const { runId, ...replacement } = sent;
-
-    saveReplacement(ctx, job.key, job.threadId, replacement);
+    saveReplacement(ctx, job.key, job.threadId, sent);
 
     if (!isCurrentRun()) {
       return;
     }
-
-    updateRun(ctx.db, run.id, { runnerRunId: runId });
   } else {
     const existingBranch = run.kind !== "feature";
-    const started = await runner.start({
+    const threadId = await runner.start({
       ...setup,
       repoPath: job.repoPath,
       message: text,
@@ -190,23 +182,18 @@ async function startRun(
       effort: run.effort ?? undefined,
     });
 
-    if (!started || !attachSession(ctx, job, run, started)) {
+    if (!threadId || !attachSession(ctx, job, run, threadId)) {
       return;
     }
   }
 
   ctx.onChange();
-  onThreadStarted();
+  onSessionStarted();
 }
 
 // Saves a run's new session. Returns whether the job is still running it.
-export function attachSession(
-  ctx: MillDeps,
-  job: Job,
-  run: Run,
-  started: StartThreadResult,
-): boolean {
-  updateRun(ctx.db, run.id, { threadId: started.threadId, runnerRunId: started.runId });
+export function attachSession(ctx: MillDeps, job: Job, run: Run, threadId: string): boolean {
+  updateRun(ctx.db, run.id, { threadId });
 
   const current = getJob(ctx.db, job.key);
 
@@ -215,13 +202,7 @@ export function attachSession(
   }
 
   if (current.threadId === null) {
-    updateJob(ctx.db, job.key, {
-      threadId: started.threadId,
-      threadLink: started.link,
-      ...(started.worktreePath && !samePath(started.worktreePath, job.repoPath)
-        ? { worktreePath: started.worktreePath }
-        : {}),
-    });
+    updateJob(ctx.db, job.key, { threadId });
   }
 
   if (current.state !== "running") {
@@ -233,7 +214,7 @@ export function attachSession(
   }
 
   if (job.interactive && run.kind === "feature") {
-    send(ctx, "needs_input", job.key, interactiveReadyReason(runnerLabel(ctx.runners, job)));
+    send(ctx, "needs_input", job.key, interactiveReadyReason(RUNNER_LABELS[job.runner]));
   }
 
   return true;

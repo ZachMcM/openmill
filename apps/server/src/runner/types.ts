@@ -1,22 +1,15 @@
 import { RUNNER_LABELS, type ExecutionSettings, type RecordedRunner } from "@openmill/core";
 
-export interface ThreadState {
+export interface SessionState {
   threadId: string;
-  title: string | null;
-  link: string | null;
-  // Rex reports running, done, idle or error.
-  status: string;
-  // When the status changed. Undefined means the runner doesn't report times, and null means it
-  // does but the agent hasn't reported a status yet, which never settles a run.
-  statusUpdatedAt?: Date | null;
-  activeRunId: string | null;
-  latestRunId: string | null;
+  // Only idle has to last before it ends a turn. done and error end it at once.
+  status: "running" | "done" | "idle" | "error";
+  // When the status changed, or when the runner first saw it if the agent doesn't report times.
+  // Null means the agent hasn't reported a status yet, which never settles a run.
+  statusUpdatedAt: Date | null;
   pendingRequestCount: number;
   pendingRequestReason?: string;
   pendingBackgroundTasks: number;
-  branch: string | null;
-  worktreePath: string | null;
-  linkedPullRequestUrl: string | null;
   error: string | null;
 }
 
@@ -27,7 +20,7 @@ export interface WorktreeSetup {
   onWorktreeSetup?: () => void;
 }
 
-export interface StartThreadInput extends WorktreeSetup {
+export interface StartSessionInput extends WorktreeSetup {
   repoPath: string;
   message: string;
   jobId: string;
@@ -47,22 +40,12 @@ export interface StartThreadInput extends WorktreeSetup {
   effort?: string;
 }
 
-export interface StartThreadResult {
-  threadId: string;
-  link: string | null;
-  runId: string | null;
-  worktreePath: string | null;
-}
-
 export interface FindSessionInput {
   repoPath: string;
   worktreePath: string;
-  branchName: string;
   jobId: string;
   prLabel: string | null;
   callerSessionId: string | null;
-  // The session can't be older than this.
-  launchedAt: Date;
   // Sessions that already belong to a job, which must never be returned.
   ownedThreadIds: ReadonlySet<string>;
 }
@@ -70,7 +53,6 @@ export interface FindSessionInput {
 // Everything a runner needs to reach a job's session, or to reopen it if it's gone.
 export interface SessionRef {
   threadId: string;
-  link: string | null;
   repoPath: string;
   worktreePath: string;
   branchName: string;
@@ -106,17 +88,13 @@ export interface OpenedSession extends SessionReplacement {
   hint?: string;
 }
 
-export interface SendResult extends SessionReplacement {
-  runId: string | null;
-}
-
 export type Readiness = { ok: true } | { ok: false; reason: string };
 
 // Codex reports idle for a moment before it starts a prompt.
 const IDLE_SETTLE_MS = 15_000;
 
 // "gone" needs positive evidence that the session no longer exists. A failed lookup throws.
-export type ThreadLookup = ThreadState | "gone" | undefined;
+export type SessionLookup = SessionState | "gone";
 
 export interface WatchListener {
   isTracked(threadId: string): boolean;
@@ -127,21 +105,19 @@ export interface WatchListener {
 }
 
 export interface Runner {
-  displayName: string;
   // Returns what's wrong with a new job's resolved settings, if anything.
   validateSettings(settings: ExecutionSettings): string | undefined;
   // With an agent, also checks that the runner can use it.
   ready(agent?: string | null): Promise<Readiness>;
   callerSessionId?(blockId: string | undefined): Promise<string | null>;
-  // Resolves to undefined when isCurrent turns false before the thread starts.
-  start(input: StartThreadInput): Promise<StartThreadResult | undefined>;
-  // Finds a session that start created but openmill stopped before saving. Throws when it can't
-  // tell whether there is one.
-  findSession?(input: FindSessionInput): Promise<StartThreadResult | undefined>;
+  // Resolves to the new session's threadId, or undefined when isCurrent turns false before it starts.
+  start(input: StartSessionInput): Promise<string | undefined>;
+  // Finds the threadId of a session that start created but openmill stopped before saving. Throws
+  // when it can't tell whether there is one.
+  findSession?(input: FindSessionInput): Promise<string | undefined>;
   // Resolves to undefined when isCurrent turns false before the message is delivered.
-  send(input: SendInput): Promise<SendResult | undefined>;
-  list(repoPath: string): Promise<ThreadState[]>;
-  show(threadId: string): Promise<ThreadLookup>;
+  send(input: SendInput): Promise<SessionReplacement | undefined>;
+  show(threadId: string): Promise<SessionLookup>;
   open(input: OpenInput): Promise<OpenedSession>;
   rename?(threadId: string, name: string): Promise<void>;
   interrupt?(target: { threadId: string; agent: string | null }): Promise<void>;
@@ -173,20 +149,16 @@ export function runnerFor(runners: Runners, { runner }: { runner: RecordedRunner
   return found;
 }
 
-export function runnerLabel(runners: Runners, { runner }: { runner: RecordedRunner }): string {
-  return runners[runner]?.displayName ?? RUNNER_LABELS[runner];
-}
-
-export function liveThread(lookup: ThreadLookup): ThreadState | undefined {
+export function liveSession(lookup: SessionLookup | undefined): SessionState | undefined {
   return lookup === "gone" ? undefined : lookup;
 }
 
-export function idleSettlesAt({ status, statusUpdatedAt }: ThreadState): number | undefined {
+export function idleSettlesAt({ status, statusUpdatedAt }: SessionState): number | undefined {
   return status === "idle" && statusUpdatedAt
     ? statusUpdatedAt.getTime() + IDLE_SETTLE_MS
     : undefined;
 }
 
-export function justWentIdle(thread: ThreadState, now: number): boolean {
-  return now < (idleSettlesAt(thread) ?? -Infinity);
+export function justWentIdle(session: SessionState, now: number): boolean {
+  return now < (idleSettlesAt(session) ?? -Infinity);
 }

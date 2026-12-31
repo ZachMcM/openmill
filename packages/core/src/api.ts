@@ -91,7 +91,6 @@ export interface AdoptResult {
   prBaseBranch: string;
   prUrl: string | null;
   dependsOn: string[];
-  threadId: string | null;
 }
 
 export interface JobSummary {

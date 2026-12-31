@@ -23,7 +23,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GitHub, ViewedPr } from "../github/client.ts";
 import { validateRexSettings } from "../runner/rex/agents.ts";
-import type { StartThreadInput, ThreadState } from "../runner/types.ts";
+import type { StartSessionInput, SessionState } from "../runner/types.ts";
 import { listJobsView } from "./actions.ts";
 import { addJob } from "./add.ts";
 import { adoptJob } from "./adopt.ts";
@@ -32,7 +32,7 @@ import { createFollowupRunner } from "./followups.ts";
 import { adoptPr, applyPrEvents } from "./pr-events.ts";
 import { graphFor, launch } from "./session.ts";
 import { makeMillDeps, makeRunner } from "./test-helpers.ts";
-import { applyThread } from "./threads.ts";
+import { applySession } from "./session-state.ts";
 
 const CONFIG: Config = { ...DEFAULT_CONFIG, agent: "claude" };
 
@@ -85,19 +85,13 @@ function makePr(overrides: Partial<ViewedPr> = {}): ViewedPr {
   };
 }
 
-function makeThread(overrides: Partial<ThreadState> = {}): ThreadState {
+function makeSession(overrides: Partial<SessionState> = {}): SessionState {
   return {
     threadId: "t-42",
-    title: "oauth",
-    link: "rex://t-42",
-    status: "completed",
-    activeRunId: null,
-    latestRunId: "run:1",
+    status: "done",
+    statusUpdatedAt: new Date(),
     pendingRequestCount: 0,
     pendingBackgroundTasks: 0,
-    branch: "feat/oauth",
-    worktreePath: null,
-    linkedPullRequestUrl: null,
     error: null,
     ...overrides,
   };
@@ -107,8 +101,7 @@ function makeDeps(
   options: {
     viewPr?: GitHub["viewPr"];
     findOpenPr?: GitHub["findOpenPr"];
-    threads?: ThreadState[];
-    started?: StartThreadInput[];
+    started?: StartSessionInput[];
     scheduled?: () => void;
   } = {},
 ): MillDeps {
@@ -125,22 +118,8 @@ function makeDeps(
         start: async (input) => {
           options.started?.push(input);
 
-          return {
-            threadId: "t-new",
-            link: "rex://t-new",
-            runId: "run:1",
-            worktreePath: join(worktreesRoot, "thread-wt"),
-          };
+          return "t-new";
         },
-        send: async () => ({ runId: "run:2" }),
-        // A runner's list can leave out the branch and worktree.
-        list: async () =>
-          (options.threads ?? []).map((thread) => ({
-            ...thread,
-            branch: null,
-            worktreePath: null,
-          })),
-        show: async (id) => options.threads?.find((thread) => thread.threadId === id),
       }),
     },
     github: {
@@ -164,18 +143,12 @@ afterEach(() => {
 });
 
 describe("adoptJob", () => {
-  it("adopts an open PR by URL, attaches a matching thread, and schedules immediately", async () => {
+  it("adopts an open PR by URL without a session, and schedules immediately", async () => {
     const { repo } = createRepo("https://github.com/org/repo.git");
     const pr = makePr();
     let scheduled = 0;
     const ctx = makeDeps({
       viewPr: async () => pr,
-      threads: [
-        makeThread({
-          worktreePath: join(repo, "..", "thread-oauth"),
-          linkedPullRequestUrl: pr.url,
-        }),
-      ],
       scheduled: () => {
         scheduled += 1;
       },
@@ -200,7 +173,6 @@ describe("adoptJob", () => {
       prBaseBranch: "main",
       prUrl: pr.url,
       dependsOn: [],
-      threadId: "t-42",
     });
     expect(scheduled).toBe(1);
 
@@ -216,8 +188,8 @@ describe("adoptJob", () => {
       prBaseBranch: "main",
       prUrl: pr.url,
       prTitle: "Add OAuth",
-      threadId: "t-42",
-      threadLink: "rex://t-42",
+      worktreePath: worktreePath(ctx.paths, repo, "feat-oauth"),
+      threadId: null,
     });
   });
 
@@ -383,7 +355,6 @@ describe("adoptJob", () => {
       prBaseBranch: "main",
       prUrl: null,
       dependsOn: [],
-      threadId: null,
     });
 
     const row = listJobs(db)[0]!;
@@ -488,7 +459,7 @@ describe("adoptJob", () => {
     ).rejects.toThrow(/already tracked/);
   });
 
-  it("starts a follow-up thread on origin/<branch> for a threadless adopted PR", async () => {
+  it("starts a follow-up session on origin/<branch> for an adopted PR without one", async () => {
     const { repo } = createRepo();
     const branch = "feat/adopted-followup";
 
@@ -500,7 +471,7 @@ describe("adoptJob", () => {
     run(repo, "checkout", "-q", "main");
 
     const pr = makePr({ headRefName: branch, headRefOid: headSha });
-    const started: StartThreadInput[] = [];
+    const started: StartSessionInput[] = [];
     const ctx = makeDeps({ viewPr: async () => pr, started });
 
     await adoptJob(ctx, { repo, target: "#42", dependsOn: [] }, CONFIG);
@@ -549,40 +520,7 @@ describe("adoptJob", () => {
     });
   });
 
-  it("only attaches a thread that is on the PR's branch, whatever PRs other threads link", async () => {
-    const { repo } = createRepo();
-    const pr = makePr();
-    const other = makeThread({
-      threadId: "t-other",
-      branch: "feat/other",
-      linkedPullRequestUrl: pr.url,
-    });
-    const own = makeThread({ threadId: "t-own", linkedPullRequestUrl: pr.url });
-    const request = { repo, target: "#42", dependsOn: [] };
-
-    const alone = await adoptJob(
-      makeDeps({ viewPr: async () => pr, threads: [other] }),
-      request,
-      CONFIG,
-    );
-
-    expect(alone.threadId).toBeNull();
-
-    updateJob(db, listJobs(db)[0]!.key, { state: "cancelled" });
-
-    const both = await adoptJob(
-      makeDeps({ viewPr: async () => pr, threads: [other, own] }),
-      {
-        ...request,
-        id: "oauth-again",
-      },
-      CONFIG,
-    );
-
-    expect(both.threadId).toBe("t-own");
-  });
-
-  it("handles manual edit turns and refuses to overwrite worktreePath with the main repo on an adopted PR thread", async () => {
+  it("tracks manual edit turns on an adopted PR that has no runs", async () => {
     const { root, repo } = createRepo();
     const branch = "feat/attached";
     const wt = join(root, "wt-attached");
@@ -592,42 +530,24 @@ describe("adoptJob", () => {
     run(wt, "push", "-q", "origin", branch);
 
     const pr = makePr({ headRefName: branch });
-    const baseThread = makeThread({
-      branch,
-      worktreePath: wt,
-      linkedPullRequestUrl: pr.url,
-    });
-    const ctx = makeDeps({ viewPr: async () => pr, threads: [baseThread] });
+    const ctx = makeDeps({ viewPr: async () => pr });
 
     await adoptJob(ctx, { repo, target: "#42", dependsOn: [] }, CONFIG);
 
     const job = listJobs(db)[0]!;
 
-    // A thread reporting the main repo as worktreePath must never overwrite job.worktreePath.
-    await applyThread(ctx, job.key, { ...baseThread, worktreePath: repo });
-    expect(getJob(db, job.key)?.worktreePath).toBe(wt);
+    updateJob(db, job.key, { threadId: "t-42", worktreePath: wt });
 
     // Manual turn starts (done -> running) and finishes cleanly (running -> done) with no prior runs.
-    await applyThread(ctx, job.key, { ...baseThread, status: "running", activeRunId: "run:2" });
+    await applySession(ctx, job.key, makeSession({ status: "running" }));
     expect(getJob(db, job.key)?.state).toBe("running");
 
-    await applyThread(ctx, job.key, {
-      ...baseThread,
-      status: "completed",
-      activeRunId: null,
-      latestRunId: "run:2",
-    });
+    await applySession(ctx, job.key, makeSession());
     expect(getJob(db, job.key)?.state).toBe("done");
 
     // Manual turn that errors transitions running -> failed instead of hanging in running.
-    await applyThread(ctx, job.key, { ...baseThread, status: "running", activeRunId: "run:3" });
-    await applyThread(ctx, job.key, {
-      ...baseThread,
-      status: "failed",
-      activeRunId: null,
-      latestRunId: "run:3",
-      error: "boom",
-    });
+    await applySession(ctx, job.key, makeSession({ status: "running" }));
+    await applySession(ctx, job.key, makeSession({ status: "error", error: "boom" }));
     expect(getJob(db, job.key)?.state).toBe("failed");
   });
 });
