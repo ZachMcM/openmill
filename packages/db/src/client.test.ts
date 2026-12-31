@@ -29,6 +29,7 @@ const job = {
   targetRef: "a.md",
   branchName: "openmill/a",
   worktreePath: "/worktrees/a",
+  runner: "rex" as const,
 };
 
 beforeEach(() => {

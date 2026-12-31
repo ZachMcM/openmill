@@ -1,16 +1,10 @@
 import { existsSync } from "node:fs";
-import {
-  RUNNER_LABELS,
-  resolvePaths,
-  type Config,
-  type JobSummary,
-  type Paths,
-} from "@openmill/core";
+import { RUNNER_LABELS, resolvePaths, type Config, type Paths } from "@openmill/core";
 import { readConfig } from "@openmill/server/config";
 import { Command } from "commander";
 import pc from "picocolors";
 import { localClient, serverStatus } from "../lib/connect.ts";
-import { countByRunner, unfinishedOn, verifyAgent, verifyRunner } from "../lib/runners.ts";
+import { verifyAgent, verifyRunner } from "../lib/runners.ts";
 import { settingsProblem } from "../lib/settings.ts";
 import { hasCommand, run } from "../lib/system.ts";
 import { meetsNodeVersion, MIN_NODE_MAJOR } from "../lib/versions.ts";
@@ -88,18 +82,9 @@ async function checkTool(label: string, verify: () => Promise<string>): Promise<
   }
 }
 
-async function unfinishedJobs(): Promise<JobSummary[]> {
-  try {
-    return (await localClient().jobs.list()).jobs;
-  } catch {
-    return [];
-  }
-}
-
 async function checkRunners(config: Config): Promise<Check[]> {
   const { runner, agent } = config;
   const problem = settingsProblem(config);
-  const others = [...countByRunner(await unfinishedJobs())].filter(([name]) => name !== runner);
   const checks = await Promise.all([
     checkTool(runner, () => verifyRunner(runner)),
     ...(agent ? [checkTool(agent, () => verifyAgent(agent))] : []),
@@ -109,7 +94,7 @@ async function checkRunners(config: Config): Promise<Check[]> {
     {
       level: "info",
       label: "runner",
-      detail: [RUNNER_LABELS[runner], ...others.map((other) => unfinishedOn(...other))].join(", "),
+      detail: RUNNER_LABELS[runner],
     },
     ...checks,
     ...(problem ? [{ level: "warn" as const, label: "settings", detail: problem }] : []),

@@ -2,7 +2,7 @@ import { RUNNER_LABELS, type JobSummary, type TreeRow } from "@openmill/core";
 import pc from "picocolors";
 import stringWidth from "string-width";
 import {
-  CANCEL_WARNINGS,
+  CANCEL_WARNING,
   isCancellableJob,
   isOpenableJob,
   isRequeueableJob,
@@ -378,7 +378,7 @@ export function formatWatchFooter({
   if (confirmCancel) {
     const prompt =
       confirmCancel.state === "running"
-        ? `${pc.yellow("cancel")} ${pc.bold(confirmCancel.id)}? ${CANCEL_WARNINGS[confirmCancel.runner]} ${pc.dim("[y/N]")}`
+        ? `${pc.yellow("cancel")} ${pc.bold(confirmCancel.id)}? ${CANCEL_WARNING} ${pc.dim("[y/N]")}`
         : `${pc.yellow("cancel")} ${pc.bold(confirmCancel.id)}? ${pc.dim("[y/N]")}`;
 
     lines.push(prompt);

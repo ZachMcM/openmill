@@ -1,10 +1,10 @@
-import type { ExecutionSettings, RecordedRunner } from "@openmill/core";
+import { RUNNER_LABELS, type ExecutionSettings, type RecordedRunner } from "@openmill/core";
 
 export interface ThreadState {
   threadId: string;
   title: string | null;
   link: string | null;
-  // Rex reports running, done, idle or error. T3 Code reports its own values.
+  // Rex reports running, done, idle or error.
   status: string;
   // When the status changed. Undefined means the runner doesn't report times, and null means it
   // does but the agent hasn't reported a status yet, which never settles a run.
@@ -20,7 +20,6 @@ export interface ThreadState {
   error: string | null;
 }
 
-// For a runner that creates the worktree itself. T3 Code has its own setup scripts.
 export interface WorktreeSetup {
   // The repo's rex_worktree_setup command, which only ever comes from the user's own config.
   worktreeSetup?: string;
@@ -145,8 +144,6 @@ export interface Runner {
   show(threadId: string): Promise<ThreadLookup>;
   open(input: OpenInput): Promise<OpenedSession>;
   rename?(threadId: string, name: string): Promise<void>;
-  // For a runner without rename. Goes into the prompt so the agent names its own thread.
-  renameNote?: string;
   interrupt?(target: { threadId: string; agent: string | null }): Promise<void>;
   close?(threadId: string): Promise<void>;
   // Explains why a gone session's agent exited, when the runner can tell.
@@ -159,10 +156,11 @@ export interface Runner {
   watch?(listener: WatchListener): () => void;
 }
 
+// Has no entry for a recorded runner that openmill no longer supports.
 export type Runners = Partial<Record<RecordedRunner, Runner>>;
 
 export function unavailableRunnerReason(runner: RecordedRunner): string {
-  return `the ${runner} runner isn't available`;
+  return `the ${RUNNER_LABELS[runner]} runner isn't available`;
 }
 
 export function runnerFor(runners: Runners, { runner }: { runner: RecordedRunner }): Runner {
@@ -176,7 +174,7 @@ export function runnerFor(runners: Runners, { runner }: { runner: RecordedRunner
 }
 
 export function runnerLabel(runners: Runners, { runner }: { runner: RecordedRunner }): string {
-  return runners[runner]?.displayName ?? runner;
+  return runners[runner]?.displayName ?? RUNNER_LABELS[runner];
 }
 
 export function liveThread(lookup: ThreadLookup): ThreadState | undefined {

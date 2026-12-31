@@ -9,18 +9,9 @@ import {
   type RunnerName,
 } from "@openmill/core";
 import { Argument, Command, Option } from "commander";
-import pc from "picocolors";
 import { connect } from "../lib/connect.ts";
 import { formatFields } from "../lib/output.ts";
-import {
-  countByRunner,
-  pickAgent,
-  pickRunner,
-  selectAgent,
-  todoReminder,
-  unfinishedOn,
-  type Picked,
-} from "../lib/runners.ts";
+import { pickAgent, pickRunner, selectAgent, todoReminder, type Picked } from "../lib/runners.ts";
 import { reportRemoved, settingFields, warnProblem } from "../lib/settings.ts";
 import { isInteractive, warn } from "../lib/ui.ts";
 
@@ -65,14 +56,6 @@ async function switchRunner(requested: RunnerName, options: RunnerOptions): Prom
 
   console.log(`new jobs run in ${RUNNER_LABELS[runner]}${agent ? ` with ${agent}` : ""}`);
   reportRemoved({ config: current }, { config }, runner === current.runner ? "agent" : "runner");
-
-  const { jobs } = await client.jobs.list();
-
-  for (const [other, count] of countByRunner(jobs)) {
-    if (other !== runner) {
-      console.log(pc.dim(`${unfinishedOn(other, count)} will stay there`));
-    }
-  }
 
   const reminder = todoReminder(pickedRunner, pickedAgent);
 

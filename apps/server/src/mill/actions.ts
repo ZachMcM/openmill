@@ -230,9 +230,6 @@ export async function cancelJob(ctx: MillDeps, job: Job): Promise<CancelResult> 
 
   return {
     state: "cancelled",
-    runner: job.runner,
-    threadId: job.threadId,
-    threadLink: job.threadLink,
     stillRunning: !interrupted && thread !== undefined && busy(thread),
     interrupted,
   };

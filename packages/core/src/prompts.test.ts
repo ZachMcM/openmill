@@ -128,30 +128,6 @@ describe("PR context", () => {
   });
 });
 
-describe("rename note", () => {
-  it("stays in Context when the instructions are overridden", () => {
-    const target = { kind: "prompt", text: "Add rate limiting" } as const;
-    const renameNote = "Thread name: name it after the PR.";
-    const common = { ...base, target, renameNote };
-    const prompts = [
-      buildFeaturePrompt({ ...common, instructions: "Custom instructions." }),
-      buildFollowupPrompt({
-        ...common,
-        prUrl: "https://github.com/acme/repo/pull/42",
-        threads: ["t1"],
-        checks: [],
-        push: true,
-        instructions: "Custom instructions.",
-      }),
-      buildInteractivePrompt(common),
-    ];
-
-    for (const prompt of prompts) {
-      expect(prompt).toContain(`- ${renameNote}\n\nTask:`);
-    }
-  });
-});
-
 describe("buildFollowupPrompt", () => {
   it("keeps Context target-aware for file and inline prompt targets", () => {
     const common = {

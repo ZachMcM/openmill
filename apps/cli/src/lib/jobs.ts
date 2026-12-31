@@ -14,7 +14,6 @@ import {
   type JobRow,
   type JobState,
   type JobSummary,
-  type RecordedRunner,
   type TreeRow,
 } from "@openmill/core";
 import type { Command } from "commander";
@@ -53,23 +52,16 @@ export function isCancellableJob(job: JobSummary): boolean {
   return canTransition(job.state as JobState, "cancelled");
 }
 
-export const CANCEL_WARNINGS: Record<RecordedRunner, string> = {
-  t3: "openmill stops tracking it but can't interrupt its T3 Code turn.",
-  rex: "openmill stops its agent.",
-};
+export const CANCEL_WARNING = "openmill stops its agent.";
 
 export function cancelNote(id: string, result: CancelResult): string | undefined {
   if (result.interrupted) {
     return "the agent was stopped";
   }
 
-  if (!result.stillRunning) {
-    return undefined;
-  }
-
-  return result.runner === "t3"
-    ? `its T3 Code turn is still running because the t3 CLI can't interrupt it; stop it in T3 Code: ${result.threadLink ?? result.threadId}`
-    : `its agent is still running because openmill couldn't interrupt it; stop it in its Rex tab: openmill open ${id}`;
+  return result.stillRunning
+    ? `its agent is still running because openmill couldn't interrupt it; stop it in its Rex tab: openmill open ${id}`
+    : undefined;
 }
 
 export function isRequeueableJob(job: JobSummary): boolean {

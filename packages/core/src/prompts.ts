@@ -38,7 +38,6 @@ export interface FeaturePromptInput {
   target: PromptTarget;
   branch: string;
   prBaseBranch: string;
-  renameNote?: string;
   instructions?: string;
 }
 
@@ -50,7 +49,6 @@ export interface FollowupPromptInput {
   checks: string[];
   changesRequestedReviewId?: string | null;
   push: boolean;
-  renameNote?: string;
   instructions?: string;
 }
 
@@ -66,7 +64,6 @@ export interface InteractivePromptInput {
   target?: PromptTarget;
   branch: string;
   prBaseBranch: string;
-  renameNote?: string;
 }
 
 const TICKET_LABELS = { linear: "Linear issue", jira: "Jira issue", notion: "Notion page" };
@@ -125,11 +122,10 @@ export function buildFeaturePrompt({
   target,
   branch,
   prBaseBranch,
-  renameNote,
   instructions = DEFAULT_FEATURE_PROMPT,
 }: FeaturePromptInput): string {
   return compose([
-    ["Context", context(target, [inWorktree(branch), ...prFacts(prBaseBranch), renameNote])],
+    ["Context", context(target, [inWorktree(branch), ...prFacts(prBaseBranch)])],
     ["Instructions", instructions],
   ]);
 }
@@ -142,7 +138,6 @@ export function buildFollowupPrompt({
   checks,
   changesRequestedReviewId,
   push,
-  renameNote,
   instructions = DEFAULT_FOLLOWUP_PROMPT,
 }: FollowupPromptInput): string {
   return compose([
@@ -159,7 +154,6 @@ export function buildFollowupPrompt({
         push
           ? "Push mode: commit and push your changes after the checks pass."
           : "Push mode: commit your changes locally, then stop and say the changes are ready for review. Do not push.",
-        renameNote,
       ]),
     ],
     ["Instructions", instructions],
@@ -193,7 +187,6 @@ export function buildInteractivePrompt({
   target,
   branch,
   prBaseBranch,
-  renameNote,
 }: InteractivePromptInput): string {
   let subject = "";
 
@@ -206,7 +199,7 @@ export function buildInteractivePrompt({
   const instructions = `Read the repository's guidance${subject}, then wait for the user to tell you what to do. The user drives this session.`;
 
   return compose([
-    ["Context", context(target, [inWorktree(branch), ...prFacts(prBaseBranch), renameNote])],
+    ["Context", context(target, [inWorktree(branch), ...prFacts(prBaseBranch)])],
     ["Instructions", instructions],
   ]);
 }

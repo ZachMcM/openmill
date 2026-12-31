@@ -23,14 +23,6 @@ import type { MillDeps } from "./context.ts";
 export const SESSION_OPEN_REASON =
   "someone is still using the job's session; follow-ups start when it settles";
 
-// Databases written before the reason became runner-neutral still hold this text.
-const LEGACY_SESSION_OPEN_REASON =
-  "someone is still using the job's T3 Code thread; follow-ups start when it settles";
-
-export function isSessionOpenReason(reason: string | null): boolean {
-  return reason === SESSION_OPEN_REASON || reason === LEGACY_SESSION_OPEN_REASON;
-}
-
 interface Transition {
   from?: readonly JobState[];
   to: JobState;
@@ -196,7 +188,7 @@ export async function closeSession(ctx: MillDeps, job: Job): Promise<void> {
   }
 }
 
-export async function sessionRisk(ctx: MillDeps, job: Job): Promise<string | undefined> {
+async function sessionRisk(ctx: MillDeps, job: Job): Promise<string | undefined> {
   if (!job.threadId) {
     return undefined;
   }

@@ -35,7 +35,6 @@ export function makeMillDeps({ github, ...overrides }: MillDepsOverrides): MillD
   return {
     paths: resolvePaths(join(tmpdir(), "openmill-test-home")),
     runners: {
-      t3: makeRunner(),
       rex: makeRunner({ validateSettings: validateRexSettings }),
     },
     github: {

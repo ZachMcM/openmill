@@ -267,9 +267,10 @@ writes the file:
 Rex settings and every other key stay as they are. openmill doesn't pick an agent for you, so set
 one with `openmill config set agent <name>`.
 
-T3 Code jobs stay in `openmill ls --all` and `openmill show`, with the agent and model they ran
-with. You can't requeue a failed one. Add its target again with the same `--id` and `--force` to
-start it over in Rex.
+T3 Code jobs stay in `openmill ls --all` and `openmill show`, with the agent and model they ran with
+and a link to the thread if one was saved. openmill can't open their threads or run follow-ups and
+restacks for them any more, and it keeps their worktrees. You can't requeue a failed one. Add its
+target again with the same `--id` and `--force` to start it over in Rex.
 
 See [CLI reference](./cli.md), [Usage](./usage.md), [Installation](./installation.md), and
 [How it works](./how-it-works.md).

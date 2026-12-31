@@ -6,17 +6,17 @@ drives each job through a Rex tab to a draft PR.
 
 ## Layout
 
-| Path              | Package            | Role                                                                                                |
-| ----------------- | ------------------ | --------------------------------------------------------------------------------------------------- |
-| `packages/core`   | `@openmill/core`   | Pure logic: target parsing, DAG, state machine, scheduling, config, prompts, API, paths             |
-| `packages/db`     | `@openmill/db`     | `node:sqlite` (`DatabaseSync`) schema, `PRAGMA user_version` migrations, queries                    |
-| `packages/assets` | `@openmill/assets` | Bundled notification icon                                                                           |
-| `apps/server`     | `@openmill/server` | Hono + SSE unix socket daemon, scheduler, T3 Code and Rex runners, `git`/`gh`, PR watcher, notifier |
-| `apps/cli`        | `openmill`         | Commander CLI, typed server client, SSE watch view, `install`, `update`, `uninstall`                |
+| Path              | Package            | Role                                                                                    |
+| ----------------- | ------------------ | --------------------------------------------------------------------------------------- |
+| `packages/core`   | `@openmill/core`   | Pure logic: target parsing, DAG, state machine, scheduling, config, prompts, API, paths |
+| `packages/db`     | `@openmill/db`     | `node:sqlite` (`DatabaseSync`) schema, `PRAGMA user_version` migrations, queries        |
+| `packages/assets` | `@openmill/assets` | Bundled notification icon                                                               |
+| `apps/server`     | `@openmill/server` | Hono + SSE unix socket daemon, scheduler, Rex runner, `git`/`gh`, PR watcher, notifier  |
+| `apps/cli`        | `openmill`         | Commander CLI, typed server client, SSE watch view, `install`, `update`, `uninstall`    |
 
 `apps/server/src` is split by domain: `http/` (Hono app, routes, SSE, typed client), `mill/`
 (scheduler and job lifecycle), `github/` (PR watcher and GitHub API), `runner/` (the `Runner`
-interface in `types.ts`, `t3.ts`, `rex/`, and the thread watcher), `notifier/` (desktop
+interface in `types.ts`, `rex/`, and the thread watcher), `notifier/` (desktop
 notifications), and `sys/` (process exec, `git`, events, config store), with `daemon.ts` wiring them
 together. Package exports:
 
@@ -55,12 +55,13 @@ Review `skills/openmill/SKILL.md` when queueing, dependency, or lifecycle comman
   serving JSON routes and `GET /events` SSE, never TCP.
 - **Execution model.** The scheduler is event-driven, fed by two loops in `apps/server`: the thread
   watcher and the GitHub PR watcher (REST ETag fast-lane, batched GraphQL, and 2-minute safety net).
-  The thread watcher polls T3 Code with `t3 thread list`. For Rex, `rex events` wakes it, with a
-  30-second backup check.
+  `rex events` wakes the thread watcher, with a 30-second backup check.
 - **Runners.** A job stores its runner when it is added, and everything after that uses the job's
   runner, never the config setting. Runner-specific behavior belongs behind the `Runner` interface.
   `RUNNERS` lists the ones new jobs can use, which is only Rex for now. `RecordedRunner` adds T3
-  Code, which only jobs from older versions have. For a Rex job, `threadId` is the block ID.
+  Code, which only finished jobs from older versions have. It has no `Runner`, so those jobs can be
+  listed and shown but never run. Always pass `runner` to `insertJob`, because the column still
+  defaults to `t3`. For a Rex job, `threadId` is the block ID.
 - **Server factories.** Pass static daemon objects (`db`, `runners`, `github`, the config store)
   directly. Use function parameters for outbound events, named `on<Event>`, and for narrow policy or
   projection hooks that cross a domain boundary, such as `recheckAt` and `targets`.

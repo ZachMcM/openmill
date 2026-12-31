@@ -17,6 +17,7 @@ export type TargetKindRecord =
   | "pr"
   | "branch";
 
+// Jobs written by older versions can hold "t3", which no longer has a runner.
 export type RunnerRecord = "t3" | "rex";
 
 // Databases written by older versions can also hold "open", which counts as no gate.
@@ -87,8 +88,9 @@ export interface Job {
   updatedAt: Date;
 }
 
+// The runner is required because the column still defaults to "t3".
 export type NewJob = Partial<Job> &
-  Pick<Job, "id" | "repoPath" | "targetKind" | "branchName" | "worktreePath">;
+  Pick<Job, "id" | "repoPath" | "targetKind" | "branchName" | "worktreePath" | "runner">;
 
 export interface Run {
   id: number;
