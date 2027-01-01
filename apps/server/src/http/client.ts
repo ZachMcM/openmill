@@ -4,6 +4,7 @@ import type {
   AddBatchRequest,
   AddRequest,
   AdoptRequest,
+  HandoffRequest,
   JobListQuery,
   JobsEvent,
   NeedsInputRequest,
@@ -153,6 +154,8 @@ export function createClient(socketPath: string) {
         unwrap(api.jobs[":id"].cancel.$post(jobRequest(id, repo))),
       requeue: (id: string, repo?: string) =>
         unwrap(api.jobs[":id"].requeue.$post(jobRequest(id, repo))),
+      handoff: (id: string, repo: string | undefined, json: HandoffRequest) =>
+        unwrap(api.jobs[":id"].handoff.$post({ ...jobRequest(id, repo), json })),
       prune: (json: PruneRequest) => unwrap(api.jobs.prune.$post({ json })),
     },
     events: {

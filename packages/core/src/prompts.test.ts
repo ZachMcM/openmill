@@ -5,6 +5,7 @@ import {
   buildFollowupPrompt,
   buildInteractivePrompt,
   buildRestackPrompt,
+  buildTakeoverPrompt,
 } from "./prompts.ts";
 
 const base = {
@@ -214,6 +215,51 @@ describe("buildFollowupPrompt", () => {
       "- Review feedback to address: CHANGES_REQUESTED review PRR_1. Read its body with `gh pr view",
     );
     expect(buildFollowupPrompt(common)).not.toContain("CHANGES_REQUESTED");
+  });
+});
+
+describe("buildTakeoverPrompt", () => {
+  const input = {
+    prompt: "Do the work.\n",
+    branch: base.branch,
+    base: "origin/main",
+    transcript: null,
+    reason: null,
+  };
+
+  it("puts the checks before the run's own prompt, and fits them to the kind of run", () => {
+    const feature = buildTakeoverPrompt({ ...input, kind: "feature", prUrl: null });
+    const withPr = buildTakeoverPrompt({ ...input, kind: "feature", prUrl: "https://pr" });
+    const followup = buildTakeoverPrompt({ ...input, kind: "followup", prUrl: "https://pr" });
+    const restack = buildTakeoverPrompt({ ...input, kind: "restack", prUrl: "https://pr" });
+
+    for (const prompt of [feature, withPr, followup, restack]) {
+      expect(prompt).toMatch(/^Another agent already started this job in this worktree/);
+      expect(prompt).toContain(
+        "check `git status`, `git log`, and the diff against `origin/main` to see what's done.",
+      );
+      expect(prompt).toMatch(/already done\.\n(- .*\n)?\nDo the work\.\n$/);
+    }
+
+    expect(feature).not.toContain("PR is already open");
+    expect(withPr).toContain("The PR is already open at https://pr.");
+    expect(followup).toContain("If `origin/openmill/example` has commits this worktree doesn't");
+    expect(restack).toContain("If a rebase is in progress, continue it");
+  });
+
+  it("points to the other agent's transcript when there is one", () => {
+    const run = { ...input, kind: "feature", prUrl: null } as const;
+    const found = buildTakeoverPrompt({
+      ...run,
+      transcript: "/home/.claude/projects/p/1.jsonl",
+      reason: "usage limit reached",
+    });
+
+    expect(found).toContain("transcript at `/home/.claude/projects/p/1.jsonl`");
+    expect(found).toContain("- The job stopped with this reason: usage limit reached\n");
+    expect(found).not.toContain("You can't see its conversation");
+    expect(buildTakeoverPrompt(run)).toContain("You can't see its conversation");
+    expect(buildTakeoverPrompt(run)).not.toContain("transcript");
   });
 });
 

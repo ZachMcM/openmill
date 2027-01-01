@@ -13,6 +13,8 @@ import {
   type AdoptResult,
   type CancelResult,
   type Config,
+  type HandoffRequest,
+  type HandoffResult,
   type JobDetail,
   type JobList,
   type JobListQuery,
@@ -48,6 +50,7 @@ import {
   awaitsHandOff,
   cancelJob,
   detectHandFinished,
+  handoffJob,
   listJobsView,
   requeueJob,
   resolveJob,
@@ -203,6 +206,10 @@ export class Mill {
 
   async requeue(job: Job): Promise<RequeueResult> {
     return requeueJob(this.ctx, job, await this.currentConfig());
+  }
+
+  handoff(job: Job, request: HandoffRequest): Promise<HandoffResult> {
+    return handoffJob(this.ctx, job, request);
   }
 
   async prune({ states, before, repo, dryRun }: PruneRequest): Promise<PruneResult> {

@@ -31,7 +31,18 @@ restart. See [If Rex isn't installed yet](./installation.md#if-rex-isnt-installe
 happens when the check fails.
 
 A job keeps the agent it was added with. To change it on a job that hasn't started, re-add it with
-`--agent`. To change it on a started job, add `--force` too, which starts it from scratch.
+`--agent`. If a job failed or needs input, another agent can continue its work:
+
+```sh
+openmill handoff eng-142 codex
+```
+
+The job keeps its worktree, branch, and PR. The new agent is pointed to the old one's transcript, and
+later follow-ups and restacks use the new agent. See [Handing off a
+job](./how-it-works.md#handing-off-a-job).
+
+Re-adding a started job with `--agent` and `--force` changes the agent too, but it starts the job
+over. See [Queueing targets](#queueing-targets).
 
 ### Rex jobs
 
@@ -118,7 +129,14 @@ Pass `default` to `--agent`, `--model`, or `--effort` to ignore the configured v
 openmill saves the job's runner, agent, model, and effort when you add it, so later config edits
 won't change them. Any other setting you leave out is resolved from config when the job launches, so
 config edits made while a job is `queued` still apply. Re-adding an ID that's already running or
-finished fails unless you pass `--force`, which replaces the job from scratch.
+finished fails unless you pass `--force`.
+
+`--force` closes the job's session, clears its saved PR and base branch, and sends the original
+prompt to a new session. It doesn't reset the worktree. The branch, its commits, and any uncommitted
+changes are still there, and the prompt doesn't mention them. To have an agent continue that work,
+use [`openmill handoff <id> <agent>`](./cli.md#openmill-handoff-id-agent) instead. Moving a T3 Code
+job to Rex is the exception: openmill deletes the old worktree and branch, and refuses if that would
+lose work.
 
 Pass `--repo <path>` to queue a job for a repo other than the one you're in.
 
@@ -264,6 +282,7 @@ openmill show eng-142 --json            # job details and run history as JSON
 openmill open eng-142                   # open the job's Rex tab
 openmill cancel eng-142                 # cancel the job, and interrupt its turn
 openmill requeue eng-142                # retry a failed job, or a needs_input job with an open PR
+openmill handoff eng-142 codex          # have another agent continue the job
 openmill prune --dry-run                # list the finished jobs prune would delete
 openmill prune --older-than 1w          # delete finished jobs untouched for a week
 ```

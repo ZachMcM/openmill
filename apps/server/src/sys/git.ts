@@ -327,11 +327,15 @@ export async function fetchBranch(job: {
   return head;
 }
 
+function notOnBranch(path: string, branch: string): string {
+  return `the worktree at ${path} isn't on ${branch}; check out ${branch} there first`;
+}
+
 async function assertHasBranch(repo: string, path: string, branch: string): Promise<void> {
   const holder = await findBranchWorktree(repo, branch);
 
   if (!holder || !samePath(holder, path)) {
-    throw new Error(`the worktree at ${path} isn't on ${branch}; check out ${branch} there first`);
+    throw new Error(notOnBranch(path, branch));
   }
 }
 
@@ -363,6 +367,20 @@ export async function openPublishedBranch(
   if ("problem" in synced) {
     throw new Error(`can't update ${path} to origin/${branch}: ${synced.problem}`);
   }
+}
+
+// Opens a worktree that holds another agent's unfinished work. That work stays exactly as it is, even
+// if it's behind origin or in the middle of a rebase, because the next agent sorts it out.
+export async function openStartedWorktree(
+  repo: string,
+  path: string,
+  branch: string,
+): Promise<void> {
+  if ((await checkedOutBranch(path)) !== branch) {
+    throw new Error(notOnBranch(path, branch));
+  }
+
+  await git(repo, ["fetch", "origin"]).catch(() => {});
 }
 
 export async function gitDirs(worktree: string): Promise<{ gitDir: string; gitCommonDir: string }> {

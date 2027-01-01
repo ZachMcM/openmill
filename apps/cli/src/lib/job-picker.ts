@@ -7,7 +7,7 @@ import { connect } from "./connect.ts";
 import { isCancellableJob, isRequeueableJob, listQuery, type ListOptions } from "./jobs.ts";
 import { age, answer, isInteractive, state } from "./ui.ts";
 
-type PickCommand = "show" | "cancel" | "requeue";
+type PickCommand = "show" | "cancel" | "requeue" | "hand off";
 
 type JobRef = JobSummary | { id: string; repo: string; state?: undefined };
 
@@ -15,6 +15,7 @@ const EMPTY_MESSAGES: Record<PickCommand, string> = {
   show: "no jobs to show",
   cancel: "no jobs can be cancelled",
   requeue: "no jobs can be requeued",
+  "hand off": "no jobs can be handed off",
 };
 
 async function listJobs(client: Client, options: ListOptions): Promise<JobSummary[]> {
@@ -30,6 +31,7 @@ async function candidates(client: Client, command: PickCommand): Promise<JobSumm
     case "cancel":
       return (await listJobs(client, {})).filter(isCancellableJob);
     case "requeue":
+    case "hand off":
       return (await listJobs(client, {})).filter(isRequeueableJob);
   }
 }

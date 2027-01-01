@@ -2,6 +2,7 @@ import {
   addBatchRequestSchema,
   addRequestSchema,
   adoptRequestSchema,
+  handoffRequestSchema,
   jobListQuerySchema,
   jobQuerySchema,
   needsInputRequestSchema,
@@ -49,5 +50,15 @@ export function jobRoutes(mill: Mill) {
       const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);
 
       return c.json(await mill.requeue(job));
-    });
+    })
+    .post(
+      "/:id/handoff",
+      validate("query", jobQuerySchema),
+      validate("json", handoffRequestSchema),
+      async (c) => {
+        const job = await mill.resolve(c.req.param("id"), c.req.valid("query").repo);
+
+        return c.json(await mill.handoff(job, c.req.valid("json")));
+      },
+    );
 }
