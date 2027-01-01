@@ -241,7 +241,10 @@ async function promptServer(paths: Paths): Promise<void> {
       }),
     );
 
-    if (name === activeServer) {
+    const current = await currentServer();
+
+    // After a hand edit to config.json, the worker can still be on another server.
+    if (name === activeServer && name === current) {
       return;
     }
 
@@ -251,7 +254,7 @@ async function promptServer(paths: Paths): Promise<void> {
         await addServer(name, await chooseSshTarget(), (message) => p.log.step(message));
       }
 
-      if (await confirmSwitch(await currentServer(), name)) {
+      if (await confirmSwitch(current, name)) {
         await setActiveServer(paths.config, name);
 
         return;
