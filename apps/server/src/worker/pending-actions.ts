@@ -1,4 +1,4 @@
-import type { CancelResult, StateJob, StateRun } from "@openmill/core";
+import { RUNNER_LABELS, type CancelResult, type StateJob, type StateRun } from "@openmill/core";
 import { ApiClientError } from "../http/transport.ts";
 import type { MillDeps } from "../mill/context.ts";
 import type { FollowupRunner } from "../mill/followups.ts";
@@ -169,6 +169,33 @@ async function runPrune(
 
   if (!job || job.workerId !== ctx.workerId || job.pendingAction !== "prune") {
     return { deleted: false };
+  }
+
+  // Historical jobs from retired runners (e.g. T3 Code) cannot have their session checked,
+  // so keep the worktree and still delete the finished row.
+  if (ctx.runners[job.runner] === undefined) {
+    const reason = `its ${RUNNER_LABELS[job.runner]} runner isn't available`;
+
+    ctx.log(`kept the worktree of ${job.id} at ${job.worktreePath}: ${reason}`);
+
+    try {
+      await ctx.state.deleteJob(job.key);
+      followups.forget(job.key);
+      ctx.onSchedule();
+
+      return {
+        deleted: true,
+        kept: { id: job.id, worktree: job.worktreePath, reason },
+      };
+    } catch (error) {
+      if (error instanceof ApiClientError && (error.status === 404 || error.status === 409)) {
+        ctx.log(`pruning ${job.id} skipped: ${error.message}`);
+
+        return { deleted: false };
+      }
+
+      throw error;
+    }
   }
 
   const reason = await removeWorktreeIfSafe(ctx, job).catch((error: unknown) => String(error));

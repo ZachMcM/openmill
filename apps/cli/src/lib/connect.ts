@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
 import { resolvePaths } from "@openmill/core";
+import { probeLegacyDaemon, stopLegacyDaemon, type LegacyProbe } from "@openmill/server";
 import { createClient, type Client, type ServerStatus } from "@openmill/server/client";
 import pkg from "../../package.json" with { type: "json" };
 import { spin } from "./ui.ts";
@@ -17,6 +18,14 @@ export async function serverStatus(client: Client): Promise<Partial<ServerStatus
 
 export async function isRunning(client: Client): Promise<boolean> {
   return (await serverStatus(client)) !== undefined;
+}
+
+export function legacyDaemonStatus(): Promise<LegacyProbe> {
+  return probeLegacyDaemon(resolvePaths().socket);
+}
+
+export function stopLegacyServer(): Promise<boolean> {
+  return stopLegacyDaemon(resolvePaths());
 }
 
 async function waitFor(condition: () => Promise<boolean>, isDone = () => false): Promise<boolean> {

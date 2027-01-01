@@ -67,6 +67,7 @@ export class StateStore {
   readonly presence: WorkerPresenceTracker;
   private readonly db: Db;
   private readonly events: EventBus;
+  private revision = 0;
 
   constructor({ db, events, presence = new WorkerPresenceTracker() }: StateStoreOptions) {
     this.db = db;
@@ -83,6 +84,13 @@ export class StateStore {
         recomputeRepoWaiting(tx, repoId);
       }
     });
+  }
+
+  private bump(): number {
+    this.revision += 1;
+    this.events.emit();
+
+    return this.revision;
   }
 
   status(version: string): StateServerStatus {
@@ -119,7 +127,7 @@ export class StateStore {
       throw new Error("addStateJobs returned no result");
     }
 
-    this.events.emit();
+    this.bump();
 
     const { id, action, runner, agent } = result;
 
@@ -129,7 +137,7 @@ export class StateStore {
   addBatch(request: StateAddBatchRequest): AddBatchResult {
     const jobs = addStateJobs(this.db, request, formatBatchJobError);
 
-    this.events.emit();
+    this.bump();
 
     return { jobs };
   }
@@ -137,7 +145,7 @@ export class StateStore {
   adopt(request: StateAdoptRequest): AdoptResult {
     const result = adoptStateJob(this.db, request);
 
-    this.events.emit();
+    this.bump();
 
     return result;
   }
@@ -251,7 +259,7 @@ export class StateStore {
   cancel(job: Job): StateCancelResult {
     const result = cancelStateJob(this.db, this.presence, job);
 
-    this.events.emit();
+    this.bump();
 
     return result;
   }
@@ -259,7 +267,7 @@ export class StateStore {
   requeue(job: Job): JobState {
     const nextState = requeueStateJob(this.db, job);
 
-    this.events.emit();
+    this.bump();
 
     return nextState;
   }
@@ -268,68 +276,68 @@ export class StateStore {
     const result = pruneStateJobs(this.db, request);
 
     if (!request.dryRun && (result.pruned.length > 0 || result.pendingCleanup.length > 0)) {
-      this.events.emit();
+      this.bump();
     }
 
     return result;
   }
 
   workerSnapshot(workerId: string): WorkerStateSnapshot {
-    return buildWorkerSnapshot(this.db, workerId);
+    return {
+      revision: this.revision,
+      ...buildWorkerSnapshot(this.db, workerId),
+    };
   }
 
   claimLaunch(jobKey: number, workerId: string): ClaimLaunchResult {
     const result = claimWorkerLaunch(this.db, jobKey, workerId);
+    const revision = this.bump();
 
-    this.events.emit();
-
-    return result;
+    return { ...result, revision };
   }
 
-  patchJob(jobKey: number, patch: StatePatchJobRequest): StateJob {
+  patchJob(jobKey: number, patch: StatePatchJobRequest): { job: StateJob; revision: number } {
     const job = patchWorkerJob(this.db, jobKey, patch);
+    const revision = this.bump();
 
-    this.events.emit();
-
-    return job;
+    return { job, revision };
   }
 
-  createRun(jobKey: number, input: StateCreateRunRequest): StateRun {
-    const run = createWorkerRun(this.db, jobKey, input);
+  createRun(
+    jobKey: number,
+    input: StateCreateRunRequest,
+  ): { job: StateJob; run: StateRun; revision: number } {
+    const result = createWorkerRun(this.db, jobKey, input);
+    const revision = this.bump();
 
-    this.events.emit();
-
-    return run;
+    return { ...result, revision };
   }
 
-  patchRun(runId: number, patch: StatePatchRunRequest): StateRun {
+  patchRun(runId: number, patch: StatePatchRunRequest): { run: StateRun; revision: number } {
     const run = patchWorkerRun(this.db, runId, patch);
+    const revision = this.bump();
 
-    this.events.emit();
-
-    return run;
+    return { run, revision };
   }
 
   saveObservation(
     jobKey: number,
     input: StateSaveObservationRequest,
-  ): { job: StateJob; observation: StateObservation } {
+  ): { job: StateJob; observation: StateObservation; revision: number } {
     const result = saveWorkerObservation(this.db, jobKey, input);
+    const revision = this.bump();
 
-    this.events.emit();
-
-    return result;
+    return { ...result, revision };
   }
 
   deleteJob(jobKey: number, workerId: string): DeleteJobResult {
     const outcome = deleteWorkerJob(this.db, jobKey, workerId);
-
-    this.events.emit();
+    const revision = this.bump();
 
     if (!outcome.ok) {
       throw new StateApiError(409, outcome.conflict);
     }
 
-    return outcome.result;
+    return { ...outcome.result, revision };
   }
 }

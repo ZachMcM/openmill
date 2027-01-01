@@ -443,7 +443,12 @@ describe("Worker over StateClient", () => {
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
 
     let legacyShutdownCalled = false;
+    let legacyDrained = false;
     let legacyServer!: Server;
+
+    // Hold server.pid like a real pre-split daemon that closes its socket before draining.
+    writeFileSync(paths.pid, String(process.pid), { mode: 0o600 });
+
     const legacyApp = new Hono()
       .get("/status", (c) =>
         c.json({ version: "0.0.1-legacy", pid: process.pid, running: 0, queued: 0 }),
@@ -451,7 +456,13 @@ describe("Worker over StateClient", () => {
       .post("/shutdown", (c) => {
         legacyShutdownCalled = true;
         setImmediate(() => {
-          legacyServer.close(() => rmSync(paths.socket, { force: true }));
+          legacyServer.close(() => {
+            rmSync(paths.socket, { force: true });
+            setTimeout(() => {
+              legacyDrained = true;
+              rmSync(paths.pid, { force: true });
+            }, 150);
+          });
         });
 
         return c.json({ ok: true });
@@ -476,6 +487,8 @@ describe("Worker over StateClient", () => {
     cleanups.push(() => worker.close());
 
     expect(legacyShutdownCalled).toBe(true);
+    expect(legacyDrained).toBe(true);
+    expect(existsSync(paths.pid)).toBe(true);
     expect(existsSync(paths.workerSocket)).toBe(true);
 
     const cli = createClient(worker.socketPath);
@@ -507,6 +520,93 @@ describe("Worker over StateClient", () => {
 
     await stream;
     expect(events[0]).toEqual({ event: "snapshot", data: { jobs: [], hidden: 0 } });
+  });
+
+  it("refuses to open local mode when a standalone state server already owns server.sock", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "openmill-state-conflict-")));
+
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+
+    const stateServer = await startStateServer({ version: "0.2.0-test", home: root });
+
+    cleanups.push(() => stateServer.close());
+
+    await expect(
+      startWorker({
+        version: "0.2.0-test",
+        home: root,
+        runners: { rex: makeRunner() },
+        github: stubGitHub(),
+        notifier: () => {},
+      }),
+    ).rejects.toThrow(/state server is already running/);
+  });
+
+  it("ignores stale out-of-order SSE snapshots with an older revision", () => {
+    const sync = new WorkerStateSync({
+      workerId: "w-1",
+      workerName: () => "laptop",
+    });
+    const baseJob: StateJob = {
+      key: 1,
+      id: "j1",
+      repoId: REPO_ID,
+      repoPath: "/repo",
+      targetKind: "prompt",
+      targetRef: "hi",
+      interactive: false,
+      baseBranch: null,
+      prBaseBranch: null,
+      requestedBase: null,
+      branchName: "openmill/j1",
+      worktreePath: "/wt/j1",
+      runner: "rex",
+      agent: "claude",
+      model: null,
+      effort: null,
+      state: "queued",
+      blockedReason: null,
+      pendingInputReason: null,
+      waitReason: null,
+      prUrl: null,
+      prTitle: null,
+      threadId: null,
+      sessionLabel: null,
+      threadLink: null,
+      agentSessionId: null,
+      rexSessionId: null,
+      nextRun: null,
+      takeover: null,
+      restack: null,
+      workerId: "w-1",
+      workerName: "laptop",
+      pendingAction: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    expect(
+      sync.applySnapshot({
+        revision: 5,
+        jobs: [{ ...baseJob, state: "running" }],
+        runs: [],
+        observations: [],
+        dependencies: [],
+      }),
+    ).toBe(true);
+    expect(sync.getJob(1)?.state).toBe("running");
+
+    // A delayed snapshot from revision 4 must not regress the cache back to queued.
+    expect(
+      sync.applySnapshot({
+        revision: 4,
+        jobs: [{ ...baseJob, state: "queued" }],
+        runs: [],
+        observations: [],
+        dependencies: [],
+      }),
+    ).toBe(false);
+    expect(sync.getJob(1)?.state).toBe("running");
   });
 
   it("reconnects WorkerStateSync with backoff and runs onConnect on initial connect and reconnect", async () => {

@@ -19,7 +19,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { migrateLocalDb } from "../worker/local-migration.ts";
 import { listJobsView, showJobById } from "./actions.ts";
 import { Mill } from "./index.ts";
-import { graphFor } from "./session.ts";
+import { graphFor } from "./scheduling.ts";
 import { TEST_WORKER_ID, makeMillDeps, makeRunner } from "./test-helpers.ts";
 
 let dir: string;

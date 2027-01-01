@@ -51,6 +51,7 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
 
   const shutdown = new AbortController();
   let localDb: Db | undefined;
+  let heldLocalDbLock = false;
   let config: ConfigStore | undefined;
   let mill: Mill | undefined;
   let server: Server | undefined;
@@ -69,6 +70,11 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
       }
 
       localDb?.close();
+
+      if (heldLocalDbLock) {
+        rmSync(paths.pid, { force: true });
+      }
+
       rmSync(paths.workerSocket, { force: true });
       rmSync(paths.workerPid, { force: true });
       closed.resolve();
@@ -91,7 +97,11 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
     if (options.stateClient) {
       stateClient = options.stateClient;
     } else if (config.get().activeServer === LOCAL_SERVER) {
-      await stopLegacyDaemon(paths.socket, log);
+      await stopLegacyDaemon(paths, log, { rejectStateServer: true });
+      // Share server.pid while hosting openmill.db so neither an older rolled-back daemon nor a
+      // standalone state server can open the same database concurrently.
+      acquirePidLock(paths.pid, "local state server");
+      heldLocalDbLock = true;
       localDb = openDb(paths.db);
       await migrateLocalDb(localDb, {
         workerId,

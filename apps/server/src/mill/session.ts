@@ -11,7 +11,6 @@ import {
   resolveRepoConfig,
   type Config,
   type PromptTarget,
-  type StateDependency,
   type StateJob,
   type StateRun,
 } from "@openmill/core";
@@ -58,6 +57,22 @@ export function launch(
         ctx.onSchedule();
       } else if (!run) {
         ctx.log(`claiming launch for job ${key} failed: ${String(error)}`);
+        // If claimLaunch committed on the server before the reply was lost, refresh and fail the
+        // undelivered run so the job does not sit stranded in running with no session.
+        await ctx.state.refresh().catch(() => {});
+
+        const current = ctx.state.getJob(key);
+        const latest = ctx.state.latestRun(key);
+
+        if (current?.state === "running" && latest && latest.deliveredAt === null) {
+          await fail(
+            ctx,
+            key,
+            latest,
+            `claiming launch lost its reply before starting: ${String(error)}`,
+          ).catch(() => {});
+          ctx.onSchedule();
+        }
       }
     }
   });
@@ -219,6 +234,19 @@ export async function attachSession(
     await ctx.state.patchJob(job.key, { threadId, sessionLabel: sessionLabel ?? null });
   }
 
+  if (current.state === "cancelled") {
+    await ctx.runners[job.runner]
+      ?.close?.(threadId)
+      .catch((error: unknown) =>
+        ctx.log(
+          `closing cancelled launch session ${threadId} of ${job.id} failed: ${String(error)}`,
+        ),
+      );
+    await ctx.state.patchJob(job.key, { pendingAction: null }).catch(() => {});
+
+    return false;
+  }
+
   if (current.state !== "running") {
     return false;
   }
@@ -363,23 +391,4 @@ async function branchBase(
   const branch = await fetchDefaultBranch(job.repoPath);
 
   return { baseBranch: `origin/${branch}`, prBaseBranch: branch };
-}
-
-export function graphFor(
-  repoJobs: readonly Pick<StateJob, "key" | "id">[],
-  edges: readonly StateDependency[],
-): Map<string, string[]> {
-  const byKey = new Map(repoJobs.map((job) => [job.key, job]));
-  const graph = new Map<string, string[]>(repoJobs.map((job) => [job.id, []]));
-
-  for (const [jobKey, dependsOnKey] of edges) {
-    const job = byKey.get(jobKey);
-    const dep = byKey.get(dependsOnKey);
-
-    if (job && dep) {
-      graph.get(job.id)?.push(dep.id);
-    }
-  }
-
-  return graph;
 }

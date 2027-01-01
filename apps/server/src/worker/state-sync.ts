@@ -46,6 +46,7 @@ export class WorkerStateSync {
 
   private connected = false;
   private closed = false;
+  private revision = 0;
   private generation = 0;
   private streamAbort: AbortController | undefined;
   private loop: Promise<void> | undefined;
@@ -160,7 +161,15 @@ export class WorkerStateSync {
     return this.deps;
   }
 
-  applySnapshot(snapshot: WorkerStateSnapshot): void {
+  applySnapshot(snapshot: WorkerStateSnapshot): boolean {
+    if (snapshot.revision !== undefined && snapshot.revision < this.revision) {
+      return false;
+    }
+
+    if (snapshot.revision !== undefined) {
+      this.revision = snapshot.revision;
+    }
+
     this.jobsByKey = new Map(snapshot.jobs.map((job) => [job.key, job]));
     this.obsByJobKey = new Map(snapshot.observations.map((obs) => [obs.jobKey, obs]));
     this.deps = snapshot.dependencies;
@@ -185,6 +194,8 @@ export class WorkerStateSync {
 
     this.runsByJobKey = byJob;
     this.runsById = byId;
+
+    return true;
   }
 
   async refresh(): Promise<WorkerStateSnapshot> {
@@ -198,6 +209,7 @@ export class WorkerStateSync {
   async claimLaunch(jobKey: number): Promise<ClaimLaunchResult> {
     const result = await this.client().worker.claimLaunch(jobKey, this.workerId);
 
+    this.advanceRevision(result.revision);
     this.jobsByKey.set(result.job.key, result.job);
     this.upsertRun(result.run);
 
@@ -205,11 +217,12 @@ export class WorkerStateSync {
   }
 
   async patchJob(jobKey: number, patch: Omit<StatePatchJobRequest, "workerId">): Promise<StateJob> {
-    const { job } = await this.client().worker.patchJob(jobKey, {
+    const { job, revision } = await this.client().worker.patchJob(jobKey, {
       ...patch,
       workerId: this.workerId,
     });
 
+    this.advanceRevision(revision);
     this.jobsByKey.set(job.key, job);
 
     if (patch.parentMoved || patch.parentMerged || patch.state === "merged") {
@@ -223,19 +236,22 @@ export class WorkerStateSync {
     jobKey: number,
     input: Omit<StateCreateRunRequest, "workerId">,
   ): Promise<StateRun> {
-    const { run } = await this.client().worker.createRun(jobKey, {
+    const { job, run, revision } = await this.client().worker.createRun(jobKey, {
       ...input,
       workerId: this.workerId,
     });
 
+    this.advanceRevision(revision);
+    this.jobsByKey.set(job.key, job);
     this.upsertRun(run);
 
     return run;
   }
 
   async patchRun(runId: number, patch: StatePatchRunRequest): Promise<StateRun> {
-    const { run } = await this.client().worker.patchRun(runId, patch);
+    const { run, revision } = await this.client().worker.patchRun(runId, patch);
 
+    this.advanceRevision(revision);
     this.upsertRun(run);
 
     return run;
@@ -251,6 +267,7 @@ export class WorkerStateSync {
         workerId: this.workerId,
       });
 
+      this.advanceRevision(result.revision);
       this.jobsByKey.set(result.job.key, result.job);
       this.obsByJobKey.set(result.observation.jobKey, result.observation);
 
@@ -290,6 +307,7 @@ export class WorkerStateSync {
         mergeable: patch.mergeable !== undefined ? patch.mergeable : stored.mergeable,
       });
 
+      this.advanceRevision(result.revision);
       this.jobsByKey.set(result.job.key, result.job);
       this.obsByJobKey.set(result.observation.jobKey, result.observation);
     });
@@ -298,6 +316,7 @@ export class WorkerStateSync {
   async deleteJob(jobKey: number): Promise<DeleteJobResult> {
     const result = await this.client().worker.deleteJob(jobKey, this.workerId);
 
+    this.advanceRevision(result.revision);
     this.jobsByKey.delete(jobKey);
     this.obsByJobKey.delete(jobKey);
 
@@ -309,6 +328,12 @@ export class WorkerStateSync {
     this.deps = this.deps.filter(([job, dep]) => job !== jobKey && dep !== jobKey);
 
     return result;
+  }
+
+  private advanceRevision(revision: number | undefined): void {
+    if (revision !== undefined && revision > this.revision) {
+      this.revision = revision;
+    }
   }
 
   private withObservationLock<T>(jobKey: number, task: () => Promise<T>): Promise<T> {
@@ -377,9 +402,10 @@ export class WorkerStateSync {
                 return;
               }
 
-              this.applySnapshot(event.data);
-
               if (event.event === "snapshot" && !connectedThisAttempt) {
+                // Reset revision on a new stream so a restarted state server's counter starts fresh.
+                this.revision = 0;
+                this.applySnapshot(event.data);
                 connectedThisAttempt = true;
                 this.connected = true;
                 backoff = this.minBackoffMs;
@@ -404,7 +430,7 @@ export class WorkerStateSync {
                   });
 
                 this.connectWork = notify;
-              } else {
+              } else if (this.applySnapshot(event.data)) {
                 this.onUpdate();
               }
             },

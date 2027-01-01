@@ -1,9 +1,7 @@
 import { iconPath } from "@openmill/assets";
 import {
   FINISHED_STATES,
-  jobsToStart,
-  prioritize,
-  resolveRepoConfig,
+  SESSION_STATES,
   type AddBatchRequest,
   type AddBatchResult,
   type AddRequest,
@@ -18,13 +16,13 @@ import {
   type JobList,
   type JobListQuery,
   type JobSelector,
+  type JobState,
   type NeedsInputRequest,
   type NeedsInputResult,
   type Paths,
   type PruneRequest,
   type PruneResult,
   type RequeueResult,
-  type SchedulableJob,
   type StateJob,
   type StateJobListQuery,
   type WorkerStatus,
@@ -62,10 +60,11 @@ import { createFollowupRunner, type FollowupRunner } from "./followups.ts";
 import { requestInput } from "./input-request.ts";
 import { createLaunchTracker } from "./launches.ts";
 import { fail } from "./lifecycle.ts";
-import { applyMergeable, applyPrEvents } from "./pr-events.ts";
+import { applyMergeable, applyPrEvents, cleanUpMerged } from "./pr-events.ts";
 import { savePrTitle } from "./pr-title.ts";
 import { recoverLaunch } from "./recover.ts";
-import { graphFor, launch } from "./session.ts";
+import { jobsToLaunch } from "./scheduling.ts";
+import { launch } from "./session.ts";
 import { applyGoneSession, applySession } from "./session-state.ts";
 import { recheckAt } from "./turns.ts";
 
@@ -94,6 +93,7 @@ export class Mill {
   private readonly sessions: SessionWatcher;
   private readonly handOffCheckedAt = new Map<number, number>();
   private readonly backfills = new Set<Promise<void>>();
+  private readonly knownOwnedStates = new Map<number, JobState>();
   private handOffTimer: NodeJS.Timeout | undefined;
   private handOffCheck: Promise<void> | undefined;
   private closed = false;
@@ -281,8 +281,38 @@ export class Mill {
       return;
     }
 
+    this.cleanUpNewlyMerged();
     this.pendingActions.processPending();
     this.schedule();
+  }
+
+  private cleanUpNewlyMerged(): void {
+    const owned = this.state.ownedJobs();
+    const currentKeys = new Set<number>();
+
+    for (const job of owned) {
+      currentKeys.add(job.key);
+
+      const previous = this.knownOwnedStates.get(job.key);
+
+      this.knownOwnedStates.set(job.key, job.state);
+
+      // If a sibling worker observed our PR merge, clean up the local worktree once.
+      if (previous !== undefined && previous !== "merged" && job.state === "merged") {
+        const headSha = this.state.getObservation(job.key)?.headSha;
+        const live = SESSION_STATES.includes(previous);
+
+        void cleanUpMerged(this.ctx, job, live, headSha).catch((error: unknown) =>
+          this.ctx.log(`cleaning up sibling-merged job ${job.id} failed: ${String(error)}`),
+        );
+      }
+    }
+
+    for (const key of this.knownOwnedStates.keys()) {
+      if (!currentKeys.has(key)) {
+        this.knownOwnedStates.delete(key);
+      }
+    }
   }
 
   private advanceJobs(): void {
@@ -291,64 +321,14 @@ export class Mill {
     }
 
     const config = this.config.get();
-    const allJobs = this.state.jobs();
-    const ownedJobs = this.state.ownedJobs();
 
-    const allByRepo = Map.groupBy(allJobs, (job) => job.repoId);
-    const ownedByRepo = Map.groupBy(ownedJobs, (job) => job.repoId);
-    const edges = this.state.dependencies();
-    const isBusy = (job: StateJob) =>
-      job.state === "running" || this.ctx.launches.isLaunching(job.key);
-    const eligible: StateJob[] = [];
-
-    for (const [repoId, repoOwned] of ownedByRepo) {
-      const repoAll = allByRepo.get(repoId) ?? repoOwned;
-      const graph = graphFor(repoAll, edges);
-      const byId = new Map(repoAll.map((job) => [job.id, job]));
-      const states = new Map<string, SchedulableJob>(
-        repoAll.map((job) => [
-          job.id,
-          {
-            id: job.id,
-            state: job.state,
-            blockedReason: job.blockedReason,
-            prUrl: job.prUrl,
-          },
-        ]),
-      );
-      const eligibleOwned = jobsToStart(graph, states, Number.POSITIVE_INFINITY)
-        .map((id) => byId.get(id))
-        .filter(
-          (job): job is StateJob =>
-            job !== undefined &&
-            job.workerId === this.ctx.workerId &&
-            job.pendingAction === null &&
-            !this.ctx.launches.isLaunching(job.key),
-        );
-
-      eligible.push(...eligibleOwned);
-    }
-
-    const candidates: StateJob[] = [];
-    const busy = ownedJobs.filter(isBusy);
-    const busyByPath = Map.groupBy(busy, (job) => job.repoPath);
-
-    for (const [path, jobs] of Map.groupBy(eligible, (job) => job.repoPath)) {
-      const slots =
-        resolveRepoConfig(config, path).concurrency - (busyByPath.get(path)?.length ?? 0);
-
-      candidates.push(...prioritize(jobs, slots));
-    }
-
-    const globalSlots = config.concurrency - busy.length;
-
-    for (const job of prioritize(candidates, globalSlots)) {
+    for (const job of jobsToLaunch(this.ctx, config)) {
       launch(this.ctx, job.key, config, () => this.sessions.wake());
     }
 
     this.followups.run();
     this.watcher.wake();
-    this.scheduleHandOffCheck(ownedJobs);
+    this.scheduleHandOffCheck(this.state.ownedJobs());
   }
 
   private scheduleHandOffCheck(jobs: StateJob[]): void {
@@ -412,6 +392,8 @@ export class Mill {
   }
 
   async reconcile(): Promise<void> {
+    this.cleanUpNewlyMerged();
+
     for (const job of this.state.ownedJobs()) {
       if (job.state === "running" && !this.ctx.launches.isLaunching(job.key)) {
         if (this.ctx.runners[job.runner] === undefined) {

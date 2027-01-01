@@ -286,6 +286,7 @@ export class SessionWatcher {
         this.seen.set(job.key, seen);
         await onSession(job, session).catch((error: unknown) => {
           failed = true;
+          this.seen.delete(job.key);
           log(`handling session ${job.threadId} of ${job.id} failed: ${String(error)}`);
         });
       }

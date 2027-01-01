@@ -361,7 +361,9 @@ export async function pruneJobsAction(
 
     if (outcome.deleted) {
       pruned.push({ id: job.id, repo: job.repo, state: job.state });
-    } else if (outcome.kept) {
+    }
+
+    if (outcome.kept) {
       keptWorktrees.push(outcome.kept);
     }
   }

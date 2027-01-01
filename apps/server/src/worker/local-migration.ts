@@ -1,6 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
-import { FINISHED_STATES, type JobState } from "@openmill/core";
+import { FINISHED_STATES, type JobState, type Paths } from "@openmill/core";
 import {
   backfillJobMetadata,
   findJob,
@@ -16,6 +16,11 @@ import { resolveRepoId } from "../sys/git.ts";
 const LEGACY_PROBE_TIMEOUT_MS = 2_000;
 const LEGACY_STOP_TIMEOUT_MS = 10_000;
 const LEGACY_POLL_MS = 100;
+
+export type LegacyProbe =
+  | { kind: "none" }
+  | { kind: "legacy"; pid?: number; version?: string }
+  | { kind: "state-server"; pid?: number; version?: string };
 
 function isLegacyRepoId(job: Pick<Job, "repoId" | "repoPath">): boolean {
   return job.repoId === "" || job.repoId === job.repoPath;
@@ -201,26 +206,76 @@ async function probeStatus(socketPath: string): Promise<Record<string, unknown> 
   }
 }
 
-// Pre-split daemons listened on server.sock without reporting protocolVersion. Shut one down
-// before opening openmill.db in-process so upgrades from older versions need no manual stop.
-export async function stopLegacyDaemon(
-  socketPath: string,
-  log: (message: string) => void = () => {},
-): Promise<void> {
+function readPidFile(pidPath: string): number | undefined {
+  try {
+    const pid = Number(readFileSync(pidPath, "utf8").trim());
+
+    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+export async function probeLegacyDaemon(socketPath: string): Promise<LegacyProbe> {
   if (!existsSync(socketPath)) {
-    return;
+    return { kind: "none" };
   }
 
   const status = await probeStatus(socketPath);
 
-  if (!status || typeof status.protocolVersion === "number") {
-    return;
+  if (!status) {
+    return { kind: "none" };
   }
 
-  log(`stopping legacy openmill daemon on ${socketPath} before starting local worker`);
+  const pid =
+    typeof status.pid === "number" && Number.isInteger(status.pid) ? status.pid : undefined;
+  const version = typeof status.version === "string" ? status.version : undefined;
+
+  return typeof status.protocolVersion === "number"
+    ? { kind: "state-server", pid, version }
+    : { kind: "legacy", pid, version };
+}
+
+// Pre-split daemons listened on server.sock without reporting protocolVersion and closed their
+// socket before draining in-flight work, closing SQLite, and removing server.pid. Shut one down
+// and wait for both its socket and its PID lock to clear before opening openmill.db.
+export async function stopLegacyDaemon(
+  paths: Pick<Paths, "socket" | "pid">,
+  log: (message: string) => void = () => {},
+  options: { rejectStateServer?: boolean } = {},
+): Promise<boolean> {
+  const probe = await probeLegacyDaemon(paths.socket);
+
+  if (probe.kind === "state-server") {
+    if (options.rejectStateServer) {
+      throw new Error(
+        `an openmill state server is already running on ${paths.socket}; stop it before starting the local worker`,
+      );
+    }
+
+    return false;
+  }
+
+  if (probe.kind === "none") {
+    return false;
+  }
+
+  const pid = probe.pid ?? readPidFile(paths.pid);
+
+  log(`stopping legacy openmill daemon on ${paths.socket} before starting local worker`);
 
   try {
-    await socketFetch(socketPath)("http://openmill/shutdown", {
+    await socketFetch(paths.socket)("http://openmill/shutdown", {
       method: "POST",
       signal: AbortSignal.timeout(LEGACY_PROBE_TIMEOUT_MS),
     });
@@ -231,12 +286,18 @@ export async function stopLegacyDaemon(
   const deadline = Date.now() + LEGACY_STOP_TIMEOUT_MS;
 
   while (Date.now() < deadline) {
-    if ((await probeStatus(socketPath)) === undefined) {
-      return;
+    const socketUp = (await probeStatus(paths.socket)) !== undefined;
+    const pidFileHeld = readPidFile(paths.pid);
+    const lockHeld = pidFileHeld !== undefined && isPidAlive(pidFileHeld);
+    // In tests an in-process stub may report process.pid without holding paths.pid.
+    const processAlive = pid !== undefined && pid !== process.pid && isPidAlive(pid);
+
+    if (!socketUp && !lockHeld && !processAlive) {
+      return true;
     }
 
     await sleep(LEGACY_POLL_MS);
   }
 
-  throw new Error(`legacy openmill daemon on ${socketPath} did not stop in time`);
+  throw new Error(`legacy openmill daemon on ${paths.socket} did not stop in time`);
 }

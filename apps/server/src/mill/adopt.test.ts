@@ -29,7 +29,8 @@ import { adoptJob } from "./adopt.ts";
 import type { MillDeps } from "./context.ts";
 import { createFollowupRunner } from "./followups.ts";
 import { adoptPr, applyPrEvents } from "./pr-events.ts";
-import { graphFor, launch } from "./session.ts";
+import { graphFor } from "./scheduling.ts";
+import { launch } from "./session.ts";
 import { TEST_WORKER_ID, makeMillDeps, makeRunner } from "./test-helpers.ts";
 import { applySession } from "./session-state.ts";
 

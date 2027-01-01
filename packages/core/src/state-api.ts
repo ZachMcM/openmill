@@ -160,6 +160,7 @@ export interface StateObservation {
 export type StateDependency = [jobKey: number, dependsOnKey: number];
 
 export interface WorkerStateSnapshot {
+  revision?: number;
   jobs: StateJob[];
   runs: StateRun[];
   observations: StateObservation[];
@@ -331,6 +332,7 @@ export const claimLaunchRequestSchema = z.object({
 export type ClaimLaunchRequest = z.infer<typeof claimLaunchRequestSchema>;
 
 export interface ClaimLaunchResult {
+  revision?: number;
   job: StateJob;
   run: StateRun;
   stackParent: StateJob | null;
@@ -377,6 +379,7 @@ export type StatePatchJobRequest = z.infer<typeof statePatchJobSchema>;
 
 export const stateCreateRunSchema = z.object({
   workerId: z.string().min(1),
+  setState: z.literal("running").optional(),
   agent: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
   effort: z.string().nullable().optional(),
@@ -425,4 +428,5 @@ export type StateSaveObservationRequest = z.infer<typeof stateSaveObservationSch
 export interface DeleteJobResult {
   deleted: true;
   key: number;
+  revision?: number;
 }

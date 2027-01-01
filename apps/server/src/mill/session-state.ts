@@ -4,8 +4,9 @@ import {
   type StatePatchRunRequest,
   type StateRun,
 } from "@openmill/core";
+import { ApiClientError } from "../http/transport.ts";
 import type { SessionState } from "../runner/types.ts";
-import { branchState, isAncestor } from "../sys/git.ts";
+import { branchState } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
 import {
   adoptBranchPr,
@@ -14,7 +15,7 @@ import {
   waitForInput,
   type RefreshPr,
 } from "./finish-run.ts";
-import { agentRebasedOnto, completeFollowup } from "./followups.ts";
+import { completeFollowup, wasDiscarded } from "./restack.ts";
 import { dropStaleQuestion } from "./input-request.ts";
 import {
   answeredFields,
@@ -99,19 +100,22 @@ export async function applyGoneSession(
   const run = ctx.state.latestRun(key);
 
   // The agent asked a question, and its session closed before openmill saw the turn.
-  if (
-    job.pendingInputReason !== null &&
-    !awaitsAnswer(job) &&
-    (await transition(ctx, key, {
-      from: ["needs_input", "awaiting_push", "done", "failed"],
-      to: "running",
-    }))
-  ) {
-    const asking = job.state === "failed" ? await resumeFailedRun(ctx, job, run) : run;
+  if (job.pendingInputReason !== null && !awaitsAnswer(job)) {
+    const moved =
+      job.state === "failed"
+        ? await resumeFailedRun(ctx, job, run)
+        : (await transition(ctx, key, {
+              from: ["needs_input", "awaiting_push", "done"],
+              to: "running",
+            }))
+          ? run
+          : "not_moved";
 
-    await finishRun(ctx, { ...job, state: "running" }, asking, "gone", refreshPr);
+    if (moved !== "not_moved") {
+      await finishRun(ctx, { ...job, state: "running" }, moved, "gone", refreshPr);
 
-    return;
+      return;
+    }
   }
 
   switch (job.state) {
@@ -225,26 +229,6 @@ async function onAwaitingPush(
   await onRunning(ctx, { ...job, state: "running" }, updated, session, refreshPr);
 }
 
-// A clean branch with nothing left to push can also mean the user threw the run's commits away.
-async function wasDiscarded(job: StateJob, run: StateRun): Promise<boolean> {
-  if (!run.startSha) {
-    return false;
-  }
-
-  if (await isAncestor(job.worktreePath, "HEAD", run.startSha)) {
-    return true;
-  }
-
-  // The remote can move during the run, so a reset can also land on a commit past startSha.
-  const restack = run.restack ?? job.restack;
-
-  return (
-    run.kind === "restack" &&
-    restack !== null &&
-    (await agentRebasedOnto(job, restack, run.startSha)) === undefined
-  );
-}
-
 async function completeIfPushed(
   ctx: MillDeps,
   job: StateJob,
@@ -307,30 +291,49 @@ async function completeIfPushed(
   await completeFollowup(ctx, job.key, updated);
 }
 
-// A failed run is over, so its work goes on in a new one. A feature run whose PR is open has nothing
-// left to track, so the turn counts as an edit instead.
+// A failed run is over, so its work goes on in a new one atomically with failed -> running.
+// A feature run whose PR is open has nothing left to track, so the turn counts as an edit instead.
 async function resumeFailedRun(
   ctx: MillDeps,
   job: StateJob,
   run: StateRun | undefined,
   session?: SessionState,
-): Promise<StateRun | undefined> {
+): Promise<StateRun | undefined | "not_moved"> {
   if (job.prUrl !== null && (run === undefined || run.kind === "feature")) {
+    const moved = await transition(ctx, job.key, {
+      from: ["failed"],
+      to: "running",
+      fields: { blockedReason: null },
+    });
+
+    if (!moved) {
+      return "not_moved";
+    }
+
     return run && session ? syncRun(ctx.state, run, session) : run;
   }
 
-  return ctx.state.createRun(job.key, {
-    agent: run?.agent ?? job.agent ?? null,
-    model: run?.model ?? job.model ?? null,
-    effort: run?.effort ?? job.effort ?? null,
-    kind: run?.kind ?? "feature",
-    trigger: run?.trigger ?? null,
-    gate: run?.gate ?? null,
-    startSha: run?.startSha ?? null,
-    restack: run?.restack ?? null,
-    threadId: job.threadId,
-    ...(session ? statusFields(session) : {}),
-  });
+  try {
+    return await ctx.state.createRun(job.key, {
+      setState: "running",
+      agent: run?.agent ?? job.agent ?? null,
+      model: run?.model ?? job.model ?? null,
+      effort: run?.effort ?? job.effort ?? null,
+      kind: run?.kind ?? "feature",
+      trigger: run?.trigger ?? null,
+      gate: run?.gate ?? null,
+      startSha: run?.startSha ?? null,
+      restack: run?.restack ?? null,
+      threadId: job.threadId,
+      ...(session ? statusFields(session) : {}),
+    });
+  } catch (error) {
+    if (error instanceof ApiClientError && (error.status === 404 || error.status === 409)) {
+      return "not_moved";
+    }
+
+    throw error;
+  }
 }
 
 async function onFailed(
@@ -348,17 +351,11 @@ async function onFailed(
     return;
   }
 
-  if (
-    !(await transition(ctx, job.key, {
-      from: ["failed"],
-      to: "running",
-      fields: { blockedReason: null },
-    }))
-  ) {
+  const resumed = await resumeFailedRun(ctx, job, run, session);
+
+  if (resumed === "not_moved") {
     return;
   }
-
-  const resumed = await resumeFailedRun(ctx, job, run, session);
 
   if (!hasOpenWork(session)) {
     await finishRun(ctx, { ...job, state: "running" }, resumed, session, refreshPr);

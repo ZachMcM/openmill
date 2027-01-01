@@ -62,7 +62,9 @@ export async function applyPrEvents(
     }
 
     if (transitioned && next !== "done") {
-      void prEnded(ctx, before, next, observation.headSha, hadOpenRun);
+      void prEnded(ctx, before, next, observation.headSha, hadOpenRun).catch((error: unknown) =>
+        ctx.log(`finishing ended PR for ${before.id} failed: ${String(error)}`),
+      );
     }
   }
 
@@ -234,7 +236,7 @@ export async function markDependents(
   });
 }
 
-async function cleanUpMerged(
+export async function cleanUpMerged(
   ctx: MillDeps,
   job: StateJob,
   live: boolean,

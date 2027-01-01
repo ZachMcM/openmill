@@ -229,6 +229,26 @@ export async function agentRebasedOnto(
   return rebased ? restack.cut : undefined;
 }
 
+// A clean branch with nothing left to push can also mean the user threw the run's commits away.
+export async function wasDiscarded(job: StateJob, run: StateRun): Promise<boolean> {
+  if (!run.startSha) {
+    return false;
+  }
+
+  if (await isAncestor(job.worktreePath, "HEAD", run.startSha)) {
+    return true;
+  }
+
+  // The remote can move during the run, so a reset can also land on a commit past startSha.
+  const restack = run.restack ?? job.restack;
+
+  return (
+    run.kind === "restack" &&
+    restack !== null &&
+    (await agentRebasedOnto(job, restack, run.startSha)) === undefined
+  );
+}
+
 interface LandedRestack {
   before: string;
   after: string;

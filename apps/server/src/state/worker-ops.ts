@@ -281,7 +281,11 @@ export function patchWorkerJob(db: Db, jobKey: number, patch: StatePatchJobReque
   });
 }
 
-export function createWorkerRun(db: Db, jobKey: number, input: StateCreateRunRequest): StateRun {
+export function createWorkerRun(
+  db: Db,
+  jobKey: number,
+  input: StateCreateRunRequest,
+): { job: StateJob; run: StateRun } {
   return db.transaction((tx) => {
     const job = getJob(tx, jobKey);
 
@@ -291,6 +295,22 @@ export function createWorkerRun(db: Db, jobKey: number, input: StateCreateRunReq
 
     if (job.workerId !== input.workerId) {
       throw new StateApiError(409, `job ${job.id} belongs to another worker`);
+    }
+
+    if (input.setState !== undefined && job.state !== input.setState) {
+      if (!canTransition(job.state as JobState, input.setState)) {
+        throw new StateApiError(
+          409,
+          `cannot move ${job.id} from ${job.state} to ${input.setState}`,
+        );
+      }
+
+      updateJob(tx, jobKey, {
+        state: input.setState,
+        blockedReason: null,
+        waitReason: null,
+        pendingAction: null,
+      });
     }
 
     const run = insertRun(tx, {
@@ -312,7 +332,11 @@ export function createWorkerRun(db: Db, jobKey: number, input: StateCreateRunReq
         : {}),
     });
 
-    return serializeRun(run);
+    if (input.setState !== undefined) {
+      recomputeRepoWaiting(tx, job.repoId);
+    }
+
+    return { job: serializeJob(getJob(tx, jobKey) as Job), run: serializeRun(run) };
   });
 }
 

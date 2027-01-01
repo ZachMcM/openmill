@@ -5,7 +5,7 @@ import * as p from "@clack/prompts";
 import { resolvePaths, type Paths } from "@openmill/core";
 import { Command } from "commander";
 import pc from "picocolors";
-import { localClient, serverStatus, stopServer } from "../lib/connect.ts";
+import { localClient, serverStatus, stopLegacyServer, stopServer } from "../lib/connect.ts";
 import { uninstallSkills } from "../lib/skill.ts";
 import { answer, handleCancel, step } from "../lib/ui.ts";
 import { isInside } from "../lib/versions.ts";
@@ -36,12 +36,17 @@ async function uninstall(options: UninstallOptions): Promise<void> {
   try {
     await step("Stopping the server", async () => {
       const client = localClient();
+      const running = Boolean(await serverStatus(client));
 
-      if (!(await serverStatus(client))) {
-        return "not running";
+      if (running) {
+        await stopServer(client);
       }
 
-      await stopServer(client);
+      const stoppedLegacy = await stopLegacyServer();
+
+      if (!running && !stoppedLegacy) {
+        return "not running";
+      }
     });
 
     for (const { path, result } of await uninstallSkills(paths)) {

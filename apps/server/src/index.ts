@@ -11,3 +11,4 @@ export {
   type StateServerOptions,
 } from "./state/daemon.ts";
 export { requireRex } from "./runner/rex/cli.ts";
+export { probeLegacyDaemon, stopLegacyDaemon, type LegacyProbe } from "./worker/local-migration.ts";

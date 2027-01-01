@@ -21,7 +21,13 @@ import { Command } from "commander";
 import pc from "picocolors";
 import pkg from "../../package.json" with { type: "json" };
 import { configValidator } from "../lib/config-prompts.ts";
-import { localClient, serverStatus, stopServer } from "../lib/connect.ts";
+import {
+  legacyDaemonStatus,
+  localClient,
+  serverStatus,
+  stopLegacyServer,
+  stopServer,
+} from "../lib/connect.ts";
 import { editInEditor } from "../lib/editor.ts";
 import { ensureMacosNotifierApp } from "../lib/macos-notifier.ts";
 import {
@@ -261,13 +267,17 @@ async function stopStaleServer(reconfigured: boolean): Promise<void> {
   await step("Checking the server", async () => {
     const client = localClient();
     const status = await serverStatus(client);
+    const legacy = await legacyDaemonStatus();
+    const stoppedLegacy = legacy.kind === "legacy" ? await stopLegacyServer() : false;
 
     if (!status) {
-      return "not running";
+      return stoppedLegacy
+        ? `stopped legacy ${legacy.kind === "legacy" ? (legacy.version ?? "daemon") : "daemon"}`
+        : "not running";
     }
 
     if (status.version === pkg.version && !reconfigured) {
-      return "up to date";
+      return stoppedLegacy ? "stopped legacy daemon" : "up to date";
     }
 
     await stopServer(client);
