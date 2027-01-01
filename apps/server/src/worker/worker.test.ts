@@ -10,16 +10,21 @@ import {
   type StateJob,
   type WorkerStateSnapshot,
 } from "@openmill/core";
+import { listRuns, openDb } from "@openmill/db";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import { startWorker } from "../daemon.ts";
 import type { GitHub } from "../github/client.ts";
 import { createClient } from "../http/client.ts";
-import { makeRunner } from "../mill/test-helpers.ts";
+import { attachSession } from "../mill/session.ts";
+import { makeMillDeps, makeRunner, makeStateSync } from "../mill/test-helpers.ts";
 import { createStateClient, type StateClient } from "../state/client.ts";
 import { startStateServer } from "../state/daemon.ts";
+import { StateStore } from "../state/store.ts";
 import { writeConfigValue } from "../sys/config-store.ts";
+import { createEventBus } from "../sys/events.ts";
 import { listenUnixSocket } from "../sys/socket-lock.ts";
+import { findLiveDaemonOwner } from "./local-migration.ts";
 import { WorkerStateSync } from "./state-sync.ts";
 
 const REMOTE_URL = "https://github.com/acme/app.git";
@@ -607,6 +612,232 @@ describe("Worker over StateClient", () => {
       }),
     ).toBe(false);
     expect(sync.getJob(1)?.state).toBe("running");
+  });
+
+  it("does not let a delayed write reply overwrite a newer snapshot, and resets revision only on new serverId", async () => {
+    const baseJob: StateJob = {
+      key: 1,
+      id: "j1",
+      repoId: REPO_ID,
+      repoPath: "/repo",
+      targetKind: "prompt",
+      targetRef: "hi",
+      interactive: false,
+      baseBranch: null,
+      prBaseBranch: null,
+      requestedBase: null,
+      branchName: "openmill/j1",
+      worktreePath: "/wt/j1",
+      runner: "rex",
+      agent: "claude",
+      model: null,
+      effort: null,
+      state: "running",
+      blockedReason: null,
+      pendingInputReason: null,
+      waitReason: null,
+      prUrl: null,
+      prTitle: null,
+      threadId: null,
+      sessionLabel: null,
+      threadLink: null,
+      agentSessionId: null,
+      rexSessionId: null,
+      nextRun: null,
+      takeover: null,
+      restack: null,
+      workerId: "w-1",
+      workerName: "laptop",
+      pendingAction: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const delayed = Promise.withResolvers<{ job: StateJob; revision: number }>();
+    const sync = new WorkerStateSync({ workerId: "w-1", workerName: () => "laptop" });
+
+    sync.attach({
+      worker: {
+        patchJob: () => delayed.promise,
+      },
+    } as unknown as StateClient);
+
+    sync.applySnapshot({
+      serverId: "srv-a",
+      revision: 1,
+      jobs: [baseJob],
+      runs: [],
+      observations: [],
+      dependencies: [],
+    });
+
+    const patchPromise = sync.patchJob(1, { threadId: "block-1" });
+
+    // Newer cancellation snapshot arrives before the older patch reply resolves.
+    expect(
+      sync.applySnapshot({
+        serverId: "srv-a",
+        revision: 3,
+        jobs: [{ ...baseJob, state: "cancelled", pendingAction: "cancel" }],
+        runs: [],
+        observations: [],
+        dependencies: [],
+      }),
+    ).toBe(true);
+
+    delayed.resolve({ job: { ...baseJob, threadId: "block-1" }, revision: 2 });
+    await patchPromise;
+
+    expect(sync.getJob(1)?.state).toBe("cancelled");
+    expect(sync.getJob(1)?.pendingAction).toBe("cancel");
+
+    // Reconnect snapshot from the same server with older revision is ignored; a new serverId resets.
+    expect(
+      sync.applySnapshot({
+        serverId: "srv-a",
+        revision: 2,
+        jobs: [baseJob],
+        runs: [],
+        observations: [],
+        dependencies: [],
+      }),
+    ).toBe(false);
+    expect(
+      sync.applySnapshot({
+        serverId: "srv-b",
+        revision: 1,
+        jobs: [baseJob],
+        runs: [],
+        observations: [],
+        dependencies: [],
+      }),
+    ).toBe(true);
+    expect(sync.getJob(1)?.state).toBe("running");
+  });
+
+  it("closes a newly launched session if cancel lands between patchRun and patchJob", async () => {
+    const db = openDb(":memory:");
+
+    try {
+      const { store, stateClient, state } = makeStateSync(db, "w-1", "laptop");
+
+      await stateClient.jobs.add({
+        repoId: REPO_ID,
+        repoPath: "/repo",
+        worktreePath: "/wt/j1",
+        target: { kind: "prompt", text: "build" },
+        id: "j1",
+        runner: "rex",
+        agent: "claude",
+        workerId: "w-1",
+        workerName: "laptop",
+      });
+      await state.refresh();
+      const jobKey = state.jobs()[0]!.key;
+      const { job, run } = await state.claimLaunch(jobKey);
+      const closed: string[] = [];
+
+      // Intercept patchJob to cancel the job on the state server right before patchJob runs.
+      const originalPatchJob = stateClient.worker.patchJob.bind(stateClient.worker);
+      let cancelledOnce = false;
+
+      stateClient.worker.patchJob = async (key, patch) => {
+        if (!cancelledOnce) {
+          cancelledOnce = true;
+          await stateClient.jobs.cancel("j1", REPO_ID);
+        }
+
+        return originalPatchJob(key, patch);
+      };
+
+      const attached = await attachSession(
+        makeMillDeps({
+          db,
+          state,
+          workerId: "w-1",
+          runners: {
+            rex: makeRunner({
+              close: async (threadId) => {
+                closed.push(threadId);
+              },
+            }),
+          },
+        }),
+        job,
+        run,
+        { threadId: "block-new", sessionLabel: "tab" },
+      );
+
+      expect(attached).toBe(false);
+      expect(closed).toEqual(["block-new"]);
+      expect(store.workerSnapshot("w-1").jobs[0]?.pendingAction).toBeNull();
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects replayed atomic resume createRun calls without creating duplicate open runs", () => {
+    const db = openDb(":memory:");
+
+    try {
+      const store = new StateStore({ db, events: createEventBus() });
+
+      store.add({
+        repoId: REPO_ID,
+        repoPath: "/repo",
+        worktreePath: "/wt/j1",
+        target: { kind: "prompt", text: "build" },
+        id: "j1",
+        runner: "rex",
+        agent: "claude",
+        workerId: "w-1",
+        workerName: "laptop",
+      });
+      const jobKey = store.workerSnapshot("w-1").jobs[0]!.key;
+      const { run } = store.claimLaunch(jobKey, "w-1");
+
+      store.patchRun(run.id, { endedAt: Date.now() });
+      store.patchJob(jobKey, {
+        workerId: "w-1",
+        state: "failed",
+        blockedReason: "boom",
+      });
+
+      const first = store.createRun(jobKey, {
+        workerId: "w-1",
+        kind: "feature",
+        agent: "claude",
+        setState: "running",
+      });
+
+      expect(first.job.state).toBe("running");
+      expect(() =>
+        store.createRun(jobKey, {
+          workerId: "w-1",
+          kind: "feature",
+          agent: "claude",
+          setState: "running",
+        }),
+      ).toThrow(/cannot move j1 from running to running/);
+      expect(listRuns(db, jobKey).filter((item) => item.endedAt === null)).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("detects live PID lock owners before destructive uninstall purge", () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "openmill-pid-owner-")));
+
+    cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+    const paths = resolvePaths(home);
+
+    expect(findLiveDaemonOwner(paths)).toBeUndefined();
+
+    writeFileSync(paths.pid, `${process.pid}\n`);
+    expect(findLiveDaemonOwner(paths)).toEqual({ label: "openmill server", pid: process.pid });
+
+    rmSync(paths.pid, { force: true });
+    writeFileSync(paths.workerPid, `${process.pid}\n`);
+    expect(findLiveDaemonOwner(paths)).toEqual({ label: "openmill worker", pid: process.pid });
   });
 
   it("reconnects WorkerStateSync with backoff and runs onConnect on initial connect and reconnect", async () => {

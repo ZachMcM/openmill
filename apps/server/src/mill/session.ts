@@ -215,6 +215,40 @@ async function startRun(
   onSessionStarted();
 }
 
+async function closeCancelledSession(
+  ctx: MillDeps,
+  job: StateJob,
+  threadId: string,
+): Promise<boolean> {
+  try {
+    await ctx.runners[job.runner]?.close?.(threadId);
+
+    return true;
+  } catch (error) {
+    ctx.log(`closing cancelled launch session ${threadId} of ${job.id} failed: ${String(error)}`);
+
+    return false;
+  }
+}
+
+async function handleCancelledAttach(
+  ctx: MillDeps,
+  job: StateJob,
+  threadId: string,
+): Promise<false> {
+  const closed = await closeCancelledSession(ctx, job, threadId);
+
+  if (closed) {
+    await ctx.state.patchJob(job.key, { pendingAction: null }).catch(() => {});
+  }
+
+  return false;
+}
+
+function isCancelling(job: StateJob | undefined): boolean {
+  return job?.state === "cancelled" || job?.pendingAction === "cancel";
+}
+
 // Saves a run's new session. Returns whether the job is still running it.
 export async function attachSession(
   ctx: MillDeps,
@@ -222,32 +256,41 @@ export async function attachSession(
   run: StateRun,
   { threadId, sessionLabel }: StartedSession,
 ): Promise<boolean> {
+  const before = ctx.state.getJob(job.key);
+
+  if (isCancelling(before)) {
+    return handleCancelledAttach(ctx, job, threadId);
+  }
+
+  if (!before || ctx.state.latestRun(job.key)?.id !== run.id) {
+    return false;
+  }
+
   await ctx.state.patchRun(run.id, { threadId });
 
-  const current = ctx.state.getJob(job.key);
+  let after: StateJob | undefined;
 
-  if (!current || ctx.state.latestRun(job.key)?.id !== run.id) {
-    return false;
+  if (before.threadId === null) {
+    try {
+      after = await ctx.state.patchJob(job.key, { threadId, sessionLabel: sessionLabel ?? null });
+    } catch (error) {
+      await ctx.state.refresh().catch(() => {});
+
+      if (isCancelling(ctx.state.getJob(job.key))) {
+        return handleCancelledAttach(ctx, job, threadId);
+      }
+
+      throw error;
+    }
   }
 
-  if (current.threadId === null) {
-    await ctx.state.patchJob(job.key, { threadId, sessionLabel: sessionLabel ?? null });
+  const latest = ctx.state.getJob(job.key);
+
+  if (isCancelling(after) || isCancelling(latest)) {
+    return handleCancelledAttach(ctx, job, threadId);
   }
 
-  if (current.state === "cancelled") {
-    await ctx.runners[job.runner]
-      ?.close?.(threadId)
-      .catch((error: unknown) =>
-        ctx.log(
-          `closing cancelled launch session ${threadId} of ${job.id} failed: ${String(error)}`,
-        ),
-      );
-    await ctx.state.patchJob(job.key, { pendingAction: null }).catch(() => {});
-
-    return false;
-  }
-
-  if (current.state !== "running") {
+  if (!latest || latest.state !== "running" || ctx.state.latestRun(job.key)?.id !== run.id) {
     return false;
   }
 

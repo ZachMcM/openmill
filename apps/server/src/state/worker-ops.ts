@@ -18,6 +18,7 @@ import {
   getObservation,
   getRun,
   insertRun,
+  latestRun,
   listDependencies,
   listJobs,
   listObservations,
@@ -297,12 +298,18 @@ export function createWorkerRun(
       throw new StateApiError(409, `job ${job.id} belongs to another worker`);
     }
 
-    if (input.setState !== undefined && job.state !== input.setState) {
-      if (!canTransition(job.state as JobState, input.setState)) {
+    if (input.setState !== undefined) {
+      if (job.state !== "failed" || !canTransition(job.state as JobState, input.setState)) {
         throw new StateApiError(
           409,
           `cannot move ${job.id} from ${job.state} to ${input.setState}`,
         );
+      }
+
+      const open = latestRun(tx, jobKey);
+
+      if (open && open.endedAt === null) {
+        throw new StateApiError(409, `job ${job.id} already has an open run`);
       }
 
       updateJob(tx, jobKey, {

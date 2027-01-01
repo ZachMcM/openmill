@@ -146,9 +146,13 @@ async function runCancel(ctx: MillDeps, job: StateJob): Promise<CancelResult> {
     : undefined;
   const session = liveSession(lookup);
   const run = ctx.state.latestRun(job.key);
-  const interrupted = lookup !== "gone" && (await interruptSession(ctx, job, run));
+  const interruptOutcome = lookup === "gone" ? "none" : await interruptSession(ctx, job, run);
+  const interrupted = interruptOutcome === "interrupted";
 
-  await clearPendingAction(ctx, job.key);
+  if (interruptOutcome !== "failed") {
+    await clearPendingAction(ctx, job.key);
+  }
+
   ctx.onSchedule();
 
   return {
@@ -243,20 +247,20 @@ async function interruptSession(
   ctx: MillDeps,
   job: StateJob,
   run: StateRun | undefined,
-): Promise<boolean> {
+): Promise<"none" | "interrupted" | "failed"> {
   const runner = ctx.runners[job.runner];
 
   if (!job.threadId || !runner?.interrupt) {
-    return false;
+    return "none";
   }
 
   try {
     await runner.interrupt({ threadId: job.threadId, agent: run?.agent ?? job.agent });
 
-    return true;
+    return "interrupted";
   } catch (error) {
     ctx.log(`interrupting ${job.id} failed: ${String(error)}`);
 
-    return false;
+    return "failed";
   }
 }

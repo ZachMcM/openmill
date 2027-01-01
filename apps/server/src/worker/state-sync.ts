@@ -46,6 +46,7 @@ export class WorkerStateSync {
 
   private connected = false;
   private closed = false;
+  private serverId: string | undefined;
   private revision = 0;
   private generation = 0;
   private streamAbort: AbortController | undefined;
@@ -162,6 +163,11 @@ export class WorkerStateSync {
   }
 
   applySnapshot(snapshot: WorkerStateSnapshot): boolean {
+    if (snapshot.serverId !== undefined && snapshot.serverId !== this.serverId) {
+      this.serverId = snapshot.serverId;
+      this.revision = 0;
+    }
+
     if (snapshot.revision !== undefined && snapshot.revision < this.revision) {
       return false;
     }
@@ -209,9 +215,10 @@ export class WorkerStateSync {
   async claimLaunch(jobKey: number): Promise<ClaimLaunchResult> {
     const result = await this.client().worker.claimLaunch(jobKey, this.workerId);
 
-    this.advanceRevision(result.revision);
-    this.jobsByKey.set(result.job.key, result.job);
-    this.upsertRun(result.run);
+    if (this.shouldApplyRevision(result.revision)) {
+      this.jobsByKey.set(result.job.key, result.job);
+      this.upsertRun(result.run);
+    }
 
     return result;
   }
@@ -222,8 +229,9 @@ export class WorkerStateSync {
       workerId: this.workerId,
     });
 
-    this.advanceRevision(revision);
-    this.jobsByKey.set(job.key, job);
+    if (this.shouldApplyRevision(revision)) {
+      this.jobsByKey.set(job.key, job);
+    }
 
     if (patch.parentMoved || patch.parentMerged || patch.state === "merged") {
       await this.refresh();
@@ -241,9 +249,10 @@ export class WorkerStateSync {
       workerId: this.workerId,
     });
 
-    this.advanceRevision(revision);
-    this.jobsByKey.set(job.key, job);
-    this.upsertRun(run);
+    if (this.shouldApplyRevision(revision)) {
+      this.jobsByKey.set(job.key, job);
+      this.upsertRun(run);
+    }
 
     return run;
   }
@@ -251,8 +260,9 @@ export class WorkerStateSync {
   async patchRun(runId: number, patch: StatePatchRunRequest): Promise<StateRun> {
     const { run, revision } = await this.client().worker.patchRun(runId, patch);
 
-    this.advanceRevision(revision);
-    this.upsertRun(run);
+    if (this.shouldApplyRevision(revision)) {
+      this.upsertRun(run);
+    }
 
     return run;
   }
@@ -267,9 +277,10 @@ export class WorkerStateSync {
         workerId: this.workerId,
       });
 
-      this.advanceRevision(result.revision);
-      this.jobsByKey.set(result.job.key, result.job);
-      this.obsByJobKey.set(result.observation.jobKey, result.observation);
+      if (this.shouldApplyRevision(result.revision)) {
+        this.jobsByKey.set(result.job.key, result.job);
+        this.obsByJobKey.set(result.observation.jobKey, result.observation);
+      }
 
       if (result.job.state === "merged") {
         await this.refresh();
@@ -307,33 +318,43 @@ export class WorkerStateSync {
         mergeable: patch.mergeable !== undefined ? patch.mergeable : stored.mergeable,
       });
 
-      this.advanceRevision(result.revision);
-      this.jobsByKey.set(result.job.key, result.job);
-      this.obsByJobKey.set(result.observation.jobKey, result.observation);
+      if (this.shouldApplyRevision(result.revision)) {
+        this.jobsByKey.set(result.job.key, result.job);
+        this.obsByJobKey.set(result.observation.jobKey, result.observation);
+      }
     });
   }
 
   async deleteJob(jobKey: number): Promise<DeleteJobResult> {
     const result = await this.client().worker.deleteJob(jobKey, this.workerId);
 
-    this.advanceRevision(result.revision);
-    this.jobsByKey.delete(jobKey);
-    this.obsByJobKey.delete(jobKey);
+    if (this.shouldApplyRevision(result.revision)) {
+      this.jobsByKey.delete(jobKey);
+      this.obsByJobKey.delete(jobKey);
 
-    for (const run of this.runsByJobKey.get(jobKey) ?? []) {
-      this.runsById.delete(run.id);
+      for (const run of this.runsByJobKey.get(jobKey) ?? []) {
+        this.runsById.delete(run.id);
+      }
+
+      this.runsByJobKey.delete(jobKey);
+      this.deps = this.deps.filter(([job, dep]) => job !== jobKey && dep !== jobKey);
     }
-
-    this.runsByJobKey.delete(jobKey);
-    this.deps = this.deps.filter(([job, dep]) => job !== jobKey && dep !== jobKey);
 
     return result;
   }
 
-  private advanceRevision(revision: number | undefined): void {
-    if (revision !== undefined && revision > this.revision) {
-      this.revision = revision;
+  private shouldApplyRevision(revision: number | undefined): boolean {
+    if (revision === undefined) {
+      return true;
     }
+
+    if (revision < this.revision) {
+      return false;
+    }
+
+    this.revision = revision;
+
+    return true;
   }
 
   private withObservationLock<T>(jobKey: number, task: () => Promise<T>): Promise<T> {
@@ -403,8 +424,10 @@ export class WorkerStateSync {
               }
 
               if (event.event === "snapshot" && !connectedThisAttempt) {
-                // Reset revision on a new stream so a restarted state server's counter starts fresh.
-                this.revision = 0;
+                if (event.data.serverId === undefined) {
+                  this.revision = 0;
+                }
+
                 this.applySnapshot(event.data);
                 connectedThisAttempt = true;
                 this.connected = true;

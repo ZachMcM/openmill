@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   PROTOCOL_VERSION,
   filterJobs,
@@ -67,6 +68,7 @@ export class StateStore {
   readonly presence: WorkerPresenceTracker;
   private readonly db: Db;
   private readonly events: EventBus;
+  private readonly serverId = randomUUID();
   private revision = 0;
 
   constructor({ db, events, presence = new WorkerPresenceTracker() }: StateStoreOptions) {
@@ -284,6 +286,7 @@ export class StateStore {
 
   workerSnapshot(workerId: string): WorkerStateSnapshot {
     return {
+      serverId: this.serverId,
       revision: this.revision,
       ...buildWorkerSnapshot(this.db, workerId),
     };

@@ -226,6 +226,23 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
+export function findLiveDaemonOwner(
+  paths: Pick<Paths, "pid" | "workerPid">,
+): { label: string; pid: number } | undefined {
+  for (const [label, pidPath] of [
+    ["openmill worker", paths.workerPid],
+    ["openmill server", paths.pid],
+  ] as const) {
+    const pid = readPidFile(pidPath);
+
+    if (pid !== undefined && isPidAlive(pid)) {
+      return { label, pid };
+    }
+  }
+
+  return undefined;
+}
+
 export async function probeLegacyDaemon(socketPath: string): Promise<LegacyProbe> {
   if (!existsSync(socketPath)) {
     return { kind: "none" };

@@ -160,6 +160,7 @@ export interface StateObservation {
 export type StateDependency = [jobKey: number, dependsOnKey: number];
 
 export interface WorkerStateSnapshot {
+  serverId?: string;
   revision?: number;
   jobs: StateJob[];
   runs: StateRun[];
