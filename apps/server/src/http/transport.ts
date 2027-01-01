@@ -1,6 +1,8 @@
 import { request } from "node:http";
 import { createSseParser, type SseMessage } from "./sse.ts";
 
+const STATUS_PROBE_TIMEOUT_MS = 2_000;
+
 export class ApiClientError extends Error {
   readonly status: number;
 
@@ -32,6 +34,12 @@ export function errorMessage(body: string): string {
   } catch {
     return "request failed";
   }
+}
+
+export function isConnectionError(error: unknown): boolean {
+  const { code, syscall } = error as NodeJS.ErrnoException;
+
+  return syscall === "connect" || code === "ECONNRESET" || code === "EPIPE";
 }
 
 export function socketFetch(socketPath: string): typeof fetch {
@@ -75,6 +83,28 @@ export function socketFetch(socketPath: string): typeof fetch {
       outgoing.end(payload);
     });
   };
+}
+
+export async function probeStatus(
+  socketPath: string,
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    const response = await socketFetch(socketPath)("http://openmill/status", {
+      signal: AbortSignal.timeout(STATUS_PROBE_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+      return undefined;
+    }
+
+    const body: unknown = await response.json();
+
+    return typeof body === "object" && body !== null
+      ? (body as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface SseStreamOptions {

@@ -1,5 +1,7 @@
 import type { AgentName } from "./config.ts";
 
+export const MIN_NODE_MAJOR = 24;
+
 // The oldest releases that report their status to the terminal in a way Rex jobs can rely on. Earlier
 // Pi versions don't report their trust prompt, and earlier Antigravity versions send the job's prompt
 // before the user trusts the folder.
@@ -88,6 +90,10 @@ export function isNewerVersion(candidate: string, current: string): boolean {
   }
 
   return compareParsed(parsedCandidate, parsedCurrent) > 0;
+}
+
+export function meetsNodeVersion(version: string): boolean {
+  return Number(version.replace(/^v/, "").split(".")[0]) >= MIN_NODE_MAJOR;
 }
 
 export function supportedAgentVersion(agent: AgentName, output: string): string {

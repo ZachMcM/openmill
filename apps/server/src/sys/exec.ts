@@ -2,20 +2,22 @@ import { execFile } from "node:child_process";
 
 export interface ExecOptions {
   env?: NodeJS.ProcessEnv;
-  input?: string;
+  input?: string | Buffer;
+  signal?: AbortSignal;
+  timeoutMs?: number;
 }
 
 export function exec(
   command: string,
   args: string[],
   cwd: string,
-  { env, input }: ExecOptions = {},
+  { env, input, signal, timeoutMs }: ExecOptions = {},
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       command,
       args,
-      { cwd, env, maxBuffer: 16 * 1024 * 1024 },
+      { cwd, env, signal, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error) {
           const detail = stderr.trim() || stdout.trim() || error.message;
@@ -24,6 +26,7 @@ export function exec(
             Object.assign(new Error(`${command} ${args.join(" ")} failed: ${detail}`), {
               detail,
               code: error.code,
+              killed: error.killed,
             }),
           );
         } else {

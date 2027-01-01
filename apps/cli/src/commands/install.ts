@@ -4,7 +4,9 @@ import { iconPath } from "@openmill/assets";
 import {
   AGENTS,
   DEFAULT_PROMPTS,
+  MIN_NODE_MAJOR,
   PROMPT_KINDS,
+  meetsNodeVersion,
   resolvePaths,
   type Config,
   type Paths,
@@ -43,7 +45,6 @@ import { settingsProblem } from "../lib/settings.ts";
 import { installSkill, refreshCopiedSkills, selectSkillDirs } from "../lib/skill.ts";
 import { hasCommand, run } from "../lib/system.ts";
 import { answer, handleCancel, step } from "../lib/ui.ts";
-import { meetsNodeVersion, MIN_NODE_MAJOR } from "../lib/versions.ts";
 
 interface InstallOptions {
   yes: boolean;

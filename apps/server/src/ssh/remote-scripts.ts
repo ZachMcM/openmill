@@ -1,0 +1,193 @@
+import { MIN_NODE_MAJOR } from "@openmill/core";
+
+// These run on the remote host, where nothing is installed but sh and Node. Each prints one JSON
+// line with this prefix, because login scripts can print around it.
+const RESULT_PREFIX = "openmill-remote:";
+
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+export function parseResult<T>(output: string): T | undefined {
+  const line = output.split("\n").findLast((text) => text.startsWith(RESULT_PREFIX));
+
+  return line === undefined ? undefined : (JSON.parse(line.slice(RESULT_PREFIX.length)) as T);
+}
+
+const PRELUDE = `
+const fs = require("node:fs");
+const http = require("node:http");
+const path = require("node:path");
+const { spawn, spawnSync } = require("node:child_process");
+const [, home, ...args] = process.argv;
+const bundle = path.join(home, "bin", "openmill.mjs");
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const finish = (result) => {
+  fs.writeSync(1, "${RESULT_PREFIX}" + JSON.stringify(result) + String.fromCharCode(10));
+  process.exit(0);
+};
+const bundleVersion = (file) => {
+  if (!fs.existsSync(file)) return null;
+  const run = spawnSync(process.execPath, [file, "--version"], { encoding: "utf8", timeout: 15000 });
+  return run.status === 0 ? run.stdout.trim() : null;
+};
+const request = (method, route) =>
+  new Promise((resolve) => {
+    const req = http.request(
+      { socketPath: path.join(home, "server.sock"), method, path: route, timeout: 2000 },
+      (res) => {
+        let body = "";
+        res.on("data", (chunk) => (body += chunk));
+        res.on("error", () => resolve(null));
+        res.on("end", () => {
+          try {
+            resolve(res.statusCode === 200 ? JSON.parse(body) : null);
+          } catch {
+            resolve(null);
+          }
+        });
+      },
+    );
+    req.on("timeout", () => req.destroy(new Error("timeout")));
+    req.on("error", () => resolve(null));
+    req.end();
+  });
+const runningServer = async () => {
+  const status = await request("GET", "/status");
+  return status && { version: status.version, protocolVersion: status.protocolVersion ?? null };
+};
+const lockOwner = () => {
+  try {
+    const pid = Number(fs.readFileSync(path.join(home, "server.pid"), "utf8").trim());
+    if (!Number.isInteger(pid) || pid <= 0) return null;
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if (error.code !== "EPERM") return null;
+    }
+    return pid;
+  } catch {
+    return null;
+  }
+};
+`;
+
+function nodeProgram(body: string): string {
+  return `${PRELUDE}(async () => {${body}})();`;
+}
+
+const PROBE = nodeProgram(`
+  finish({
+    home,
+    node: process.execPath,
+    installedVersion: bundleVersion(bundle),
+    running: await runningServer(),
+  });
+`);
+
+// Another machine can install between our probe and this rename, so the version is checked again.
+const INSTALL = nodeProgram(`
+  const [upload, expected, clientVersion] = args;
+  const uploaded = bundleVersion(upload);
+  if (uploaded !== clientVersion || (bundleVersion(bundle) ?? "") !== expected) {
+    fs.rmSync(upload, { force: true });
+    finish({ uploaded });
+  }
+  fs.chmodSync(upload, 0o700);
+  fs.renameSync(upload, bundle);
+  finish({ uploaded });
+`);
+
+// Only stops the version we decided to replace, in case another machine already upgraded it.
+const STOP = nodeProgram(`
+  const [expected] = args;
+  if ((await runningServer())?.version === expected) {
+    await request("POST", "/shutdown");
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      const running = await runningServer();
+      if (running ? running.version !== expected : lockOwner() === null) finish({ stopped: true });
+      await sleep(100);
+    }
+    finish({ stopped: false });
+  }
+  finish({ stopped: true });
+`);
+
+const START = nodeProgram(`
+  const logPath = path.join(home, "server.log");
+  const log = fs.openSync(logPath, "a", 0o600);
+  const logStart = fs.fstatSync(log).size;
+  let exited = false;
+  const child = spawn(process.execPath, [bundle, "server", "run"], {
+    cwd: home,
+    detached: true,
+    stdio: ["ignore", log, log],
+    env: { ...process.env, OPENMILL_HOME: home },
+  });
+  let deadline = Date.now() + 10000;
+  // When our server lost a race for the lock, give the winner a moment to become ready.
+  const onExit = () => {
+    exited = true;
+    deadline = Math.min(deadline, Date.now() + 3000);
+  };
+  child.on("error", onExit);
+  child.on("exit", onExit);
+  child.unref();
+  while (Date.now() < deadline && !(exited && lockOwner() === null)) {
+    if (await runningServer()) finish({ started: true });
+    await sleep(100);
+  }
+  finish({
+    started: false,
+    lockOwner: exited ? lockOwner() : null,
+    log: fs.readFileSync(logPath).subarray(logStart).toString("utf8").trim().split("\\n").slice(-20).join("\\n"),
+  });
+`);
+
+// A non-interactive SSH shell often lacks the PATH that Homebrew or nvm set up, so look further
+// before reporting that Node is missing.
+export function probeScript(remoteHome?: string): string {
+  return `home=${remoteHome === undefined ? '"$HOME/.openmill"' : shellQuote(remoteHome)}
+found=
+use_node() {
+  [ -n "$1" ] || return 1
+  version=$("$1" -v </dev/null 2>/dev/null) || return 1
+  found=\${found:-$version}
+  major=\${version#v}
+  [ "\${major%%.*}" -ge ${MIN_NODE_MAJOR} ] 2>/dev/null || return 1
+  node=$1
+}
+login_node() {
+  "\${SHELL:-/bin/sh}" -lic "command -v node" </dev/null 2>/dev/null | tail -n 1
+}
+if use_node "$(command -v node)" ||
+  use_node /opt/homebrew/bin/node ||
+  use_node /usr/local/bin/node ||
+  use_node "$(login_node)"; then
+  exec "$node" -e ${shellQuote(PROBE)} -- "$home" </dev/null
+fi
+printf '${RESULT_PREFIX}{"node":null,"found":"%s"}\\n' "$found"
+`;
+}
+
+const PROGRAMS = { install: INSTALL, stop: STOP, start: START };
+
+export function programScript(
+  program: keyof typeof PROGRAMS,
+  { node, home, args = [] }: { node: string; home: string; args?: string[] },
+): string {
+  const words = [node, "-e", PROGRAMS[program], "--", home, ...args].map(shellQuote);
+
+  return `exec ${words.join(" ")} </dev/null\n`;
+}
+
+// Takes the bundle on stdin, so the script has to be an argument. The remote login shell can be
+// fish, whose quoting differs once quotes are nested, so paths are passed as their own words. Uploads
+// that a dropped connection left behind are removed first.
+export function uploadCommand(path: string): string {
+  const script =
+    'umask 077; dir=$(dirname "$1"); mkdir -p "$dir" && find "$dir" -name "openmill.*.tmp.mjs" -mmin +60 -exec rm -f {} + && cat > "$1"';
+
+  return ["sh", "-c", script, "sh", path].map(shellQuote).join(" ");
+}
