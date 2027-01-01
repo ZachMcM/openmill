@@ -9,7 +9,6 @@ export interface CreateStateServerOptions {
   version: string;
   shutdown: AbortSignal;
   onShutdown: () => void;
-  // For a worker that hosts its own server, whose database may predate workers and repo IDs.
   migration?: LocalMigration;
   log?: (message: string) => void;
 }

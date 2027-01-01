@@ -5,8 +5,8 @@ running on your desktop.
 
 Each machine has a **worker**, a background process that runs the jobs you queue there. Each worker
 uses one **server**, which stores the jobs and their dependencies. Out of the box that's `local`, a
-server built into the worker, and you can ignore this page. To share jobs, point several machines at
-the same server over SSH.
+server the worker starts on the same machine, and you can ignore this page. To share jobs, point
+several machines at the same server over SSH.
 
 |          | Server                                         | Worker                                                     |
 | -------- | ---------------------------------------------- | ---------------------------------------------------------- |
@@ -38,7 +38,7 @@ openmill server add homelab you@homelab.example.com
 ```
 
 It checks Node on the host, installs openmill in `~/.openmill` there, starts the server, and then
-asks whether to switch to it. Later machines find the server already running and join it. Pass
+asks whether to switch to it. If the server is already running, it joins that one. Pass
 `--yes` to switch without being asked. The setup wizard offers the same thing under "Remote over
 SSH".
 
@@ -120,36 +120,37 @@ machine.
 
 ```sh
 openmill worker status           # this machine's worker, its tunnel, and its log
-openmill worker stop             # stop only this machine's worker
+openmill worker stop             # stop only this machine's worker, never a server
 openmill server stop             # stop the active server for every machine
 ```
 
-`server stop` also stops the local worker. On a shared server it names the other connected workers
-and asks first, or needs `--force`. Running agents keep going in Rex either way. The next openmill
-command starts the worker again, and a worker starts its server when it connects.
+`server stop` also stops the local worker. If other machines are connected, it names them and asks
+first, or needs `--force`. Running agents keep going in Rex either way. The next openmill command
+starts the worker again, and a worker starts its server when it connects.
 
 If the connection drops, the worker keeps retrying. Agents continue, but openmill starts nothing new
-and commands such as `ls` fail with the reason until it's back.
+and commands such as `ls` fail with the reason until it's back. If the `local` server crashed, the
+next command starts it again.
 
 ## Updates
 
 When a worker connects with a newer openmill than the server has, it upgrades and restarts the
-server. It never downgrades one. If the server is newer than your worker, `openmill server status`
-tells you. If the two can't work together, commands ask you to run `openmill update`.
+server, unless other machines are connected to it. Then it uses the older server as it is, and
+`openmill server status` says so. To upgrade it, run `openmill server stop` and then any command
+from the updated machine.
+
+openmill never downgrades a server. If the server is newer than your worker, `openmill server
+status` tells you. If the two can't work together, commands say which machine to update.
 
 ## Run jobs on the server machine too
 
-The shared server uses `~/.openmill/openmill.db` on its host, which is also what `local` uses there,
-so the two can't run at once. To run jobs on that machine, install openmill there as usual and add
-the server over SSH to itself:
+Install openmill on that machine as usual and keep it on `local`. Its local server is the one other
+machines connect to over SSH, so they all share one graph, including any jobs that machine already
+has. You can set this up in either order, and adding the server from another machine doesn't
+interrupt jobs running there.
 
-```sh
-openmill server add homelab you@localhost
-```
-
-If that machine has its own openmill jobs already, they become part of the shared graph. Update
-openmill on it, run `openmill ls` once, and run `openmill server stop` before the first `server
-add`.
+If that machine last ran an openmill version that kept the server inside the worker, update it and
+run `openmill ls` there once before the first `server add`.
 
 ## Troubleshooting
 
@@ -160,11 +161,12 @@ Start with `openmill doctor` and `openmill server status`.
 - **"refused to forward a Unix socket".** Set `AllowStreamLocalForwarding yes` in the host's
   `sshd_config`.
 - **"the host key isn't trusted yet".** Run `ssh <target>` once and accept it.
-- **"is using its own local server".** Run `openmill server stop` on that machine.
+- **"is running its own server inside an older worker".** Run `openmill update` and then `openmill
+  ls` on that machine.
 - **The server isn't answering.** Run `openmill worker stop`, then any command, to reconnect and
   start the server again.
-- **Logs.** The worker writes `~/.openmill/worker.log`. A shared server writes
-  `~/.openmill/server.log` on its host.
+- **Logs.** The worker writes `~/.openmill/worker.log`. The server writes
+  `~/.openmill/server.log` on the machine it runs on.
 
 Anyone who can log in as the server's SSH user can read and change its jobs. See
 [Security](../SECURITY.md#trust-model).

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import type { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createAdaptorServer } from "@hono/node-server";
 import {
   DEFAULT_CONFIG,
@@ -16,13 +17,14 @@ import { createStateClient, listenUnixSocket, type StateClient } from "@openmill
 import { startStateServer } from "@openmill/server";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
+import pkg from "../../package.json" with { type: "json" };
 import { startWorker } from "../daemon.ts";
 import type { GitHub } from "../github/client.ts";
 import { createClient } from "../http/client.ts";
 import { attachSession, launch } from "../mill/session.ts";
 import { makeMillDeps, makeRunner, makeStateSync } from "../mill/test-helpers.ts";
 import { writeConfigValue } from "../sys/config-store.ts";
-import { findLiveDaemonOwner } from "./legacy-daemon.ts";
+import { findLiveDaemonOwner, stopLocalServer } from "./local-server.ts";
 import { WorkerStateSync } from "./state-sync.ts";
 
 const REMOTE_URL = "https://github.com/acme/app.git";
@@ -479,7 +481,7 @@ describe("Worker over StateClient", () => {
     });
   });
 
-  it("shuts down a legacy pre-split daemon on server.sock before opening local mode", async () => {
+  it("shuts down a legacy pre-split daemon on server.sock before starting the local server", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "openmill-legacy-upgrade-")));
     const paths = resolvePaths(root);
 
@@ -520,14 +522,18 @@ describe("Worker over StateClient", () => {
     });
 
     const worker = await startWorker({
-      version: "0.2.0-test",
+      version: pkg.version,
       home: root,
+      serverEntry: fileURLToPath(new URL("../../../cli/src/index.ts", import.meta.url)),
       runners: { rex: makeRunner() },
       github: stubGitHub(),
       notifier: () => {},
     });
 
-    cleanups.push(() => worker.close());
+    cleanups.push(async () => {
+      await worker.close();
+      await stopLocalServer(paths);
+    });
 
     expect(legacyShutdownCalled).toBe(true);
     expect(legacyDrained).toBe(true);
@@ -538,11 +544,11 @@ describe("Worker over StateClient", () => {
     const status = await cli.status();
 
     expect(status).toMatchObject({
-      version: "0.2.0-test",
+      version: pkg.version,
       workerId: worker.workerId,
       activeServer: "local",
       serverConnected: true,
-      serverVersion: "0.2.0-test",
+      serverVersion: pkg.version,
       running: 0,
       queued: 0,
     });
@@ -563,26 +569,6 @@ describe("Worker over StateClient", () => {
 
     await stream;
     expect(events[0]).toEqual({ event: "snapshot", data: { jobs: [], hidden: 0 } });
-  });
-
-  it("refuses to open local mode when a standalone state server already owns server.sock", async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "openmill-state-conflict-")));
-
-    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-
-    const stateServer = await startStateServer({ version: "0.2.0-test", home: root });
-
-    cleanups.push(() => stateServer.close());
-
-    await expect(
-      startWorker({
-        version: "0.2.0-test",
-        home: root,
-        runners: { rex: makeRunner() },
-        github: stubGitHub(),
-        notifier: () => {},
-      }),
-    ).rejects.toThrow(/state server is already running/);
   });
 
   it("ignores stale out-of-order SSE snapshots with an older revision", () => {
@@ -1085,8 +1071,12 @@ describe("Worker over StateClient", () => {
 
     const readyGate = Promise.withResolvers<void>();
     const readyStarted = Promise.withResolvers<void>();
+    const server = await startStateServer({ version: pkg.version, home: root });
+
+    cleanups.push(() => server.close());
+
     const worker = await startWorker({
-      version: "0.2.0-test",
+      version: pkg.version,
       home: root,
       runners: {
         rex: makeRunner({
@@ -1149,8 +1139,12 @@ describe("Worker over StateClient", () => {
 
     let interrupts = 0;
     const live = new Set<string>();
+    const server = await startStateServer({ version: pkg.version, home: root });
+
+    cleanups.push(() => server.close());
+
     const worker = await startWorker({
-      version: "0.2.0-test",
+      version: pkg.version,
       home: root,
       runners: {
         rex: makeRunner({
@@ -1240,8 +1234,12 @@ describe("Worker over StateClient", () => {
 
     let closedSession = false;
     let merged = false;
+    const server = await startStateServer({ version: pkg.version, home: root });
+
+    cleanups.push(() => server.close());
+
     const worker = await startWorker({
-      version: "0.2.0-test",
+      version: pkg.version,
       home: root,
       runners: {
         rex: makeRunner({

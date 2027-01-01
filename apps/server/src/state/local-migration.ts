@@ -12,7 +12,7 @@ import {
 export interface LocalMigration {
   workerId: string;
   workerName: string;
-  // Reads the repo's git remote, which only the worker may do. Returns the path if it has none.
+  // Reads the repo's git remote, which this package must not do itself. Returns the path if it has none.
   resolveRepoId: (repoPath: string) => Promise<string>;
 }
 

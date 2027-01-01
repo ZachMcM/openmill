@@ -1,9 +1,12 @@
+import type { WorkerPresence } from "./state-api.ts";
 import { compareVersions, isNewerVersion, parseVersion } from "./versions.ts";
 
 export interface RunningServer {
   version: string;
   // Null for daemons from before the state server existed.
   protocolVersion: number | null;
+  // Names of the connected workers, not counting the one that is asking.
+  otherWorkers: string[];
 }
 
 export interface RemoteServerState {
@@ -20,8 +23,26 @@ export type RemoteServerStep =
   | { action: "restart"; version: string }
   | { action: "reuse"; version: string; protocolVersion: number; warning?: string };
 
+export function onlineWorkers(workers: readonly WorkerPresence[], exceptId?: string): string[] {
+  return workers.filter(({ id, online }) => online && id !== exceptId).map(({ name }) => name);
+}
+
+// What to tell the user about a server they can keep using on a different version.
+export function serverVersionWarning(clientVersion: string, version: string): string | undefined {
+  const order = compareVersions(clientVersion, version);
+
+  if (order === 0) {
+    return undefined;
+  }
+
+  return order < 0
+    ? `server is newer (v${version}); run openmill update when convenient`
+    : `server is older (v${version}) and was left running for the other machines on it; run openmill server stop to upgrade it`;
+}
+
 // Picks the next change to make, after which the caller looks at the host again. Another machine may
-// share the server, so a newer one is never replaced or restarted.
+// share the server, so a newer one is never replaced or restarted, and an older one only when no other
+// worker is connected.
 export function nextRemoteServerStep({
   clientVersion,
   protocolVersion,
@@ -48,6 +69,23 @@ export function nextRemoteServerStep({
   const order = compareVersions(clientVersion, version);
 
   if (order > 0) {
+    if (running.otherWorkers.length > 0) {
+      const names = running.otherWorkers.join(", ");
+
+      if (running.protocolVersion !== protocolVersion) {
+        throw new Error(
+          `the server (v${version}) is too old for this openmill (v${clientVersion}), and ${names} ${running.otherWorkers.length === 1 ? "is" : "are"} still using it; update openmill there, then run \`openmill server stop\` on one of those machines`,
+        );
+      }
+
+      return {
+        action: "reuse",
+        version,
+        protocolVersion,
+        warning: serverVersionWarning(clientVersion, version),
+      };
+    }
+
     return needsInstall ? { action: "install" } : { action: "restart", version };
   }
 
@@ -62,7 +100,7 @@ export function nextRemoteServerStep({
       action: "reuse",
       version,
       protocolVersion,
-      warning: `server is newer (v${version}); run openmill update when convenient`,
+      warning: serverVersionWarning(clientVersion, version),
     };
   }
 

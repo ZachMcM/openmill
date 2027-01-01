@@ -12,9 +12,12 @@ export {
 export { verifyRemoteServer, type VerifiedServer } from "./ssh/verify.ts";
 export { SshTunnel, type SshTunnelOptions } from "./ssh/tunnel.ts";
 export { requireRex } from "./runner/rex/cli.ts";
+export { resolveRepoId } from "./sys/git.ts";
 export {
+  ensureLocalServer,
   findLiveDaemonOwner,
-  probeLegacyDaemon,
-  stopLegacyDaemon,
-  type LegacyProbe,
-} from "./worker/legacy-daemon.ts";
+  logTail,
+  probeLocalServer,
+  stopLocalServer,
+  type LocalServer,
+} from "./worker/local-server.ts";

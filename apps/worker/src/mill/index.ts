@@ -26,7 +26,6 @@ import {
   type RequeueResult,
   type StateJob,
   type StateJobListQuery,
-  type TunnelStatus,
   type WorkerStatus,
 } from "@openmill/core";
 import type { JobsStreamOptions, StateClient } from "@openmill/server/client";
@@ -81,7 +80,8 @@ export interface MillOptions {
   workerId: string;
   // The server this worker started with. config.json can name another one until the worker restarts.
   activeServer?: string;
-  tunnelStatus?: () => TunnelStatus | null;
+  maxBackoffMs?: number;
+  connection?: () => Pick<WorkerStatus, "tunnel" | "serverWarning">;
   runners: Runners;
   github: GitHub;
   notifier?: Notify;
@@ -94,7 +94,7 @@ export class Mill {
   private readonly ctx: MillDeps;
   private readonly config: ConfigReader;
   private readonly activeServer: string;
-  private readonly tunnelStatus: () => TunnelStatus | null;
+  private readonly connection: () => Pick<WorkerStatus, "tunnel" | "serverWarning">;
   private readonly followups: FollowupRunner;
   private readonly pendingActions: PendingActionHandler;
   private readonly watcher: PrWatcher;
@@ -112,19 +112,21 @@ export class Mill {
     config,
     workerId,
     activeServer = config.get().activeServer,
-    tunnelStatus = () => null,
+    maxBackoffMs,
+    connection = () => ({ tunnel: null, serverWarning: null }),
     log = () => {},
     debug = () => {},
     ...options
   }: MillOptions) {
     this.config = config;
     this.activeServer = activeServer;
-    this.tunnelStatus = tunnelStatus;
+    this.connection = connection;
     this.state =
       state ??
       new WorkerStateSync({
         workerId,
         workerName: () => resolveWorkerName(config.get()),
+        maxBackoffMs,
         log,
       });
 
@@ -280,7 +282,7 @@ export class Mill {
       workerName: resolveWorkerName(config),
       activeServer: this.activeServer,
       serverConnected: this.state.isConnected(),
-      tunnel: this.tunnelStatus(),
+      ...this.connection(),
       running: serverStatus?.running ?? countRunning(owned),
       queued: serverStatus?.queued ?? owned.filter((job) => job.state === "queued").length,
       serverVersion: serverStatus?.version ?? null,

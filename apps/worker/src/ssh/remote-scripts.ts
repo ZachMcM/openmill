@@ -21,7 +21,9 @@ const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const { DatabaseSync } = require("node:sqlite");
 const [, home, ...args] = process.argv;
-const bundle = path.join(home, "bin", "openmill.mjs");
+const uploaded = path.join(home, "bin", "openmill.mjs");
+// Where install.sh puts a full install, on a host that also runs its own jobs.
+const installed = path.join(home, "current", "dist", "bin", "openmill.mjs");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const finish = (result) => {
   fs.writeSync(1, "${RESULT_PREFIX}" + JSON.stringify(result) + String.fromCharCode(10));
@@ -38,6 +40,20 @@ const bundleVersion = (file) => {
   if (!fs.existsSync(file)) return null;
   const run = spawnSync(process.execPath, [file, "--version"], { encoding: "utf8", timeout: 15000 });
   return run.status === 0 ? run.stdout.trim() : null;
+};
+const versionParts = (version) => {
+  const match = /^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-rc\\.(\\d+))?$/.exec(version ?? "");
+  return match ? match.slice(1).map((part) => (part === undefined ? Infinity : Number(part))) : [-1];
+};
+const isNewer = (left, right) => {
+  const [a, b] = [versionParts(left), versionParts(right)];
+  const index = a.findIndex((part, at) => part !== b[at]);
+  return index !== -1 && a[index] > b[index];
+};
+// The newest openmill on this host, whichever way it got here.
+const bestBundle = () => {
+  const [ours, theirs] = [uploaded, installed].map((file) => ({ file, version: bundleVersion(file) }));
+  return isNewer(theirs.version, ours.version) ? theirs : ours;
 };
 const request = (method, route) =>
   new Promise((resolve) => {
@@ -60,9 +76,15 @@ const request = (method, route) =>
     req.on("error", () => resolve(null));
     req.end();
   });
-const runningServer = async () => {
+const runningServer = async (workerId) => {
   const status = await request("GET", "/status");
-  return status && { version: status.version, protocolVersion: status.protocolVersion ?? null };
+  return status && {
+    version: status.version,
+    protocolVersion: status.protocolVersion ?? null,
+    otherWorkers: (status.workers ?? [])
+      .filter((worker) => worker.online && worker.id !== workerId)
+      .map((worker) => worker.name),
+  };
 };
 const lockOwner = () => {
   try {
@@ -88,8 +110,8 @@ const PROBE = nodeProgram(`
   finish({
     home,
     node: process.execPath,
-    installedVersion: bundleVersion(bundle),
-    running: await runningServer(),
+    installedVersion: bestBundle().version,
+    running: await runningServer(args[0]),
   });
 `);
 
@@ -97,21 +119,23 @@ const PROBE = nodeProgram(`
 const INSTALL = nodeProgram(`
   const [upload, expected, clientVersion] = args;
   lockSetup();
-  const uploaded = bundleVersion(upload);
-  if (uploaded !== clientVersion || (bundleVersion(bundle) ?? "") !== expected) {
+  const version = bundleVersion(upload);
+  if (version !== clientVersion || (bestBundle().version ?? "") !== expected) {
     fs.rmSync(upload, { force: true });
-    finish({ uploaded });
+    finish({ uploaded: version });
   }
   fs.chmodSync(upload, 0o700);
-  fs.renameSync(upload, bundle);
-  finish({ uploaded });
+  fs.renameSync(upload, uploaded);
+  finish({ uploaded: version });
 `);
 
-// Only stops the version we decided to replace, in case another machine already upgraded it.
+// Only stops the version we decided to replace, in case another machine already upgraded it, and only
+// while no other worker uses it. Otherwise the caller looks again and decides with what it finds.
 const STOP = nodeProgram(`
-  const [expected] = args;
+  const [expected, workerId] = args;
   lockSetup();
-  if ((await runningServer())?.version === expected) {
+  const current = await runningServer(workerId);
+  if (current?.version === expected && current.otherWorkers.length === 0) {
     await request("POST", "/shutdown");
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
@@ -124,11 +148,21 @@ const STOP = nodeProgram(`
   finish({ stopped: true });
 `);
 
+// The host's own worker starts its server without the setup lock, so a held server.pid can mean a
+// server that is about to answer. One that never does belongs to an openmill version that ran the
+// server inside its worker.
+//
 // Jobs from before workers existed have no owner until that machine's own worker claims them, so a
 // shared server would leave them stuck.
 const START = nodeProgram(`
   lockSetup();
   if (await runningServer()) finish({ started: true });
+  const graceEnd = Date.now() + 5000;
+  while (lockOwner() !== null) {
+    if (await runningServer()) finish({ started: true });
+    if (Date.now() > graceEnd) finish({ started: false, reason: "local" });
+    await sleep(100);
+  }
   const dbPath = path.join(home, "openmill.db");
   if (fs.existsSync(dbPath)) {
     const db = new DatabaseSync(dbPath, { readOnly: true });
@@ -146,7 +180,7 @@ const START = nodeProgram(`
   const log = fs.openSync(logPath, "a", 0o600);
   const logStart = fs.fstatSync(log).size;
   let exited = false;
-  const child = spawn(process.execPath, [bundle, "server", "run"], {
+  const child = spawn(process.execPath, [bestBundle().file, "server", "run"], {
     cwd: home,
     detached: true,
     stdio: ["ignore", log, log],
@@ -156,7 +190,7 @@ const START = nodeProgram(`
   child.on("exit", () => (exited = true));
   child.unref();
   const deadline = Date.now() + 10000;
-  while (Date.now() < deadline && !exited) {
+  while (Date.now() < deadline && !(exited && lockOwner() === null)) {
     if (await runningServer()) finish({ started: true });
     await sleep(100);
   }
@@ -170,7 +204,7 @@ const START = nodeProgram(`
 
 // A non-interactive SSH shell often lacks the PATH that Homebrew or nvm set up, so look further
 // before reporting that Node is missing.
-export function probeScript(remoteHome?: string): string {
+export function probeScript(remoteHome?: string, workerId = ""): string {
   return `home=${remoteHome === undefined ? '"$HOME/.openmill"' : shellQuote(remoteHome)}
 found=
 use_node() {
@@ -188,7 +222,7 @@ if use_node "$(command -v node)" ||
   use_node /opt/homebrew/bin/node ||
   use_node /usr/local/bin/node ||
   use_node "$(login_node)"; then
-  exec "$node" -e ${shellQuote(PROBE)} -- "$home" </dev/null
+  exec "$node" -e ${shellQuote(PROBE)} -- "$home" ${shellQuote(workerId)} </dev/null
 fi
 printf '${RESULT_PREFIX}{"node":null,"found":"%s"}\\n' "$found"
 `;

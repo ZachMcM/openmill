@@ -23,8 +23,9 @@ server is `local` unless the user has pointed several machines at a shared one.
 - `openmill server status` and `openmill worker status` show the connection. Run them if openmill
   says it can't reach the server.
 - `openmill server ls`, `add`, `use`, and `remove` manage servers, and `openmill worker stop` stops
-  this machine's worker. Don't add, switch, remove, or stop a server unless the user asks. Switching
-  leaves the current jobs unwatched, and stopping a shared server affects every machine.
+  this machine's worker and leaves the server running. Don't add, switch, remove, or stop a server
+  unless the user asks. Switching leaves the current jobs unwatched, and stopping a server affects
+  every machine that uses it, which can include others even when this one is on `local`.
 
 ## Before you queue
 

@@ -16,6 +16,8 @@ export interface EnsureRemoteServerOptions {
   clientVersion: string;
   protocolVersion: number;
   interactive?: boolean;
+  // This machine's worker, which doesn't count as another one using the server.
+  workerId?: string;
   // The remote openmill home. Defaults to ~/.openmill there.
   remoteHome?: string;
   signal?: AbortSignal;
@@ -50,7 +52,7 @@ function describeStartFailure(
 ): string {
   switch (result.reason) {
     case "local":
-      return `openmill on ${target} is using its own local server; stop it with \`openmill server stop\` on that machine first`;
+      return `openmill on ${target} is running its own server inside an older worker; update and restart openmill on that machine first`;
     case "unclaimed":
       return `openmill on ${target} has jobs from an older version; update it there and run \`openmill ls\` once, then stop it with \`openmill server stop\``;
     case "failed":
@@ -76,7 +78,7 @@ export async function ensureRemoteServer(
   sshTarget: string,
   options: EnsureRemoteServerOptions,
 ): Promise<RemoteServer> {
-  const { clientVersion, protocolVersion, remoteHome, log = () => {} } = options;
+  const { clientVersion, protocolVersion, workerId = "", remoteHome, log = () => {} } = options;
   const ssh: SshOptions = {
     interactive: options.interactive,
     signal: options.signal,
@@ -96,7 +98,7 @@ export async function ensureRemoteServer(
   }
 
   for (let round = 0; round < MAX_ROUNDS; round += 1) {
-    const probe = await runScript<Probe>(probeScript(remoteHome));
+    const probe = await runScript<Probe>(probeScript(remoteHome, workerId));
 
     if (probe.node === null) {
       throw new Error(
@@ -154,7 +156,7 @@ export async function ensureRemoteServer(
         log(`stopping openmill v${step.version} on ${sshTarget}`);
 
         const { stopped } = await runScript<{ stopped: boolean }>(
-          programScript("stop", { node, home, args: [step.version] }),
+          programScript("stop", { node, home, args: [step.version, workerId] }),
         );
 
         if (!stopped) {

@@ -14,8 +14,8 @@ attacker could do with the bug.
 openmill runs on your machine, and on a [server you set up over SSH](docs/servers.md) if you add
 one.
 
-- **No network listener.** The worker listens on a Unix socket at `~/.openmill/worker.sock`, and a
-  shared server on `~/.openmill/server.sock` on its host. Both have mode `0600`, and neither binds a
+- **No network listener.** The worker listens on a Unix socket at `~/.openmill/worker.sock`, and the
+  server on `~/.openmill/server.sock` on its machine. Both have mode `0600`, and neither binds a
   TCP port. Any process running as your user can talk to them.
 - **Shared servers.** Workers reach a shared server through your own SSH login. The server has no
   logins of its own, so anyone who can use that account can read and change every job on it,

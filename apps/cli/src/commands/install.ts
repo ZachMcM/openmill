@@ -7,6 +7,7 @@ import {
   LOCAL_SERVER,
   MIN_NODE_MAJOR,
   PROMPT_KINDS,
+  isNewerVersion,
   meetsNodeVersion,
   resolvePaths,
   type Config,
@@ -25,13 +26,7 @@ import { Command } from "commander";
 import pc from "picocolors";
 import pkg from "../../package.json" with { type: "json" };
 import { configValidator } from "../lib/config-prompts.ts";
-import {
-  legacyDaemonStatus,
-  localClient,
-  stopLegacyServer,
-  stopWorker,
-  workerStatus,
-} from "../lib/connect.ts";
+import { localClient, localServer, stopWorker, workerStatus } from "../lib/connect.ts";
 import { editInEditor } from "../lib/editor.ts";
 import { ensureMacosNotifierApp } from "../lib/macos-notifier.ts";
 import {
@@ -51,6 +46,7 @@ import {
   chooseSshTarget,
   confirmSwitch,
   currentServer,
+  stopLocalProcesses,
 } from "../lib/servers.ts";
 import { hasCommand, run } from "../lib/system.ts";
 import { Cancelled, answer, handleCancel, step } from "../lib/ui.ts";
@@ -217,7 +213,7 @@ async function promptConfig(path: string, current: Config): Promise<WizardResult
 
 const NEW_SERVER = "";
 
-// stopStaleWorker runs after this, so the next command starts a worker on the chosen server.
+// stopStale runs after this, so the next command starts a worker on the chosen server.
 async function promptServer(paths: Paths): Promise<void> {
   while (true) {
     const { activeServer, servers } = await readConfig(paths.config);
@@ -327,21 +323,36 @@ async function setUpMacosNotifier(paths: Paths): Promise<void> {
   }
 }
 
-async function stopStaleWorker(reconfigured: boolean): Promise<void> {
-  await step("Checking the worker", async () => {
+// The next command starts whatever this stops.
+async function stopStale(reconfigured: boolean): Promise<void> {
+  let inUse: string | undefined;
+
+  await step("Checking the worker and server", async () => {
     const client = localClient();
     const status = await workerStatus(client);
-    const legacy = await legacyDaemonStatus();
-    const stoppedLegacy = legacy.kind === "legacy" ? await stopLegacyServer() : false;
+    const server = await localServer();
+    const staleServer =
+      server !== undefined &&
+      (server.protocolVersion === null || isNewerVersion(pkg.version, server.version));
+
+    if (staleServer && server.otherWorkers.length === 0) {
+      const stopped = await stopLocalProcesses(server);
+
+      return stopped.server
+        ? `stopped ${server.version}`
+        : "left the server alone, because it changed during the check";
+    }
+
+    if (staleServer) {
+      inUse = `The local server still runs ${server.version} because ${server.otherWorkers.join(", ")} ${server.otherWorkers.length === 1 ? "is" : "are"} connected to it. Run ${pc.bold("openmill server stop")} when you're ready to upgrade it.`;
+    }
 
     if (!status) {
-      return stoppedLegacy
-        ? `stopped legacy ${legacy.kind === "legacy" ? (legacy.version ?? "daemon") : "daemon"}`
-        : "not running";
+      return server ? undefined : "not running";
     }
 
     if (status.version === pkg.version && !reconfigured) {
-      return stoppedLegacy ? "stopped legacy daemon" : "up to date";
+      return "up to date";
     }
 
     await stopWorker(client);
@@ -350,6 +361,10 @@ async function stopStaleWorker(reconfigured: boolean): Promise<void> {
       ? "stopped to pick up new config"
       : `stopped ${status.version}`;
   });
+
+  if (inUse) {
+    p.log.warn(inUse);
+  }
 }
 
 async function install(options: InstallOptions): Promise<void> {
@@ -380,7 +395,7 @@ async function install(options: InstallOptions): Promise<void> {
 
     await setUpSkills(paths, skillDirs);
     await setUpMacosNotifier(paths);
-    await stopStaleWorker(wizard);
+    await stopStale(wizard);
     await writeSetupFields(paths.config, { setupComplete: true });
 
     p.note("openmill add <url-or-file>\nopenmill watch\nopenmill show <id>", "Next steps");
