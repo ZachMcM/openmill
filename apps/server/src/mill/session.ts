@@ -123,19 +123,20 @@ async function startRun(
       return { baseBranch: job.baseBranch, prBaseBranch: job.prBaseBranch };
     }
 
-    const resolved = await branchBase(job, stackParent, config);
-
-    if (!isCurrentRun()) {
-      return undefined;
-    }
-
-    await whenReachable(ctx, () => ctx.state.patchJob(job.key, resolved));
-
-    return resolved;
+    return branchBase(job, stackParent, config);
   });
 
   if (!branches || !isCurrentRun()) {
     return;
+  }
+
+  // Outside the repo lock, because this waits for as long as the server is unreachable.
+  if (!job.baseBranch || !job.prBaseBranch) {
+    await whenReachable(ctx, () => ctx.state.patchJob(job.key, branches));
+
+    if (!isCurrentRun()) {
+      return;
+    }
   }
 
   const runPrompt = buildPrompt(job, run, branches.prBaseBranch, config);
@@ -341,6 +342,11 @@ export async function saveReplacement(
 
   const run = ctx.state.latestRun(key);
 
+  // The job goes last, because a repeat after a lost connection stops once it has the new session.
+  if (run && threadId !== undefined) {
+    await ctx.state.patchRun(run.id, { threadId });
+  }
+
   await ctx.state.patchJob(key, {
     ...(threadId !== undefined ? { threadId } : {}),
     ...(agentSessionId !== undefined ? { agentSessionId } : {}),
@@ -350,10 +356,6 @@ export async function saveReplacement(
         ? { sessionLabel }
         : {}),
   });
-
-  if (run && threadId !== undefined) {
-    await ctx.state.patchRun(run.id, { threadId });
-  }
 }
 
 function promptTarget(job: StateJob): PromptTarget | undefined {

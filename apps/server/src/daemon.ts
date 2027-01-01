@@ -29,6 +29,7 @@ import { migrateLocalDb, stopLegacyDaemon } from "./worker/local-migration.ts";
 // How long to hold worker.sock back for a remote server, so the first command usually finds it
 // connected. The CLI gives the worker 10 seconds to start.
 const REMOTE_CONNECT_GRACE_MS = 5_000;
+const DRAIN_CHECK_MS = 1_000;
 
 export interface WorkerOptions {
   version: string;
@@ -70,13 +71,18 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
     closing ??= (async () => {
       shutdown.abort();
 
-      // The mill writes its last changes through the tunnel, so it closes first. A tunnel that stopped
-      // answering would only hold those writes up.
-      if (tunnel && !(await probeStatus(tunnel.socketPath))) {
-        await tunnel.close();
+      // The mill writes its last changes through the tunnel, so it closes first.
+      const drained = (mill?.close() ?? Promise.resolve()).then(() => true);
+
+      // Those writes would hang on a tunnel that stopped answering, so stop waiting for it.
+      while (tunnel && !(await Promise.race([drained, sleep(DRAIN_CHECK_MS, false)]))) {
+        if (!(await probeStatus(tunnel.socketPath))) {
+          await tunnel.close();
+          break;
+        }
       }
 
-      await mill?.close();
+      await drained;
 
       const runningServer = server?.listening ? server : undefined;
 
