@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAdaptorServer } from "@hono/node-server";
 import {
+  DEFAULT_CONFIG,
   resolvePaths,
   type JobsEvent,
   type StateJob,
@@ -16,7 +17,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { startWorker } from "../daemon.ts";
 import type { GitHub } from "../github/client.ts";
 import { createClient } from "../http/client.ts";
-import { attachSession } from "../mill/session.ts";
+import { attachSession, launch } from "../mill/session.ts";
 import { makeMillDeps, makeRunner, makeStateSync } from "../mill/test-helpers.ts";
 import { createStateClient, type StateClient } from "../state/client.ts";
 import { startStateServer } from "../state/daemon.ts";
@@ -770,6 +771,98 @@ describe("Worker over StateClient", () => {
       expect(attached).toBe(false);
       expect(closed).toEqual(["block-new"]);
       expect(store.workerSnapshot("w-1").jobs[0]?.pendingAction).toBeNull();
+    } finally {
+      db.close();
+    }
+  });
+
+  it("keeps a started session when the server restarts before it is saved", async () => {
+    const db = openDb(":memory:");
+
+    try {
+      const { store, stateClient, state } = makeStateSync(db, "w-1", "laptop");
+
+      await stateClient.jobs.add({
+        repoId: REPO_ID,
+        repoPath: "/repo",
+        worktreePath: "/wt/j1",
+        target: { kind: "prompt", text: "build" },
+        id: "j1",
+        runner: "rex",
+        agent: "claude",
+        workerId: "w-1",
+        workerName: "laptop",
+      });
+      await state.refresh();
+
+      const { job, run } = await state.claimLaunch(state.jobs()[0]!.key);
+      const patchJob = stateClient.worker.patchJob.bind(stateClient.worker);
+      let failures = 2;
+
+      stateClient.worker.patchJob = async (key, patch) => {
+        if (failures > 0) {
+          failures -= 1;
+          throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+        }
+
+        return patchJob(key, patch);
+      };
+
+      const deps = makeMillDeps({ db, state, workerId: "w-1" });
+
+      expect(await attachSession(deps, job, run, { threadId: "block-new" }, 1)).toBe(true);
+      expect(store.workerSnapshot("w-1").jobs[0]).toMatchObject({
+        state: "running",
+        threadId: "block-new",
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("survives losing the server while a launch fails, then records the failure", async () => {
+    const db = openDb(":memory:");
+
+    try {
+      const { store, stateClient, state } = makeStateSync(db, "w-1", "laptop");
+
+      await stateClient.jobs.add({
+        repoId: REPO_ID,
+        repoPath: "/repo",
+        worktreePath: "/wt/j1",
+        target: { kind: "prompt", text: "build" },
+        id: "j1",
+        runner: "rex",
+        agent: "claude",
+        workerId: "w-1",
+        workerName: "laptop",
+      });
+      await state.refresh();
+
+      const patchRun = stateClient.worker.patchRun.bind(stateClient.worker);
+      let failures = 1;
+
+      stateClient.worker.patchRun = async (id, patch) => {
+        if (failures > 0) {
+          failures -= 1;
+          throw Object.assign(new Error("connect ENOENT"), { code: "ENOENT", syscall: "connect" });
+        }
+
+        return patchRun(id, patch);
+      };
+
+      const deps = makeMillDeps({
+        db,
+        state,
+        workerId: "w-1",
+        runners: { rex: makeRunner({ ready: async () => ({ ok: false, reason: "no agent" }) }) },
+      });
+
+      launch(deps, state.jobs()[0]!.key, DEFAULT_CONFIG);
+      await deps.launches.drain();
+
+      expect(failures).toBe(0);
+      expect(store.workerSnapshot("w-1").jobs[0]?.state).toBe("failed");
     } finally {
       db.close();
     }

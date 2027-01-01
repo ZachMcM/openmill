@@ -56,6 +56,15 @@ export function makeStateSync(
   return { store, stateClient, state };
 }
 
+// For tests that schedule jobs, which the mill only does while connected.
+export async function makeConnectedState(db: Db): Promise<WorkerStateSync> {
+  const { state, stateClient } = makeStateSync(db);
+
+  await state.connect(stateClient);
+
+  return state;
+}
+
 type MillDepsOverrides = Partial<Omit<MillDeps, "state" | "github">> & {
   db: Db;
   state?: WorkerStateSync;

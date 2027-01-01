@@ -21,6 +21,7 @@ import { sessionRef, type MillDeps } from "./context.ts";
 import { interactiveReadyReason } from "./finish-run.ts";
 import { continuesTurn } from "./handoff.ts";
 import { closeSession, fail, send } from "./lifecycle.ts";
+import { isCutOff, whenReachable } from "./reachable.ts";
 
 export const RESUMED_MESSAGE =
   "openmill restarted this job. Check where you left off and continue until the work is done.";
@@ -31,7 +32,7 @@ export function launch(
   config: Config,
   onSessionStarted: () => void = () => {},
 ): void {
-  void ctx.launches.track(key, async () => {
+  const launched = ctx.launches.track(key, async () => {
     let run: StateRun | undefined;
 
     try {
@@ -52,8 +53,16 @@ export function launch(
         return;
       }
 
+      if (run && isCutOff(ctx, error)) {
+        return;
+      }
+
       if (run && ctx.state.latestRun(key)?.id === run.id) {
-        await fail(ctx, key, ctx.state.getRun(run.id), (error as Error).message ?? String(error));
+        const { id } = run;
+
+        await whenReachable(ctx, () =>
+          fail(ctx, key, ctx.state.getRun(id), (error as Error).message ?? String(error)),
+        );
         ctx.onSchedule();
       } else if (!run) {
         ctx.log(`claiming launch for job ${key} failed: ${String(error)}`);
@@ -76,6 +85,8 @@ export function launch(
       }
     }
   });
+
+  launched.catch((error: unknown) => ctx.log(`launching job ${key} failed: ${String(error)}`));
 }
 
 async function startRun(
@@ -118,7 +129,7 @@ async function startRun(
       return undefined;
     }
 
-    await ctx.state.patchJob(job.key, resolved);
+    await whenReachable(ctx, () => ctx.state.patchJob(job.key, resolved));
 
     return resolved;
   });
@@ -146,7 +157,9 @@ async function startRun(
   }
 
   const markDelivered = () =>
-    ctx.state.patchRun(run.id, { deliveredAt: Date.now() }).then(() => {});
+    whenReachable(ctx, () => ctx.state.patchRun(run.id, { deliveredAt: Date.now() })).then(
+      () => {},
+    );
   const setup = {
     worktreeSetup: resolveRepoConfig(config, job.repoPath).rex_worktree_setup,
     // Otherwise a long setup would use up the time the agent has to start.
@@ -168,7 +181,9 @@ async function startRun(
       return;
     }
 
-    await saveReplacement(ctx, job.key, job.threadId, sent);
+    const replaced = job.threadId;
+
+    await whenReachable(ctx, () => saveReplacement(ctx, job.key, replaced, sent));
 
     if (!isCurrentRun()) {
       return;
@@ -178,11 +193,9 @@ async function startRun(
     // Sending to it could make the runner reopen an older conversation from this worktree.
     if (job.threadId) {
       await closeSession(ctx, job);
-      await ctx.state.patchJob(job.key, {
-        threadId: null,
-        sessionLabel: null,
-        agentSessionId: null,
-      });
+      await whenReachable(ctx, () =>
+        ctx.state.patchJob(job.key, { threadId: null, sessionLabel: null, agentSessionId: null }),
+      );
     }
 
     const existingBranch = run.kind !== "feature";
@@ -201,7 +214,7 @@ async function startRun(
       takeover: job.takeover !== null,
       isCurrent: isCurrentRun,
       onAgentSession: (agentSessionId) =>
-        ctx.state.patchJob(job.key, { agentSessionId }).then(() => {}),
+        whenReachable(ctx, () => ctx.state.patchJob(job.key, { agentSessionId })).then(() => {}),
       agent: run.agent ?? undefined,
       model: run.model ?? undefined,
       effort: run.effort ?? undefined,
@@ -250,7 +263,17 @@ function isCancelling(job: StateJob | undefined): boolean {
 }
 
 // Saves a run's new session. Returns whether the job is still running it.
-export async function attachSession(
+export function attachSession(
+  ctx: MillDeps,
+  job: StateJob,
+  run: StateRun,
+  started: StartedSession,
+  retryMs?: number,
+): Promise<boolean> {
+  return whenReachable(ctx, () => tryAttachSession(ctx, job, run, started), retryMs);
+}
+
+async function tryAttachSession(
   ctx: MillDeps,
   job: StateJob,
   run: StateRun,

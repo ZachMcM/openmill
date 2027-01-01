@@ -333,7 +333,9 @@ export class Mill {
   }
 
   private advanceJobs(): void {
-    if (this.closed) {
+    // Nothing can be saved while disconnected, and failed follow-ups would retry in a tight loop.
+    // Reconnecting schedules again.
+    if (this.closed || !this.state.isConnected()) {
       return;
     }
 
