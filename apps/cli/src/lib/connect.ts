@@ -6,8 +6,8 @@ import {
   probeLegacyDaemon,
   stopLegacyDaemon,
   type LegacyProbe,
-} from "@openmill/server";
-import { createClient, type Client } from "@openmill/server/client";
+} from "@openmill/worker";
+import { createClient, type Client } from "@openmill/worker/client";
 import pkg from "../../package.json" with { type: "json" };
 import { spin } from "./ui.ts";
 

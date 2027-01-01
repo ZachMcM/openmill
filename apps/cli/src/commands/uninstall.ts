@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import * as p from "@clack/prompts";
 import { resolvePaths, type Paths } from "@openmill/core";
-import { findLiveDaemonOwner, stopLegacyDaemon } from "@openmill/server";
+import { findLiveDaemonOwner, stopLegacyDaemon } from "@openmill/worker";
 import { Command } from "commander";
 import pc from "picocolors";
 import { localClient, stopWorker, workerStatus } from "../lib/connect.ts";

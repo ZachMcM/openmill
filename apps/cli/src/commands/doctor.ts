@@ -11,8 +11,8 @@ import {
   type Paths,
   type WorkerStatus,
 } from "@openmill/core";
-import type { LegacyProbe } from "@openmill/server";
-import { readConfig } from "@openmill/server/config";
+import type { LegacyProbe } from "@openmill/worker";
+import { readConfig } from "@openmill/worker/config";
 import { Command } from "commander";
 import pc from "picocolors";
 import { legacyDaemonStatus, localClient, workerStatus } from "../lib/connect.ts";

@@ -7,7 +7,7 @@ import {
   type AgentName,
   type RunnerName,
 } from "@openmill/core";
-import { requireRex } from "@openmill/server";
+import { requireRex } from "@openmill/worker";
 import pc from "picocolors";
 import { AGENT_OPTIONS, RUNNER_OPTIONS } from "./config-prompts.ts";
 import { run } from "./system.ts";

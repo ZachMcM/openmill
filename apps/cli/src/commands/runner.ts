@@ -9,7 +9,7 @@ import {
   type Config,
   type RunnerName,
 } from "@openmill/core";
-import { readConfig, writeRunnerSettings } from "@openmill/server/config";
+import { readConfig, writeRunnerSettings } from "@openmill/worker/config";
 import { Argument, Command, Option } from "commander";
 import { formatFields } from "../lib/output.ts";
 import { pickAgent, pickRunner, selectAgent, todoReminder, type Picked } from "../lib/runners.ts";

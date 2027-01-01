@@ -233,6 +233,9 @@ importers:
       '@openmill/server':
         specifier: workspace:*
         version: link:../server
+      '@openmill/worker':
+        specifier: workspace:*
+        version: link:../worker
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
@@ -251,15 +254,43 @@ importers:
       '@hono/node-server':
         specifier: ^2.1.8
         version: 2.1.8(hono@4.13.18)
-      '@openmill/assets':
-        specifier: workspace:*
-        version: link:../../packages/assets
       '@openmill/core':
         specifier: workspace:*
         version: link:../../packages/core
       '@openmill/db':
         specifier: workspace:*
         version: link:../../packages/db
+      hono:
+        specifier: ^4.13.18
+        version: 4.13.18
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.6
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6))
+
+  apps/worker:
+    dependencies:
+      '@hono/node-server':
+        specifier: ^2.1.8
+        version: 2.1.8(hono@4.13.18)
+      '@openmill/assets':
+        specifier: workspace:*
+        version: link:../../packages/assets
+      '@openmill/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@openmill/server':
+        specifier: workspace:*
+        version: link:../server
       hono:
         specifier: ^4.13.18
         version: 4.13.18

@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import * as p from "@clack/prompts";
 import type { JobQuery, JobSummary } from "@openmill/core";
-import type { Client } from "@openmill/server/client";
+import type { Client } from "@openmill/worker/client";
 import pc from "picocolors";
 import { connect } from "./connect.ts";
 import { isCancellableJob, isRequeueableJob, listQuery, type ListOptions } from "./jobs.ts";

@@ -20,6 +20,22 @@
   },
   "overrides": [
     {
+      "files": ["apps/cli/src/**", "apps/worker/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "name": "@openmill/server/testing",
+            "message": "It opens the state server's database, so only tests may use it."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "**/test-helpers.ts"],
+      "rules": { "no-restricted-imports": "off" }
+    },
+    {
       "files": ["**/*.test.ts", "**/*.test.tsx"],
       "rules": { "max-lines": "off" }
     }

@@ -5,8 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./client": "./src/http/client.ts",
-    "./config": "./src/sys/config-store.ts"
+    "./client": "./src/client.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "dev": "node --watch src/main.ts",
@@ -15,7 +15,6 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.8",
-    "@openmill/assets": "workspace:*",
     "@openmill/core": "workspace:*",
     "@openmill/db": "workspace:*",
     "hono": "^4.13.18",

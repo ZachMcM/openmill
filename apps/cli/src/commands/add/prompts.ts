@@ -17,7 +17,7 @@ import {
   type ExecutionOverrides,
   type ExecutionSettings,
 } from "@openmill/core";
-import type { Client } from "@openmill/server/client";
+import type { Client } from "@openmill/worker/client";
 import pc from "picocolors";
 import {
   AGENT_OPTIONS,

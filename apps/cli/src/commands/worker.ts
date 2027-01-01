@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { LOCAL_SERVER, resolvePaths } from "@openmill/core";
-import { runWorkerForeground } from "@openmill/server";
-import { readConfig, readOrCreateWorkerId, resolveWorkerName } from "@openmill/server/config";
+import { runWorkerForeground } from "@openmill/worker";
+import { readConfig, readOrCreateWorkerId, resolveWorkerName } from "@openmill/worker/config";
 import { Command } from "commander";
 import pc from "picocolors";
 import pkg from "../../package.json" with { type: "json" };
