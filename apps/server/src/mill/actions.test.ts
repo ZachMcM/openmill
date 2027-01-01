@@ -223,6 +223,11 @@ it("prefers the canonical repoId match over a legacy repoPath row with the same 
 
     expect((await resolveJob(db, "auth", repo)).key).toBe(active.key);
     expect((await resolveJob(db, "auth", "github.com/org/app")).key).toBe(active.key);
+    expect((await resolveJob(db, "auth", { repoId: repo })).key).toBe(legacy.key);
+    expect((await resolveJob(db, "auth", { repoId: "github.com/org/app" })).key).toBe(active.key);
+    await expect(resolveJob(db, "auth", { repoId: "github.com/org/other" })).rejects.toMatchObject({
+      status: 404,
+    });
     expect(legacy.key).not.toBe(active.key);
   } finally {
     rmSync(repo, { recursive: true, force: true });

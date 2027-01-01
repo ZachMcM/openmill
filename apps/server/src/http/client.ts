@@ -6,6 +6,8 @@ import type {
   AdoptRequest,
   HandoffRequest,
   JobListQuery,
+  JobQuery,
+  JobSelector,
   JobsEvent,
   NeedsInputRequest,
   PruneRequest,
@@ -131,8 +133,10 @@ function streamEvents(
   });
 }
 
-function jobRequest(id: string, repo?: string) {
-  return { param: { id }, query: { repo } };
+function jobRequest(id: string, selector?: JobSelector) {
+  const query: JobQuery = typeof selector === "string" ? { repo: selector } : (selector ?? {});
+
+  return { param: { id }, query };
 }
 
 export function createClient(socketPath: string) {
@@ -149,13 +153,14 @@ export function createClient(socketPath: string) {
       suggestId: (json: Pick<AddRequest, "repo" | "target">) =>
         unwrap(api.jobs["suggest-id"].$post({ json })),
       needsInput: (json: NeedsInputRequest) => unwrap(api.jobs["needs-input"].$post({ json })),
-      get: (id: string, repo?: string) => unwrap(api.jobs[":id"].$get(jobRequest(id, repo))),
-      cancel: (id: string, repo?: string) =>
-        unwrap(api.jobs[":id"].cancel.$post(jobRequest(id, repo))),
-      requeue: (id: string, repo?: string) =>
-        unwrap(api.jobs[":id"].requeue.$post(jobRequest(id, repo))),
-      handoff: (id: string, repo: string | undefined, json: HandoffRequest) =>
-        unwrap(api.jobs[":id"].handoff.$post({ ...jobRequest(id, repo), json })),
+      get: (id: string, selector?: JobSelector) =>
+        unwrap(api.jobs[":id"].$get(jobRequest(id, selector))),
+      cancel: (id: string, selector?: JobSelector) =>
+        unwrap(api.jobs[":id"].cancel.$post(jobRequest(id, selector))),
+      requeue: (id: string, selector?: JobSelector) =>
+        unwrap(api.jobs[":id"].requeue.$post(jobRequest(id, selector))),
+      handoff: (id: string, selector: JobSelector | undefined, json: HandoffRequest) =>
+        unwrap(api.jobs[":id"].handoff.$post({ ...jobRequest(id, selector), json })),
       prune: (json: PruneRequest) => unwrap(api.jobs.prune.$post({ json })),
     },
     events: {

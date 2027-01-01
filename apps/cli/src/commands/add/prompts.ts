@@ -287,7 +287,7 @@ export async function promptAdd(
   const existing = jobs.find((job) => job.id === id);
   const saved =
     existing && isUnstarted(existing)
-      ? savedExecution(await client.jobs.get(id, existing.repo))
+      ? savedExecution(await client.jobs.get(id, { repoId: existing.repoId }))
       : undefined;
   const inherited = saved ?? config;
   const settings = resolveExecution(inherited, { runner: options.runner });

@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import * as p from "@clack/prompts";
-import type { JobSummary } from "@openmill/core";
+import type { JobQuery, JobSummary } from "@openmill/core";
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import { connect } from "./connect.ts";
@@ -9,7 +9,9 @@ import { age, answer, isInteractive, state } from "./ui.ts";
 
 type PickCommand = "show" | "cancel" | "requeue" | "hand off";
 
-type JobRef = JobSummary | { id: string; repo: string; state?: undefined };
+type JobRef =
+  | (JobSummary & { selector: JobQuery })
+  | { id: string; selector: JobQuery; state?: undefined };
 
 const EMPTY_MESSAGES: Record<PickCommand, string> = {
   show: "no jobs to show",
@@ -82,7 +84,9 @@ export async function resolveJob(
   const client = await connect();
   const picked = id === undefined ? await pickJob(client, command) : undefined;
   const job: JobRef | undefined =
-    id === undefined ? picked && { ...picked, repo: picked.repoId } : { id, repo: process.cwd() };
+    id === undefined
+      ? picked && { ...picked, selector: { repoId: picked.repoId } }
+      : { id, selector: { repo: process.cwd() } };
 
   return job && { client, job };
 }

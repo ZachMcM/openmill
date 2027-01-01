@@ -20,12 +20,18 @@ describe("canonicalRepoId", () => {
     );
   });
 
-  it("supports non-GitHub hosts and HTTPS ports", () => {
+  it("supports non-GitHub hosts and non-default HTTPS and SSH ports", () => {
     expect(canonicalRepoId("git@gitlab.example.com:Team/Service.git", "/work/svc")).toBe(
       "gitlab.example.com/team/service",
     );
     expect(canonicalRepoId("https://Acme.Ghe.com:8443/Acme/App.git", "/work/app")).toBe(
       "acme.ghe.com:8443/acme/app",
+    );
+    expect(canonicalRepoId("ssh://git@forge.example:2222/Org/App.git", "/work/app")).toBe(
+      "forge.example:2222/org/app",
+    );
+    expect(canonicalRepoId("ssh://git@forge.example:2223/Org/App.git", "/work/app")).toBe(
+      "forge.example:2223/org/app",
     );
   });
 

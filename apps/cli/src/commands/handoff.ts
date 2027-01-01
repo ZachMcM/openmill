@@ -50,7 +50,7 @@ export function handoffCommand(): Command {
       const { client, job } = resolved;
       const agent = named ?? (await pickAgent(job.id));
       const { model, effort } = executionOptions(flags);
-      const result = await client.jobs.handoff(job.id, job.repo, { agent, model, effort });
+      const result = await client.jobs.handoff(job.id, job.selector, { agent, model, effort });
 
       console.log(`${pc.bold(job.id)} is ${state(result.state)}`);
 

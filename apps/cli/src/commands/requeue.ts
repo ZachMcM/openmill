@@ -15,7 +15,7 @@ export function requeueCommand(): Command {
       }
 
       const { client, job } = resolved;
-      const result = await client.jobs.requeue(job.id, job.repo);
+      const result = await client.jobs.requeue(job.id, job.selector);
 
       console.log(`${pc.bold(job.id)} is ${state(result.state)}`);
 

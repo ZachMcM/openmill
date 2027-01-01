@@ -2,6 +2,7 @@ export interface RemoteRef {
   host: string;
   owner: string;
   name: string;
+  sshPort?: string;
 }
 
 export function parseGitRemote(raw: string): RemoteRef | undefined {
@@ -33,13 +34,27 @@ export function parseGitRemote(raw: string): RemoteRef | undefined {
 
   const [owner, rawName] = segments as [string, string];
   const name = rawName.replace(/\.git$/i, "");
-  const host = url.protocol === "http:" || url.protocol === "https:" ? url.host : url.hostname;
 
-  return name === "" ? undefined : { host, owner, name };
+  if (name === "") {
+    return undefined;
+  }
+
+  const isHttp = url.protocol === "http:" || url.protocol === "https:";
+  const host = isHttp ? url.host : url.hostname;
+  const sshPort =
+    !isHttp && url.port && !(url.protocol === "ssh:" && url.port === "22") ? url.port : undefined;
+
+  return sshPort ? { host, owner, name, sshPort } : { host, owner, name };
 }
 
 export function canonicalRepoId(remoteUrl: string | undefined, repoPath: string): string {
   const remote = remoteUrl === undefined ? undefined : parseGitRemote(remoteUrl);
 
-  return remote ? `${remote.host}/${remote.owner}/${remote.name}`.toLowerCase() : repoPath;
+  if (!remote) {
+    return repoPath;
+  }
+
+  const host = remote.sshPort ? `${remote.host}:${remote.sshPort}` : remote.host;
+
+  return `${host}/${remote.owner}/${remote.name}`.toLowerCase();
 }

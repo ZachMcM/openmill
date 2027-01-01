@@ -421,6 +421,30 @@ export function graphFor(repoJobs: Job[], edges: Array<[number, number]>): Map<s
   return graph;
 }
 
+// Returns block reasons for jobs whose persisted dependencies point outside their repoId group.
+export function crossGroupBlocks(
+  repoByKey: ReadonlyMap<number, Job>,
+  allByKey: ReadonlyMap<number, Job>,
+  edges: ReadonlyArray<readonly [number, number]>,
+): Map<string, string> {
+  const reasons = new Map<string, string>();
+
+  for (const [jobKey, depKey] of edges) {
+    const job = repoByKey.get(jobKey);
+
+    if (!job || repoByKey.has(depKey) || reasons.has(job.id)) {
+      continue;
+    }
+
+    const dep = allByKey.get(depKey);
+    const label = dep ? `${dep.id} (${dep.repoId})` : `#${depKey}`;
+
+    reasons.set(job.id, `dependency ${label} is in another repo group`);
+  }
+
+  return reasons;
+}
+
 export function repoGraph(db: Queryable, repoId: string): Map<string, string[]> {
   return graphFor(
     listJobs(db).filter((job) => job.repoId === repoId),

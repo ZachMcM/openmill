@@ -95,9 +95,11 @@ describe("parseGitRemote and sameRepository", () => {
     const gheHttps = parseGitRemote("https://acme.ghe.com:8443/acme/app.git")!;
     const gheOtherPort = parseGitRemote("https://acme.ghe.com:9443/acme/app.git")!;
     const gheSsh = parseGitRemote("ssh://git@acme.ghe.com:22/acme/app.git")!;
+    const gheCustomSsh = parseGitRemote("ssh://git@acme.ghe.com:2222/acme/app.git")!;
 
     expect(sameRepository(gheHttps, ghePr)).toBe(true);
     expect(sameRepository(gheSsh, ghePr)).toBe(true);
+    expect(sameRepository(gheCustomSsh, ghePr)).toBe(true);
     expect(sameRepository(gheOtherPort, ghePr)).toBe(false);
   });
 });

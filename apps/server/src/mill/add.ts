@@ -1,4 +1,5 @@
 import {
+  FINISHED_STATES,
   SESSION_STATES,
   branchName,
   canTransition,
@@ -22,6 +23,7 @@ import {
 import {
   insertJob,
   latestRun,
+  listJobs,
   setDependencies,
   updateJob,
   updateRun,
@@ -34,7 +36,6 @@ import { listJobBranchIds } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
 import {
   derivedBase,
-  jobsById,
   normalizeAddRequests,
   resolveDerivedId,
   sameReusableTarget,
@@ -278,7 +279,14 @@ function planRepoBatch(
   config: Config,
   defaults: readonly ExecutionOverrides[],
 ): RepoBatchPlan {
-  const existing = jobsById(tx, repoId);
+  const allJobs = listJobs(tx);
+  const existing = new Map(
+    allJobs.filter((job) => job.repoId === repoId).map((job) => [job.id, job]),
+  );
+  const repoPaths = new Set(items.map((item) => item.repoPath));
+  const checkoutIds = allJobs
+    .filter((job) => job.repoId !== repoId && repoPaths.has(job.repoPath))
+    .map((job) => job.id);
   const explicitIds = new Set<string>();
 
   for (const item of items) {
@@ -296,7 +304,7 @@ function planRepoBatch(
     explicitIds.add(item.explicitId);
   }
 
-  const taken = new Set([...existing.keys(), ...branchIds, ...explicitIds]);
+  const taken = new Set([...existing.keys(), ...checkoutIds, ...branchIds, ...explicitIds]);
   const plannedIds = new Set<string>();
   const plannedDerived: Array<{ id: string; target: AddRequest["target"] }> = [];
   const plans: PlannedJob[] = [];
@@ -368,6 +376,22 @@ function planRepoBatch(
       throw new ApiError(400, formatError(item.index, id, settings.error));
     }
 
+    const repoPath = job?.repoPath ?? item.repoPath;
+    const collision = checkoutCollision(allJobs, {
+      id,
+      repoPath,
+      existingKey: job?.key,
+      branch: job ? job.branchName : branchName(id),
+      worktree:
+        !job || job.runner !== settings.value.runner
+          ? worktreePath(ctx.paths, repoPath, id)
+          : job.worktreePath,
+    });
+
+    if (collision !== undefined) {
+      throw new ApiError(409, formatError(item.index, id, collision));
+    }
+
     plans.push({
       index: item.index,
       id,
@@ -393,6 +417,45 @@ function planRepoBatch(
   }
 
   return { repoId, existing, plans };
+}
+
+function checkoutCollision(
+  allJobs: readonly Job[],
+  target: {
+    id: string;
+    repoPath: string;
+    existingKey: number | undefined;
+    branch: string;
+    worktree: string;
+  },
+): string | undefined {
+  for (const other of allJobs) {
+    if (other.key === target.existingKey) {
+      continue;
+    }
+
+    if (
+      target.existingKey === undefined &&
+      other.repoPath === target.repoPath &&
+      other.id === target.id
+    ) {
+      return `job ${target.id} already exists on ${target.repoPath} under ${other.repoId} (${other.state})`;
+    }
+
+    if (other.worktreePath === target.worktree) {
+      return `worktree ${target.worktree} is already used by job ${other.id} (${other.state})`;
+    }
+
+    if (
+      other.repoPath === target.repoPath &&
+      other.branchName === target.branch &&
+      !FINISHED_STATES.includes(other.state as JobState)
+    ) {
+      return `branch ${JSON.stringify(target.branch)} is already tracked by job ${other.id} (${other.state})`;
+    }
+  }
+
+  return undefined;
 }
 
 function jobFields(request: AddRequest) {

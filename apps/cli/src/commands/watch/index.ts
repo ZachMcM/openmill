@@ -179,7 +179,7 @@ async function watch(options: ListOptions): Promise<void> {
     }
 
     void client.jobs
-      .get(job.id, job.repoId)
+      .get(job.id, { repoId: job.repoId })
       .then((loaded) => {
         if (request === detailRequest) {
           detail = loaded;
@@ -218,7 +218,7 @@ async function watch(options: ListOptions): Promise<void> {
 
   const executeCancel = (activeClient: Client, job: JobSummary) => {
     runAction(`cancelling ${job.id}…`, async () => {
-      const result = await activeClient.jobs.cancel(job.id, job.repoId);
+      const result = await activeClient.jobs.cancel(job.id, { repoId: job.repoId });
 
       const note = cancelNote(job.id, result);
 
@@ -272,7 +272,7 @@ async function watch(options: ListOptions): Promise<void> {
     }
 
     runAction(`requeueing ${job.id}…`, async () => {
-      const result = await activeClient.jobs.requeue(job.id, job.repoId);
+      const result = await activeClient.jobs.requeue(job.id, { repoId: job.repoId });
 
       if (result.reopened) {
         return {

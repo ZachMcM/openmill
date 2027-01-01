@@ -98,6 +98,25 @@ function legacyComponents(
     }
   }
 
+  // Keep PR stacks without explicit dependency edges in the same component so stackedOn stays intact.
+  const byCheckoutAndBranch = Map.groupBy(
+    candidates,
+    (job) => `${job.repoPath}\0${job.branchName}`,
+  );
+
+  for (const job of candidates) {
+    if (job.prBaseBranch === null || job.state === "merged" || job.state === "cancelled") {
+      continue;
+    }
+
+    for (const parent of byCheckoutAndBranch.get(`${job.repoPath}\0${job.prBaseBranch}`) ?? []) {
+      if (parent.key !== job.key) {
+        neighbors.get(job.key)?.push(parent.key);
+        neighbors.get(parent.key)?.push(job.key);
+      }
+    }
+  }
+
   const visited = new Set<number>();
   const components: Job[][] = [];
 

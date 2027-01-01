@@ -24,14 +24,6 @@ export interface NormalizedAddRequest {
   dependsOn: string[];
 }
 
-export function jobsById(db: Queryable, repoId: string): Map<string, Job> {
-  return new Map(
-    listJobs(db)
-      .filter((job) => job.repoId === repoId)
-      .map((job) => [job.id, job]),
-  );
-}
-
 export async function suggestJobId(
   db: Queryable,
   repoPath: string,
@@ -41,8 +33,14 @@ export async function suggestJobId(
     listJobBranchIds(repoPath),
     resolveRepoId(repoPath),
   ]);
-  const existing = jobsById(db, repoId);
-  const taken = new Set([...existing.keys(), ...branchIds]);
+  const allJobs = listJobs(db);
+  const existing = new Map(
+    allJobs.filter((job) => job.repoId === repoId).map((job) => [job.id, job]),
+  );
+  const checkoutIds = allJobs
+    .filter((job) => job.repoPath === repoPath && job.repoId !== repoId)
+    .map((job) => job.id);
+  const taken = new Set([...existing.keys(), ...checkoutIds, ...branchIds]);
 
   return resolveDerivedId(target, undefined, existing, taken);
 }

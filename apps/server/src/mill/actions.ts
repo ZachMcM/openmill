@@ -14,6 +14,7 @@ import {
   type JobDetail,
   type JobList,
   type JobListQuery,
+  type JobSelector,
   type JobState,
   type JobSummary,
   type RequeueResult,
@@ -105,11 +106,23 @@ function jobLinks(
   return links;
 }
 
-export async function resolveJob(db: Queryable, id: string, repo?: string): Promise<Job> {
+export async function resolveJob(db: Queryable, id: string, selector?: JobSelector): Promise<Job> {
+  const repo = typeof selector === "string" ? selector : selector?.repo;
+  const exactRepoId = typeof selector === "string" ? undefined : selector?.repoId;
   const matches = findJobsById(db, id);
 
   if (matches.length === 0) {
     throw new ApiError(404, `no job with id ${id}`);
+  }
+
+  if (exactRepoId !== undefined) {
+    const match = matches.find((job) => job.repoId === exactRepoId);
+
+    if (!match) {
+      throw new ApiError(404, `no job with id ${id} in ${exactRepoId}`);
+    }
+
+    return match;
   }
 
   if (matches.length === 1) {
@@ -123,23 +136,15 @@ export async function resolveJob(db: Queryable, id: string, repo?: string): Prom
   if (root !== undefined && repoId !== undefined) {
     const byCheckout = matches.filter((job) => job.repoPath === root);
 
-    if (byCheckout.length === 1) {
-      match = byCheckout[0];
-    } else if (byCheckout.length > 1) {
-      match = byCheckout.find((job) => job.repoId === repoId);
-    } else {
-      match = matches.find((job) => job.repoId === repoId);
-    }
+    match =
+      byCheckout.length === 1
+        ? byCheckout[0]
+        : (byCheckout.length > 1 ? byCheckout : matches).find((job) => job.repoId === repoId);
   } else if (repo !== undefined) {
-    match = matches.find((job) => job.repoId === repo);
+    const byPath = matches.filter((job) => job.repoPath === repo);
 
-    if (!match) {
-      const byPath = matches.filter((job) => job.repoPath === repo);
-
-      if (byPath.length === 1) {
-        match = byPath[0];
-      }
-    }
+    match =
+      matches.find((job) => job.repoId === repo) ?? (byPath.length === 1 ? byPath[0] : undefined);
   }
 
   if (!match) {

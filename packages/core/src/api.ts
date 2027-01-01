@@ -223,7 +223,14 @@ export interface PruneResult {
   keptWorktrees: Array<{ id: string; worktree: string; reason: string }>;
 }
 
-export const jobQuerySchema = z.object({ repo: z.string().optional() });
+export const jobQuerySchema = z.object({
+  repo: z.string().optional(),
+  repoId: z.string().min(1).optional(),
+});
+
+export type JobQuery = z.infer<typeof jobQuerySchema>;
+
+export type JobSelector = string | JobQuery;
 
 export const jobListQuerySchema = z.object({
   since: z.iso.datetime({ offset: true }).optional(),

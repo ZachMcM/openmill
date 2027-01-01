@@ -56,8 +56,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   try {
     db = openDb(paths.db);
 
+    let started = false;
     const config: ConfigStore = await createConfigStore(paths.config, {
-      onChange: () => mill?.schedule(),
+      onChange: () => {
+        if (started) {
+          mill?.schedule();
+        }
+      },
       signal: shutdown.signal,
       log: options.log,
     });
@@ -86,8 +91,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       }).fetch,
     }) as Server;
 
-    await mill.reconcile();
+    await mill.prepare();
     await listen(server, paths.socket);
+    started = true;
+    mill.start();
   } catch (error) {
     await close();
     throw error;

@@ -20,7 +20,7 @@ export function showCommand(): Command {
       }
 
       const { client, job: ref } = resolved;
-      const job = await client.jobs.get(ref.id, ref.repo);
+      const job = await client.jobs.get(ref.id, ref.selector);
 
       if (flags.json) {
         console.log(JSON.stringify(job, null, 2));
