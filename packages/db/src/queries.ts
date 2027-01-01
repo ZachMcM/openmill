@@ -301,3 +301,7 @@ export function updateObservation(
 ): void {
   update(db, prObservations, patch, "jobKey = ?", jobKey);
 }
+
+export function deleteObservation(db: Queryable, jobKey: number): void {
+  db.$client.prepare("DELETE FROM pr_observations WHERE jobKey = ?").run(jobKey);
+}

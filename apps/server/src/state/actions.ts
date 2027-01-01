@@ -46,7 +46,7 @@ export function cancelStateJob(
       throw new StateApiError(409, `${current.id} is ${current.state} and can't be cancelled`);
     }
 
-    const pendingInterrupt = current.threadId !== null;
+    const pendingInterrupt = current.threadId !== null || current.state === "running";
 
     updateJob(tx, current.key, {
       state: "cancelled",
@@ -161,9 +161,10 @@ export function pruneStateJobs(
 
   if (dryRun) {
     const { prune, held } = selectPrunable(listJobs(db), listDependencies(db), filter);
+    const ready = prune.filter((job) => job.pendingAction !== "cancel");
 
     return {
-      pruned: prune.map(prunedSummary),
+      pruned: ready.map(prunedSummary),
       pendingCleanup: [],
       held: held.map(({ job, dependents }) => ({
         ...prunedSummary(job),
@@ -179,6 +180,11 @@ export function pruneStateJobs(
     const pendingCleanup: Job[] = [];
 
     for (const job of prune) {
+      // Hold jobs whose owning worker has not yet acknowledged a cancel interrupt.
+      if (job.pendingAction === "cancel") {
+        continue;
+      }
+
       if (
         CLEANED_STATES.includes(job.state as JobState) &&
         job.workerId !== null &&

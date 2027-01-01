@@ -341,6 +341,18 @@ describe("StateStore atomic launch, cancel, requeue, prune, and worker ops", () 
       prUrl: "https://github.com/acme/widget/pull/41",
     });
 
+    // While active still has an unacknowledged cancel interrupt, prune and delete hold it back.
+    const dryBeforeAck = store.prune({ dryRun: true });
+
+    expect(dryBeforeAck.pruned.map((job) => job.id)).toEqual(["merged-job"]);
+    expect(dryBeforeAck.held.map((job) => job.id)).toEqual(["held-parent"]);
+    expect(catchApiError(() => store.deleteJob(activeKey, WORKER_A.workerId))?.status).toBe(409);
+
+    const beforeAckUpdatedAt = store.resolve("active").updatedAt.getTime();
+
+    store.patchJob(activeKey, { pendingAction: null });
+    expect(store.resolve("active").updatedAt.getTime()).toBe(beforeAckUpdatedAt);
+
     const dry = store.prune({ dryRun: true });
 
     expect(dry.pruned.map((job) => job.id).toSorted()).toEqual(["active", "merged-job"]);
@@ -479,16 +491,118 @@ describe("StateStore atomic launch, cancel, requeue, prune, and worker ops", () 
     expect(listedB.jobs.map((job) => job.id)).toEqual(["feat-auth-ui"]);
     expect(listedB.jobs[0]?.dependsOn).toEqual(["feat-auth"]);
 
-    // Force requeue resets a running job and transfers ownership.
-    const forced = addJob("feat-auth", WORKER_B, { force: true });
+    // Cross-worker force requeue is rejected; owning worker force requeue resets the job.
+    expect(catchApiError(() => addJob("feat-auth", WORKER_B, { force: true }))?.status).toBe(409);
+    expect(store.resolve("feat-auth").workerId).toBe(WORKER_A.workerId);
+
+    const forced = addJob("feat-auth", WORKER_A, { force: true });
 
     expect(forced.action).toBe("requeued");
     expect(store.resolve("feat-auth")).toMatchObject({
       state: "queued",
-      workerId: WORKER_B.workerId,
+      workerId: WORKER_A.workerId,
       prUrl: null,
     });
     expect(changeCount).toBeGreaterThan(0);
+  });
+
+  it("drops cached observation on --force requeue and rejects delayed observations for the old PR", () => {
+    addJob("replace", WORKER_A);
+
+    const key = keyOf("replace");
+    const oldPr = "https://github.com/acme/widget/pull/501";
+
+    store.claimLaunch(key, WORKER_A.workerId);
+    store.patchJob(key, { state: "done", prUrl: oldPr, prBaseBranch: "main" });
+    store.saveObservation(key, {
+      workerId: WORKER_A.workerId,
+      prUrl: oldPr,
+      polledAt: 1_765_000_000_000,
+      state: "OPEN",
+      headSha: "old-sha",
+      checks: { state: "SUCCESS", checks: [] },
+    });
+
+    expect(store.workerSnapshot(WORKER_A.workerId).observations).toHaveLength(1);
+
+    // Same-worker force requeue clears prUrl and deletes the old observation.
+    addJob("replace", WORKER_A, { force: true });
+    expect(store.workerSnapshot(WORKER_A.workerId).observations).toEqual([]);
+
+    // Delayed MERGED observation from the old PR is rejected and does not finish the replacement.
+    expect(
+      catchApiError(() =>
+        store.saveObservation(key, {
+          workerId: WORKER_B.workerId,
+          prUrl: oldPr,
+          polledAt: 1_765_000_001_000,
+          state: "MERGED",
+          headSha: "old-sha",
+          checks: { state: "SUCCESS", checks: [] },
+        }),
+      )?.status,
+    ).toBe(409);
+    expect(store.resolve("replace")).toMatchObject({ state: "queued", prUrl: null });
+  });
+
+  it("isolates dependency edges by repo when two repos share short job IDs", () => {
+    const repoB = "github.com/acme/other";
+
+    addJob("parent", WORKER_A, { repoId: REPO_ID });
+    addJob("child", WORKER_A, { repoId: REPO_ID, dependsOn: ["parent"] });
+    addJob("parent", WORKER_B, { repoId: repoB });
+    addJob("child", WORKER_B, { repoId: repoB });
+
+    // Repo A's child is waiting on repo A's parent, while repo B's independent child can claim.
+    expect(
+      catchApiError(() => store.claimLaunch(keyOf("child", REPO_ID), WORKER_A.workerId))?.status,
+    ).toBe(409);
+    expect(store.claimLaunch(keyOf("child", repoB), WORKER_B.workerId).job).toMatchObject({
+      id: "child",
+      repoId: repoB,
+      state: "running",
+    });
+  });
+
+  it("guards in-flight launch cancel and patchJob state preconditions", () => {
+    addJob("inflight", WORKER_A);
+
+    const key = keyOf("inflight");
+
+    store.claimLaunch(key, WORKER_A.workerId);
+
+    // Cancel while running even before threadId is attached sets pendingAction: "cancel".
+    const cancelled = store.cancel(store.resolve("inflight"));
+
+    expect(cancelled).toMatchObject({ state: "cancelled", pendingInterrupt: true });
+    expect(store.resolve("inflight").pendingAction).toBe("cancel");
+
+    // Attaching threadId to the cancelled job is rejected with 409.
+    expect(
+      catchApiError(() =>
+        store.patchJob(key, {
+          from: ["running"],
+          threadId: "rex-late-tab",
+          sessionLabel: "dev:inflight",
+        }),
+      )?.status,
+    ).toBe(409);
+    expect(catchApiError(() => store.patchJob(key, { threadId: "rex-late-tab" }))?.status).toBe(
+      409,
+    );
+    expect(store.resolve("inflight").threadId).toBeNull();
+
+    // Only clearing pendingAction: null is allowed on a cancelled job.
+    store.patchJob(key, { pendingAction: null });
+    expect(store.resolve("inflight").pendingAction).toBeNull();
+
+    // `from` precondition also rejects stale state transitions on active jobs.
+    addJob("guarded", WORKER_A);
+    const guardedKey = keyOf("guarded");
+
+    expect(
+      catchApiError(() => store.patchJob(guardedKey, { from: ["running"], state: "done" }))?.status,
+    ).toBe(409);
   });
 
   it("clears pendingAction: prune when a closed job reopens via observation or patch", () => {

@@ -30,16 +30,17 @@ export type JobLinks = Pick<JobSummary, "dependsOn" | "parentId">;
 
 export function graphFor(
   repoJobs: readonly Job[],
-  byKey: ReadonlyMap<number, Job>,
   edges: ReadonlyArray<readonly [number, number]>,
 ): Map<string, string[]> {
+  // Key strictly by repoJobs so edges from other repos with overlapping short IDs cannot leak in.
+  const byKey = new Map(repoJobs.map((job) => [job.key, job]));
   const graph = new Map<string, string[]>(repoJobs.map((job) => [job.id, []]));
 
   for (const [jobKey, dependsOnKey] of edges) {
     const job = byKey.get(jobKey);
     const dep = byKey.get(dependsOnKey);
 
-    if (job && dep && graph.has(job.id) && graph.has(dep.id)) {
+    if (job && dep) {
       graph.get(job.id)?.push(dep.id);
     }
   }
@@ -48,13 +49,9 @@ export function graphFor(
 }
 
 export function repoGraph(db: Queryable, repoId: string): Map<string, string[]> {
-  const jobs = listJobs(db);
+  const repoJobs = listJobs(db).filter((job) => job.repoId === repoId);
 
-  return graphFor(
-    jobs.filter((job) => job.repoId === repoId),
-    new Map(jobs.map((job) => [job.key, job])),
-    listDependencies(db),
-  );
+  return graphFor(repoJobs, listDependencies(db));
 }
 
 // A merged parent's branch is deleted, so stack on the nearest ancestor that still has one.
@@ -85,9 +82,8 @@ export function recomputeRepoWaiting(db: Queryable, repoId: string): void {
     return;
   }
 
-  const byKey = new Map(allJobs.map((job) => [job.key, job]));
   const byId = new Map(repoJobs.map((job) => [job.id, job]));
-  const graph = graphFor(repoJobs, byKey, listDependencies(db));
+  const graph = graphFor(repoJobs, listDependencies(db));
   const states = new Map<string, SchedulableJob>(
     repoJobs.map((job) => [
       job.id,
@@ -148,8 +144,7 @@ export function jobLinks(
   const links = new Map<number, JobLinks>();
 
   for (const repoJobs of Map.groupBy(allJobs, (job) => job.repoId).values()) {
-    const byKey = new Map(repoJobs.map((job) => [job.key, job]));
-    const graph = graphFor(repoJobs, byKey, edges);
+    const graph = graphFor(repoJobs, edges);
     const passedOver = new Set(
       repoJobs
         .filter(

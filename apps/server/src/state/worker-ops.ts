@@ -200,7 +200,14 @@ export function patchWorkerJob(db: Db, jobKey: number, patch: StatePatchJobReque
       throw new StateApiError(409, `job ${job.id} belongs to another worker`);
     }
 
-    const { workerId: _workerId, parentMoved, parentMerged, ...fields } = patch;
+    if (patch.from !== undefined && !patch.from.includes(job.state as JobState)) {
+      throw new StateApiError(
+        409,
+        `job ${job.id} is ${job.state}, expected ${patch.from.join(" or ")}`,
+      );
+    }
+
+    const { workerId: _workerId, from: _from, parentMoved, parentMerged, ...fields } = patch;
     const stateChanging = fields.state !== undefined && fields.state !== job.state;
 
     if (stateChanging && !canTransition(job.state as JobState, fields.state as JobState)) {
@@ -210,6 +217,18 @@ export function patchWorkerJob(db: Db, jobKey: number, patch: StatePatchJobReque
     const dbPatch: Partial<NewJob> = {};
 
     assignDefined(dbPatch, fields);
+
+    if (job.state === "cancelled") {
+      const onlyClearPendingAction =
+        parentMoved === undefined &&
+        parentMerged === undefined &&
+        Object.keys(dbPatch).every((key) => key === "pendingAction") &&
+        (dbPatch.pendingAction === undefined || dbPatch.pendingAction === null);
+
+      if (!onlyClearPendingAction) {
+        throw new StateApiError(409, `job ${job.id} is cancelled and cannot be modified`);
+      }
+    }
 
     if (stateChanging) {
       const nextState = fields.state as JobState;
@@ -250,7 +269,7 @@ export function patchWorkerJob(db: Db, jobKey: number, patch: StatePatchJobReque
     } else if (stateChanging && fields.state === "merged" && current.prBaseBranch) {
       const obs = getObservation(tx, jobKey);
 
-      if (obs?.headSha) {
+      if (obs && obs.prUrl === current.prUrl && obs.headSha) {
         markDependents(tx, current, { base: current.prBaseBranch, cut: obs.headSha });
       }
     }
@@ -308,6 +327,10 @@ export function deleteWorkerJob(
       throw new StateApiError(409, `job ${job.id} is ${job.state} and cannot be deleted`);
     }
 
+    if (job.pendingAction === "cancel") {
+      throw new StateApiError(409, `job ${job.id} still has a pending cancel interrupt`);
+    }
+
     const activeDependent = listDependencies(tx)
       .filter(([, dependsOnKey]) => dependsOnKey === jobKey)
       .map(([dependentKey]) => getJob(tx, dependentKey))
@@ -339,7 +362,7 @@ function applyJobPatch(tx: Queryable, jobKey: number, patch: Partial<NewJob>): v
     return;
   }
 
-  if (keys.every((key) => key === "prTitle" || key === "sessionLabel")) {
+  if (keys.every((key) => key === "prTitle" || key === "sessionLabel" || key === "pendingAction")) {
     if (patch.prTitle !== undefined && patch.prTitle !== null) {
       setPrTitle(tx, jobKey, patch.prTitle);
     } else if (patch.prTitle === null) {
@@ -348,6 +371,10 @@ function applyJobPatch(tx: Queryable, jobKey: number, patch: Partial<NewJob>): v
 
     if (patch.sessionLabel !== undefined) {
       setSessionLabel(tx, jobKey, patch.sessionLabel);
+    }
+
+    if (patch.pendingAction !== undefined) {
+      setPendingAction(tx, jobKey, patch.pendingAction);
     }
 
     return;

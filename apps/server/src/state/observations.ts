@@ -40,37 +40,42 @@ export function saveWorkerObservation(
       throw new StateApiError(404, `no job with key ${jobKey}`);
     }
 
+    if (job.prUrl === null || job.prUrl !== input.prUrl) {
+      throw new StateApiError(409, `job ${job.id} does not track PR ${input.prUrl}`);
+    }
+
     const existingObs = getObservation(tx, jobKey);
+    const matchingObs = existingObs?.prUrl === input.prUrl ? existingObs : undefined;
     const isSiblingObserver =
       input.workerId !== undefined && job.workerId !== null && input.workerId !== job.workerId;
     const preserveOwnerDetails =
-      isSiblingObserver && existingObs !== undefined && input.state === "OPEN";
+      isSiblingObserver && matchingObs !== undefined && input.state === "OPEN";
 
     saveObservation(tx, {
       jobKey,
       prUrl: input.prUrl,
       polledAt: new Date(input.polledAt),
       state: input.state,
-      headSha: preserveOwnerDetails ? existingObs.headSha : input.headSha,
-      checks: preserveOwnerDetails ? existingObs.checks : input.checks,
+      headSha: preserveOwnerDetails ? matchingObs.headSha : input.headSha,
+      checks: preserveOwnerDetails ? matchingObs.checks : input.checks,
       unresolvedThreads: preserveOwnerDetails
-        ? existingObs.unresolvedThreads
+        ? matchingObs.unresolvedThreads
         : (input.unresolvedThreads ?? []),
-      heldThreads: preserveOwnerDetails ? existingObs.heldThreads : (input.heldThreads ?? []),
+      heldThreads: preserveOwnerDetails ? matchingObs.heldThreads : (input.heldThreads ?? []),
       latestReviewId: preserveOwnerDetails
-        ? existingObs.latestReviewId
+        ? matchingObs.latestReviewId
         : (input.latestReviewId ?? null),
       threadComments: preserveOwnerDetails
-        ? existingObs.threadComments
+        ? matchingObs.threadComments
         : (input.threadComments ?? {}),
       changesRequestedReviewId: preserveOwnerDetails
-        ? existingObs.changesRequestedReviewId
+        ? matchingObs.changesRequestedReviewId
         : (input.changesRequestedReviewId ?? null),
       readyNotifiedSha:
         input.readyNotifiedSha !== undefined
           ? input.readyNotifiedSha
-          : (existingObs?.readyNotifiedSha ?? null),
-      mergeable: input.mergeable !== undefined ? input.mergeable : (existingObs?.mergeable ?? null),
+          : (matchingObs?.readyNotifiedSha ?? null),
+      mergeable: input.mergeable !== undefined ? input.mergeable : (matchingObs?.mergeable ?? null),
     });
 
     if (input.prTitle !== undefined) {

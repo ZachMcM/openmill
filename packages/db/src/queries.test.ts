@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { openDb, type Db } from "./client.ts";
 import {
   deleteJobs,
+  deleteObservation,
   getJob,
   getObservation,
   getRun,
@@ -230,4 +231,7 @@ test("batches runs and observations by job keys and sets pendingAction without b
     pendingAction: "prune",
     updatedAt: a.updatedAt,
   });
+
+  deleteObservation(db, b.key);
+  expect(getObservation(db, b.key)).toBeUndefined();
 });

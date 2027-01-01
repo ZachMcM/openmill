@@ -344,6 +344,7 @@ export const parentMergedSchema = z.object({
 
 export const statePatchJobSchema = z.object({
   workerId: z.string().min(1).optional(),
+  from: z.array(z.enum(JOB_STATES)).min(1).optional(),
   state: z.enum(JOB_STATES).optional(),
   baseBranch: z.string().nullable().optional(),
   prBaseBranch: z.string().nullable().optional(),

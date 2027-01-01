@@ -13,6 +13,7 @@ import {
   type StateAddJobInput,
 } from "@openmill/core";
 import {
+  deleteObservation,
   insertJob,
   latestRun,
   setDependencies,
@@ -74,6 +75,7 @@ export function addStateJobs(
         repoId,
         items,
         branchIdsByRepo[repoId] ?? [],
+        request.workerId,
         request.worktreesDir,
         formatError,
       ),
@@ -187,6 +189,9 @@ function writePlannedJob(
       result: { status: "cancelled", reason: "re-queued with --force" },
     });
   }
+
+  // Drop any cached PR observation so a delayed poll for the old PR cannot affect the new run.
+  deleteObservation(tx, plan.job.key);
 
   updateJob(tx, plan.job.key, {
     ...targetFields,
@@ -303,6 +308,7 @@ function planRepoBatch(
   repoId: string,
   items: readonly NormalizedJob[],
   branchIds: readonly string[],
+  workerId: string,
   batchWorktreesDir: string | undefined,
   formatError: JobErrorFormatter,
 ): RepoBatchPlan {
@@ -369,6 +375,17 @@ function planRepoBatch(
     } else if (isUnstarted(job)) {
       action = "updated";
     } else if (item.input.force) {
+      if (job.workerId !== null && job.workerId !== workerId) {
+        throw new StateApiError(
+          409,
+          formatError(
+            item.index,
+            id,
+            `${id} belongs to worker ${job.workerName ?? job.workerId}; cancel and prune it first, or re-queue with --force on that worker`,
+          ),
+        );
+      }
+
       if (job.state !== "awaiting_push" && !canTransition(job.state as JobState, "queued")) {
         throw new StateApiError(
           409,
