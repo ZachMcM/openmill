@@ -299,6 +299,11 @@ async function watch(options: ListOptions): Promise<void> {
       return;
     }
 
+    // The worker may come back on another server, where the same ID is a different job.
+    if (disconnected && key.kind === "action") {
+      return;
+    }
+
     if (view.confirmCancelKey !== null) {
       if (key.kind === "confirm") {
         const target = confirmCancelJob(view, jobs);
@@ -415,6 +420,7 @@ async function watch(options: ListOptions): Promise<void> {
 
       if (tty) {
         disconnected = true;
+        view = { ...view, confirmCancelKey: null };
         render();
       }
 

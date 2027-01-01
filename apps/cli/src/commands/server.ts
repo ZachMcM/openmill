@@ -13,6 +13,7 @@ import pc from "picocolors";
 import pkg from "../../package.json" with { type: "json" };
 import {
   connect,
+  isUnlocked,
   legacyDaemonStatus,
   localClient,
   stopLegacyServer,
@@ -26,6 +27,7 @@ import {
   chooseServerName,
   chooseSshTarget,
   confirmSwitch,
+  currentServer,
   newServerName,
   onlineWorkers,
   requireServer,
@@ -40,16 +42,6 @@ interface ForceOption {
 }
 
 const FORCE_HELP = "don't ask for confirmation";
-
-// The running worker keeps its server until it restarts, so it knows better than config.json.
-async function currentServer(): Promise<string> {
-  const [status, config] = await Promise.all([
-    workerStatus(localClient()),
-    readConfig(resolvePaths().config),
-  ]);
-
-  return status?.activeServer ?? config.activeServer;
-}
 
 async function reportSwitch(client: Client, name: string): Promise<void> {
   const problem = serverProblem(await client.status());
@@ -303,7 +295,7 @@ async function stopLocal(force: boolean): Promise<void> {
     if (shared) {
       await shared.shutdown();
 
-      if (!(await waitFor(async () => (await legacyDaemonStatus()).kind === "none"))) {
+      if (!(await waitFor(async () => isUnlocked(resolvePaths().pid)))) {
         throw new Error("the openmill server didn't stop");
       }
     }

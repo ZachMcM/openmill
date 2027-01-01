@@ -45,7 +45,13 @@ import {
 } from "../lib/runners.ts";
 import { settingsProblem } from "../lib/settings.ts";
 import { installSkill, refreshCopiedSkills, selectSkillDirs } from "../lib/skill.ts";
-import { addServer, chooseServerName, chooseSshTarget, confirmSwitch } from "../lib/servers.ts";
+import {
+  addServer,
+  chooseServerName,
+  chooseSshTarget,
+  confirmSwitch,
+  currentServer,
+} from "../lib/servers.ts";
 import { hasCommand, run } from "../lib/system.ts";
 import { Cancelled, answer, handleCancel, step } from "../lib/ui.ts";
 
@@ -245,7 +251,7 @@ async function promptServer(paths: Paths): Promise<void> {
         await addServer(name, await chooseSshTarget(), (message) => p.log.step(message));
       }
 
-      if (await confirmSwitch(activeServer, name)) {
+      if (await confirmSwitch(await currentServer(), name)) {
         await setActiveServer(paths.config, name);
 
         return;

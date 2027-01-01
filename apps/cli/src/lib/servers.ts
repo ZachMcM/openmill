@@ -1,12 +1,13 @@
 import { existsSync } from "node:fs";
 import * as p from "@clack/prompts";
 import {
+  FINISHED_STATES,
+  JOB_STATES,
   LOCAL_SERVER,
   PROTOCOL_VERSION,
   resolvePaths,
   validateServerName,
   type Config,
-  type JobState,
   type WorkerPresence,
   type WorkerStatus,
 } from "@openmill/core";
@@ -21,13 +22,14 @@ import {
   localClient,
   stopLegacyServer,
   stopWorker,
+  workerStatus,
 } from "./connect.ts";
 import { answer, isInteractive, spin, warn } from "./ui.ts";
 
 type Servers = Config["servers"];
 
-// Jobs that stop making progress when their worker leaves the server.
-const ACTIVE_STATES: JobState[] = ["queued", "blocked", "running", "needs_input", "awaiting_push"];
+// Jobs their worker still acts on, including done and failed ones, whose PRs it watches.
+const ACTIVE_STATES = JOB_STATES.filter((state) => !FINISHED_STATES.includes(state));
 
 export function serverLabel(name: string, servers: Servers): string {
   return Object.hasOwn(servers, name) ? `${name} (${servers[name]?.ssh})` : name;
@@ -112,7 +114,6 @@ export async function addServer(
   log(`connecting to ${ssh}`);
 
   const { status, warning } = await verifyRemoteServer({
-    name,
     sshTarget: ssh,
     paths,
     clientVersion: pkg.version,
@@ -137,17 +138,29 @@ export async function addServer(
   log(`saved server ${name}`);
 }
 
+// The running worker keeps its server until it restarts, so it knows better than config.json.
+export async function currentServer(): Promise<string> {
+  const [status, config] = await Promise.all([
+    workerStatus(localClient()),
+    readConfig(resolvePaths().config),
+  ]);
+
+  return status?.activeServer ?? config.activeServer;
+}
+
+// Never starts a worker, which would launch queued jobs on the server it is about to leave.
 async function countActiveJobs(current: string): Promise<number> {
-  if (
-    current === LOCAL_SERVER &&
-    !existsSync(resolvePaths().db) &&
-    !(await isRunning(localClient()))
-  ) {
-    return 0;
+  const client = localClient();
+  const status = await workerStatus(client);
+
+  if (!status) {
+    if (current === LOCAL_SERVER && !existsSync(resolvePaths().db)) {
+      return 0;
+    }
+
+    throw new Error("the local worker isn't running");
   }
 
-  const client = await connect();
-  const status = await client.status();
   const problem = serverProblem(status);
 
   if (problem) {
@@ -165,7 +178,7 @@ async function leavingWarning(current: string, until: string): Promise<string | 
 
     return count === 0
       ? undefined
-      : `You have ${count} active ${count === 1 ? "job" : "jobs"} on ${current}; switching stops this worker from watching ${count === 1 ? "it" : "them"} until ${until}.`;
+      : `You have ${count} active ${count === 1 ? "job" : "jobs"} on ${current}; switching stops this worker from watching ${count === 1 ? "it" : "them"} until ${until}. Don't queue the same ${count === 1 ? "job" : "jobs"} on another server meanwhile, because both would use the same worktree.`;
   } catch (error) {
     // Leaving a server that is gone has to stay possible.
     return `Couldn't check for active jobs on ${current}: ${(error as Error).message}. If there are any, switching stops this worker from watching them until ${until}.`;

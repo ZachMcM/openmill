@@ -50,15 +50,17 @@ export async function waitFor(
   return false;
 }
 
+// A daemon closes its socket before it releases its lock, and another can't start until then.
+export function isUnlocked(pidPath: string): boolean {
+  return findLiveDaemonOwner({ pid: pidPath, workerPid: pidPath }) === undefined;
+}
+
 export async function stopWorker(client: Client): Promise<void> {
   const paths = resolvePaths();
 
   await client.shutdown();
 
-  // The socket closes before the lock is released, and a new worker can't start until it is.
-  const stopped = async () =>
-    !(await isRunning(client)) &&
-    findLiveDaemonOwner({ pid: paths.workerPid, workerPid: paths.workerPid }) === undefined;
+  const stopped = async () => !(await isRunning(client)) && isUnlocked(paths.workerPid);
 
   if (!(await waitFor(stopped))) {
     throw new Error("the openmill worker didn't stop");
