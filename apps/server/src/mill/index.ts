@@ -31,7 +31,7 @@ import {
 } from "@openmill/core";
 import type { GitHub } from "../github/client.ts";
 import { PrWatcher } from "../github/watcher.ts";
-import { repoRoot } from "../http/validate.ts";
+import { repoRoot } from "../http/errors.ts";
 import { createNotify, type Notify } from "../notifier/index.ts";
 import { SessionWatcher } from "../runner/session-watcher.ts";
 import { unavailableRunnerReason, type Runners } from "../runner/types.ts";

@@ -18,7 +18,7 @@ import {
   type StateJobListQuery,
   type StateJobQuery,
 } from "@openmill/core";
-import { ApiError } from "../http/validate.ts";
+import { ApiError } from "../http/errors.ts";
 import { runnerFor } from "../runner/types.ts";
 import { gitRoot, resolveRepoId } from "../sys/git.ts";
 import type { PendingActionHandler } from "../worker/pending-actions.ts";

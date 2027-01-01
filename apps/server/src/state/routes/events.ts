@@ -1,7 +1,7 @@
 import { stateJobListQuerySchema } from "@openmill/core";
 import { Hono } from "hono";
 import type { EventBus } from "../../sys/events.ts";
-import { validate } from "../errors.ts";
+import { validate } from "../../http/validate.ts";
 import type { StateStore } from "../store.ts";
 import { respondSnapshotStream } from "./sse.ts";
 

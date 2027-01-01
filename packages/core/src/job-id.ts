@@ -7,7 +7,7 @@ import {
   slugify,
   type JobTarget,
   type TargetKind,
-} from "@openmill/core";
+} from "./targets.ts";
 
 export interface ExistingJobTarget {
   id: string;

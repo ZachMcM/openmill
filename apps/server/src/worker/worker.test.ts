@@ -25,7 +25,7 @@ import { StateStore } from "../state/store.ts";
 import { writeConfigValue } from "../sys/config-store.ts";
 import { createEventBus } from "../sys/events.ts";
 import { listenUnixSocket } from "../sys/socket-lock.ts";
-import { findLiveDaemonOwner } from "./local-migration.ts";
+import { findLiveDaemonOwner } from "./legacy-daemon.ts";
 import { WorkerStateSync } from "./state-sync.ts";
 
 const REMOTE_URL = "https://github.com/acme/app.git";

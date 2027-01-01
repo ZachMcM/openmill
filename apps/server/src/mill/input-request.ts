@@ -1,5 +1,5 @@
 import type { NeedsInputRequest, NeedsInputResult, StateJob, StateRun } from "@openmill/core";
-import { ApiError, repoRoot } from "../http/validate.ts";
+import { ApiError, repoRoot } from "../http/errors.ts";
 import { isTracked } from "../runner/session-watcher.ts";
 import { justWentIdle, liveSession } from "../runner/types.ts";
 import { checkedOutBranch, gitDirs, samePath } from "../sys/git.ts";

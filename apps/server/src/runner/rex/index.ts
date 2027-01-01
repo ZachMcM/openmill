@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AgentName } from "@openmill/core";
-import { ApiError } from "../../http/validate.ts";
+import { ApiError } from "../../http/errors.ts";
 import {
   assertOwnsWorktree,
   gitDirs,

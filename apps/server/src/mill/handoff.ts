@@ -11,7 +11,7 @@ import {
   type StateRun,
   type StateTakeover,
 } from "@openmill/core";
-import { ApiError } from "../http/validate.ts";
+import { ApiError } from "../http/errors.ts";
 import { liveSession, runnerFor } from "../runner/types.ts";
 import { errorDetail } from "../sys/exec.ts";
 import type { MillDeps } from "./context.ts";

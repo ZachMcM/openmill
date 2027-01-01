@@ -3,11 +3,8 @@ import { mkdir } from "node:fs/promises";
 import type { Server } from "node:net";
 import { createAdaptorServer } from "@hono/node-server";
 import { resolvePaths } from "@openmill/core";
-import { openDb, type Db } from "@openmill/db";
-import { createEventBus } from "../sys/events.ts";
 import { acquirePidLock, listenUnixSocket } from "../sys/socket-lock.ts";
-import { createStateApp } from "./app.ts";
-import { StateStore } from "./store.ts";
+import { createStateServer, type StateServer } from "./server.ts";
 
 export interface StateServerOptions {
   version: string;
@@ -27,9 +24,8 @@ export async function startStateServer(options: StateServerOptions): Promise<Run
   await mkdir(paths.home, { recursive: true, mode: 0o700 });
   acquirePidLock(paths.pid, "state server");
 
-  const events = createEventBus(options.log);
   const shutdown = new AbortController();
-  let db: Db | undefined;
+  let state: StateServer | undefined;
   let closing: Promise<void> | undefined;
   const closed = Promise.withResolvers<void>();
 
@@ -37,7 +33,7 @@ export async function startStateServer(options: StateServerOptions): Promise<Run
     closing ??= (async () => {
       shutdown.abort();
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      db?.close();
+      state?.close();
       rmSync(paths.socket, { force: true });
       rmSync(paths.pid, { force: true });
       closed.resolve();
@@ -49,21 +45,18 @@ export async function startStateServer(options: StateServerOptions): Promise<Run
   let server: Server;
 
   try {
-    db = openDb(paths.db);
-
-    const store = new StateStore({ db, events });
-    const app = createStateApp(store, {
-      events,
+    state = await createStateServer({
+      dbPath: paths.db,
       version: options.version,
       shutdown: shutdown.signal,
       onShutdown: () => void close(),
+      log: options.log,
     });
-
-    server = createAdaptorServer({ fetch: app.fetch }) as Server;
+    server = createAdaptorServer({ fetch: state.app.fetch }) as Server;
     await listenUnixSocket(server, paths.socket);
   } catch (error) {
     shutdown.abort();
-    db?.close();
+    state?.close();
     rmSync(paths.socket, { force: true });
     rmSync(paths.pid, { force: true });
     throw error;

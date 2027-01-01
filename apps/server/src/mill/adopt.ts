@@ -10,7 +10,7 @@ import {
   type PrRef,
 } from "@openmill/core";
 import type { ViewedPr } from "../github/client.ts";
-import { ApiError } from "../http/validate.ts";
+import { ApiError } from "../http/errors.ts";
 import { resolveWorkerName } from "../sys/config-store.ts";
 import { errorDetail } from "../sys/exec.ts";
 import {

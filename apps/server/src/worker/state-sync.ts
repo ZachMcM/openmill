@@ -12,7 +12,7 @@ import type {
   StateSaveObservationRequest,
   WorkerStateSnapshot,
 } from "@openmill/core";
-import { ApiError } from "../http/validate.ts";
+import { ApiError } from "../http/errors.ts";
 import type { StateClient } from "../state/client.ts";
 
 const DEFAULT_MIN_BACKOFF_MS = 500;

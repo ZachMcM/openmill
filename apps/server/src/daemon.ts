@@ -4,7 +4,6 @@ import type { Server } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createAdaptorServer } from "@hono/node-server";
 import { LOCAL_SERVER, PROTOCOL_VERSION, resolvePaths } from "@openmill/core";
-import { openDb, type Db } from "@openmill/db";
 import { ghCli, type GitHub } from "./github/client.ts";
 import { createApp } from "./http/app.ts";
 import { probeStatus } from "./http/transport.ts";
@@ -13,18 +12,17 @@ import type { Notify } from "./notifier/index.ts";
 import { createRexRunner } from "./runner/rex/index.ts";
 import type { Runners } from "./runner/types.ts";
 import { SshTunnel } from "./ssh/tunnel.ts";
-import { createStateApp } from "./state/app.ts";
 import { createStateClient, type StateClient } from "./state/client.ts";
-import { StateStore } from "./state/store.ts";
+import { createStateServer, type StateServer } from "./state/server.ts";
 import {
   createConfigStore,
   readOrCreateWorkerId,
   resolveWorkerName,
   type ConfigStore,
 } from "./sys/config-store.ts";
-import { createEventBus } from "./sys/events.ts";
+import { resolveRepoId } from "./sys/git.ts";
 import { acquirePidLock, listenUnixSocket } from "./sys/socket-lock.ts";
-import { migrateLocalDb, stopLegacyDaemon } from "./worker/local-migration.ts";
+import { stopLegacyDaemon } from "./worker/legacy-daemon.ts";
 
 // How long to hold worker.sock back for a remote server, so the first command usually finds it
 // connected. The CLI gives the worker 10 seconds to start.
@@ -58,7 +56,7 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
   acquirePidLock(paths.workerPid, "worker");
 
   const shutdown = new AbortController();
-  let localDb: Db | undefined;
+  let localServer: StateServer | undefined;
   let heldLocalDbLock = false;
   let config: ConfigStore | undefined;
   let mill: Mill | undefined;
@@ -93,7 +91,7 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
         runningServer && new Promise<void>((resolve) => runningServer.close(() => resolve())),
         tunnel?.close(),
       ]);
-      localDb?.close();
+      localServer?.close();
 
       if (heldLocalDbLock) {
         rmSync(paths.pid, { force: true });
@@ -129,22 +127,15 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
       // standalone state server can open the same database concurrently.
       acquirePidLock(paths.pid, "local state server");
       heldLocalDbLock = true;
-      localDb = openDb(paths.db);
-      await migrateLocalDb(localDb, {
-        workerId,
-        workerName: resolveWorkerName(config.get()),
-      });
-
-      const localEvents = createEventBus(log);
-      const localStore = new StateStore({ db: localDb, events: localEvents });
-      const localApp = createStateApp(localStore, {
-        events: localEvents,
+      localServer = await createStateServer({
+        dbPath: paths.db,
         version: options.version,
         shutdown: shutdown.signal,
         onShutdown: () => void close(),
+        migration: { workerId, workerName: resolveWorkerName(config.get()), resolveRepoId },
+        log,
       });
-
-      stateClient = createStateClient({ app: localApp });
+      stateClient = createStateClient({ app: localServer.app });
     } else {
       const profile = servers[activeServer];
 

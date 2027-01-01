@@ -20,7 +20,7 @@ import {
   type Db,
 } from "@openmill/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ApiError } from "../http/validate.ts";
+import { ApiError } from "../http/errors.ts";
 import { addBatch, addJob } from "./add.ts";
 import { TEST_WORKER_ID, makeMillDeps, makeRunner } from "./test-helpers.ts";
 

@@ -23,4 +23,4 @@ export {
   probeLegacyDaemon,
   stopLegacyDaemon,
   type LegacyProbe,
-} from "./worker/local-migration.ts";
+} from "./worker/legacy-daemon.ts";

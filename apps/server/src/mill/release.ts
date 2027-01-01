@@ -1,5 +1,5 @@
 import type { RunnerName, StateJob } from "@openmill/core";
-import type { ApiError } from "../http/validate.ts";
+import type { ApiError } from "../http/errors.ts";
 import { errorDetail } from "../sys/exec.ts";
 import {
   findBranchWorktree,

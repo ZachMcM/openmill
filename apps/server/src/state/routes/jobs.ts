@@ -8,7 +8,7 @@ import {
   stateSuggestIdSchema,
 } from "@openmill/core";
 import { Hono } from "hono";
-import { validate } from "../errors.ts";
+import { validate } from "../../http/validate.ts";
 import type { StateStore } from "../store.ts";
 
 export function jobRoutes(store: StateStore) {

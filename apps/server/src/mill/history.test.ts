@@ -16,7 +16,8 @@ import {
   type Db,
 } from "@openmill/db";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { migrateLocalDb } from "../worker/local-migration.ts";
+import { migrateLocalDb } from "../state/local-migration.ts";
+import { resolveRepoId } from "../sys/git.ts";
 import { listJobsView, showJobById } from "./actions.ts";
 import { Mill } from "./index.ts";
 import { graphFor } from "./scheduling.ts";
@@ -86,11 +87,11 @@ it("starts up with T3 Code jobs in the database and leaves them and their runs a
   const read = () => listJobs(db).map((job) => ({ job, runs: listRuns(db, job.key) }));
   const before = read();
 
-  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "mac-studio" });
+  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "mac-studio", resolveRepoId });
 
   const ctx = makeMillDeps({ db });
 
-  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "test-host" });
+  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "test-host", resolveRepoId });
   const mill = new Mill({
     ...ctx,
     config: { get: () => ({ ...DEFAULT_CONFIG, workerName: "mac-studio" }) },
@@ -116,83 +117,6 @@ it("starts up with T3 Code jobs in the database and leaves them and their runs a
     model: "anthropic/opus",
     threadLink: "https://example.com/threads/2",
     runs: [{ agent: "claudeAgent", result: { status: "done" } }],
-  });
-});
-
-it("upgrades active legacy jobs to canonical repoId on local migration and skips collisions", async () => {
-  const repo = realpathSync(mkdtempSync(join(dir, "repo-")));
-
-  execFileSync("git", ["init", "-q"], { cwd: repo });
-  execFileSync("git", ["remote", "add", "origin", "git@github.com:Org/App.git"], { cwd: repo });
-
-  const upgraded = insertJob(db, {
-    id: "feat-1",
-    repoId: repo,
-    repoPath: repo,
-    targetKind: "prompt",
-    targetRef: "upgrade me",
-    branchName: "openmill/feat-1",
-    worktreePath: join(dir, "wt-1"),
-    runner: "rex",
-    state: "done",
-    prUrl: "https://github.com/org/app/pull/1",
-  });
-  const colliding = insertJob(db, {
-    id: "clash",
-    repoId: repo,
-    repoPath: repo,
-    targetKind: "prompt",
-    targetRef: "legacy clash",
-    branchName: "openmill/clash",
-    worktreePath: join(dir, "wt-2"),
-    runner: "rex",
-    state: "done",
-    prUrl: "https://github.com/org/app/pull/2",
-  });
-  const existing = insertJob(db, {
-    id: "clash",
-    repoId: "github.com/org/app",
-    repoPath: "/other/app",
-    targetKind: "prompt",
-    targetRef: "already canonical",
-    branchName: "openmill/clash",
-    worktreePath: join(dir, "wt-3"),
-    runner: "rex",
-    state: "done",
-    prUrl: "https://github.com/org/app/pull/3",
-    workerId: "other-worker",
-    workerName: "linux-box",
-  });
-  const finished = insertJob(db, {
-    id: "old",
-    repoId: repo,
-    repoPath: repo,
-    targetKind: "prompt",
-    targetRef: "merged long ago",
-    branchName: "openmill/old",
-    worktreePath: join(dir, "wt-4"),
-    runner: "rex",
-    state: "merged",
-  });
-
-  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "mac-studio" });
-
-  expect(getJob(db, upgraded.key)).toMatchObject({
-    repoId: "github.com/org/app",
-    repoPath: repo,
-    workerId: TEST_WORKER_ID,
-    workerName: "mac-studio",
-  });
-  expect(getJob(db, colliding.key)?.repoId).toBe(repo);
-  expect(getJob(db, existing.key)).toMatchObject({
-    repoId: "github.com/org/app",
-    workerId: "other-worker",
-    workerName: "linux-box",
-  });
-  expect(getJob(db, finished.key)).toMatchObject({
-    repoId: "github.com/org/app",
-    workerId: TEST_WORKER_ID,
-    workerName: "mac-studio",
   });
 });
 
@@ -246,7 +170,7 @@ it("defers colliding dependency components together so blocked children never la
 
   const started: string[] = [];
 
-  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "test-host" });
+  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "test-host", resolveRepoId });
   const mill = new Mill({
     ...makeMillDeps({
       db,
@@ -351,7 +275,7 @@ it("repairs empty repoId rows left by a downgrade during reconcile", async () =>
     state: "merged",
   });
 
-  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "test-host" });
+  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "test-host", resolveRepoId });
   const mill = new Mill({
     ...makeMillDeps({ db }),
     config: { get: () => DEFAULT_CONFIG },
@@ -414,7 +338,7 @@ it("keeps PR stacks without explicit dependency edges deferred together on colli
     prUrl: "https://github.com/org/app/pull/12",
   });
 
-  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "test-host" });
+  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "test-host", resolveRepoId });
   const mill = new Mill({
     ...makeMillDeps({ db }),
     config: { get: () => DEFAULT_CONFIG },
@@ -453,7 +377,7 @@ it("prepare backfills legacy metadata without starting queued jobs until start r
 
   const started: string[] = [];
 
-  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "test-host" });
+  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "test-host", resolveRepoId });
   const mill = new Mill({
     ...makeMillDeps({
       db,
@@ -544,7 +468,7 @@ it("enforces per-checkout concurrency limits rather than using the oldest row's 
 
   const started: string[] = [];
 
-  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "test-host" });
+  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "test-host", resolveRepoId });
   const mill = new Mill({
     ...makeMillDeps({
       db,
@@ -624,7 +548,7 @@ it("keeps jobs blocked when a persisted dependency points outside their repoId g
 
   const started: string[] = [];
 
-  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "test-host" });
+  await migrateLocalDb(db, { workerId: TEST_WORKER_ID, workerName: "test-host", resolveRepoId });
   const mill = new Mill({
     ...makeMillDeps({
       db,

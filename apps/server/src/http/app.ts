@@ -5,7 +5,7 @@ import { eventRoutes } from "./routes/events.ts";
 import { jobRoutes } from "./routes/jobs.ts";
 import { systemRoutes } from "./routes/system.ts";
 import { ApiClientError, isConnectionError } from "./transport.ts";
-import { ApiError } from "./validate.ts";
+import { ApiError } from "./errors.ts";
 
 export interface AppOptions {
   version: string;

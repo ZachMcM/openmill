@@ -5,6 +5,7 @@ import {
   deriveBranchId,
   fallbackIdPrefix,
   nextAvailableId,
+  randomFallbackId,
   validateJobId,
   worktreePathForDir,
   type AdoptResult,
@@ -15,7 +16,6 @@ import {
 import { insertJob, listJobs, setDependencies, type Db, type Job } from "@openmill/db";
 import { StateApiError } from "./errors.ts";
 import { liveStackParent, recomputeRepoWaiting, repoGraph } from "./graph.ts";
-import { randomFallbackId } from "./job-id.ts";
 
 export function adoptStateJob(db: Db, request: StateAdoptRequest): AdoptResult {
   const requestedId = validateOptionalId(request.id);
