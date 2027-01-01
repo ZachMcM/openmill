@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import type { JobSummary } from "@openmill/core";
 import { describe, expect, it } from "vitest";
 import { formatJobs } from "./jobs.ts";
@@ -27,7 +28,7 @@ function makeJob(overrides: Partial<JobSummary> = {}): JobSummary {
 
 describe("formatJobs", () => {
   it("keeps single-machine local tables without a WORKER column", () => {
-    const out = formatJobs({ jobs: [makeJob()], hidden: 0 });
+    const out = stripVTControlCharacters(formatJobs({ jobs: [makeJob()], hidden: 0 }));
     const header = out.split("\n")[0] ?? "";
 
     expect(header).toMatch(/JOB\s+STATE\s+PR\s+UPDATED\s+REASON/);
@@ -35,13 +36,15 @@ describe("formatJobs", () => {
   });
 
   it("shows a WORKER column between STATE and PR when jobs span multiple workers", () => {
-    const out = formatJobs({
-      jobs: [
-        makeJob({ id: "eng-1", workerId: "w-1", workerName: "mac-studio" }),
-        makeJob({ id: "eng-2", workerId: "w-2", workerName: "linux-box" }),
-      ],
-      hidden: 0,
-    });
+    const out = stripVTControlCharacters(
+      formatJobs({
+        jobs: [
+          makeJob({ id: "eng-1", workerId: "w-1", workerName: "mac-studio" }),
+          makeJob({ id: "eng-2", workerId: "w-2", workerName: "linux-box" }),
+        ],
+        hidden: 0,
+      }),
+    );
     const header = out.split("\n")[0] ?? "";
 
     expect(header).toMatch(/JOB\s+STATE\s+WORKER\s+PR\s+UPDATED\s+REASON/);
@@ -50,9 +53,11 @@ describe("formatJobs", () => {
   });
 
   it("shows a WORKER column when showWorker is forced for a remote server", () => {
-    const out = formatJobs(
-      { jobs: [makeJob({ workerId: "w-1", workerName: null })], hidden: 0 },
-      { showWorker: true },
+    const out = stripVTControlCharacters(
+      formatJobs(
+        { jobs: [makeJob({ workerId: "w-1", workerName: null })], hidden: 0 },
+        { showWorker: true },
+      ),
     );
     const header = out.split("\n")[0] ?? "";
 
