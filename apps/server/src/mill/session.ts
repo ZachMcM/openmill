@@ -9,30 +9,18 @@ import {
   prLabel,
   resolvePrompt,
   resolveRepoConfig,
-  stackParent,
   type Config,
   type PromptTarget,
+  type StateJob,
+  type StateRun,
 } from "@openmill/core";
-import {
-  findJob,
-  getJob,
-  getRun,
-  insertRun,
-  latestRun,
-  listDependencies,
-  listJobs,
-  updateJob,
-  updateRun,
-  type Job,
-  type Queryable,
-  type Run,
-} from "@openmill/db";
-import { fetchDefaultBranch, git, remoteBranchExists, withRepoLock } from "../sys/git.ts";
+import { ApiClientError } from "../http/transport.ts";
 import { runnerFor, type SessionReplacement, type StartedSession } from "../runner/types.ts";
+import { fetchDefaultBranch, git, remoteBranchExists, withRepoLock } from "../sys/git.ts";
 import { sessionRef, type MillDeps } from "./context.ts";
-import { continuesTurn } from "./handoff.ts";
-import { closeSession, fail, send, transition } from "./lifecycle.ts";
 import { interactiveReadyReason } from "./finish-run.ts";
+import { continuesTurn } from "./handoff.ts";
+import { closeSession, fail, send } from "./lifecycle.ts";
 
 export const RESUMED_MESSAGE =
   "openmill restarted this job. Check where you left off and continue until the work is done.";
@@ -43,40 +31,48 @@ export function launch(
   config: Config,
   onSessionStarted: () => void = () => {},
 ): void {
-  const job = transition(ctx, key, {
-    from: ["queued"],
-    to: "running",
-    fields: { blockedReason: null, nextRun: null },
-  });
-
-  if (!job) {
-    return;
-  }
-
-  const next = job.nextRun;
-  const run = insertRun(ctx.db, {
-    jobKey: key,
-    agent: job.agent,
-    model: job.model,
-    effort: job.effort,
-    kind: next?.kind ?? "feature",
-    trigger: next?.trigger ?? null,
-    gate: next?.gate ?? null,
-    startSha: next?.startSha ?? null,
-    restack: next?.restack ?? null,
-    threadId: job.threadId,
-  });
-  const resumed = job.threadId !== null && !job.takeover && (next === null || next.resume);
-  const message = resumed ? RESUMED_MESSAGE : undefined;
-
   void ctx.launches.track(key, async () => {
+    let run: StateRun | undefined;
+
     try {
-      // An earlier launch may have replaced the job's session.
-      await startRun(ctx, getJob(ctx.db, key) ?? job, run, message, config, onSessionStarted);
+      const claimed = await ctx.state.claimLaunch(key);
+
+      run = claimed.run;
+
+      const message = claimed.resumed ? RESUMED_MESSAGE : undefined;
+      const latest = ctx.state.getJob(key) ?? claimed.job;
+
+      await startRun(ctx, latest, run, claimed.stackParent, message, config, onSessionStarted);
     } catch (error) {
-      if (latestRun(ctx.db, key)?.id === run.id) {
-        fail(ctx, key, getRun(ctx.db, run.id), (error as Error).message ?? String(error));
+      if (
+        !run &&
+        error instanceof ApiClientError &&
+        (error.status === 404 || error.status === 409)
+      ) {
+        return;
+      }
+
+      if (run && ctx.state.latestRun(key)?.id === run.id) {
+        await fail(ctx, key, ctx.state.getRun(run.id), (error as Error).message ?? String(error));
         ctx.onSchedule();
+      } else if (!run) {
+        ctx.log(`claiming launch for job ${key} failed: ${String(error)}`);
+        // If claimLaunch committed on the server before the reply was lost, refresh and fail the
+        // undelivered run so the job does not sit stranded in running with no session.
+        await ctx.state.refresh().catch(() => {});
+
+        const current = ctx.state.getJob(key);
+        const latest = ctx.state.latestRun(key);
+
+        if (current?.state === "running" && latest && latest.deliveredAt === null) {
+          await fail(
+            ctx,
+            key,
+            latest,
+            `claiming launch lost its reply before starting: ${String(error)}`,
+          ).catch(() => {});
+          ctx.onSchedule();
+        }
       }
     }
   });
@@ -84,14 +80,15 @@ export function launch(
 
 async function startRun(
   ctx: MillDeps,
-  job: Job,
-  run: Run,
+  job: StateJob,
+  run: StateRun,
+  stackParent: StateJob | null,
   message: string | undefined,
   config: Config,
   onSessionStarted: () => void,
 ): Promise<void> {
   const isCurrentRun = () =>
-    getJob(ctx.db, job.key)?.state === "running" && latestRun(ctx.db, job.key)?.id === run.id;
+    ctx.state.getJob(job.key)?.state === "running" && ctx.state.latestRun(job.key)?.id === run.id;
 
   const runner = runnerFor(ctx.runners, job);
   const readiness = await runner.ready(run.agent);
@@ -115,13 +112,13 @@ async function startRun(
       return { baseBranch: job.baseBranch, prBaseBranch: job.prBaseBranch };
     }
 
-    const resolved = await branchBase(ctx, job, config);
+    const resolved = await branchBase(job, stackParent, config);
 
     if (!isCurrentRun()) {
       return undefined;
     }
 
-    updateJob(ctx.db, job.key, resolved);
+    await ctx.state.patchJob(job.key, resolved);
 
     return resolved;
   });
@@ -130,7 +127,7 @@ async function startRun(
     return;
   }
 
-  const runPrompt = buildPrompt(ctx, job, run, branches.prBaseBranch, config);
+  const runPrompt = buildPrompt(job, run, branches.prBaseBranch, config);
   const prompt =
     runPrompt !== null && job.takeover
       ? buildTakeoverPrompt({
@@ -148,14 +145,15 @@ async function startRun(
     throw new Error(`job ${job.id} has no target`);
   }
 
-  const markDelivered = () => updateRun(ctx.db, run.id, { deliveredAt: new Date() });
+  const markDelivered = () =>
+    ctx.state.patchRun(run.id, { deliveredAt: Date.now() }).then(() => {});
   const setup = {
     worktreeSetup: resolveRepoConfig(config, job.repoPath).rex_worktree_setup,
     // Otherwise a long setup would use up the time the agent has to start.
     onWorktreeSetup: markDelivered,
   };
 
-  markDelivered();
+  await markDelivered();
 
   if (job.threadId && !job.takeover) {
     const sent = await runner.send({
@@ -170,7 +168,7 @@ async function startRun(
       return;
     }
 
-    saveReplacement(ctx, job.key, job.threadId, sent);
+    await saveReplacement(ctx, job.key, job.threadId, sent);
 
     if (!isCurrentRun()) {
       return;
@@ -180,7 +178,11 @@ async function startRun(
     // Sending to it could make the runner reopen an older conversation from this worktree.
     if (job.threadId) {
       await closeSession(ctx, job);
-      updateJob(ctx.db, job.key, { threadId: null, sessionLabel: null, agentSessionId: null });
+      await ctx.state.patchJob(job.key, {
+        threadId: null,
+        sessionLabel: null,
+        agentSessionId: null,
+      });
     }
 
     const existingBranch = run.kind !== "feature";
@@ -198,45 +200,97 @@ async function startRun(
       existingBranch,
       takeover: job.takeover !== null,
       isCurrent: isCurrentRun,
-      onAgentSession: (agentSessionId) => updateJob(ctx.db, job.key, { agentSessionId }),
+      onAgentSession: (agentSessionId) =>
+        ctx.state.patchJob(job.key, { agentSessionId }).then(() => {}),
       agent: run.agent ?? undefined,
       model: run.model ?? undefined,
       effort: run.effort ?? undefined,
     });
 
-    if (!started || !attachSession(ctx, job, run, started)) {
+    if (!started || !(await attachSession(ctx, job, run, started))) {
       return;
     }
   }
 
-  ctx.onChange();
   onSessionStarted();
 }
 
-// Saves a run's new session. Returns whether the job is still running it.
-export function attachSession(
+async function closeCancelledSession(
   ctx: MillDeps,
-  job: Job,
-  run: Run,
+  job: StateJob,
+  threadId: string,
+): Promise<boolean> {
+  try {
+    await ctx.runners[job.runner]?.close?.(threadId);
+
+    return true;
+  } catch (error) {
+    ctx.log(`closing cancelled launch session ${threadId} of ${job.id} failed: ${String(error)}`);
+
+    return false;
+  }
+}
+
+async function handleCancelledAttach(
+  ctx: MillDeps,
+  job: StateJob,
+  threadId: string,
+): Promise<false> {
+  const closed = await closeCancelledSession(ctx, job, threadId);
+
+  if (closed) {
+    await ctx.state.patchJob(job.key, { pendingAction: null }).catch(() => {});
+  }
+
+  return false;
+}
+
+function isCancelling(job: StateJob | undefined): boolean {
+  return job?.state === "cancelled" || job?.pendingAction === "cancel";
+}
+
+// Saves a run's new session. Returns whether the job is still running it.
+export async function attachSession(
+  ctx: MillDeps,
+  job: StateJob,
+  run: StateRun,
   { threadId, sessionLabel }: StartedSession,
-): boolean {
-  updateRun(ctx.db, run.id, { threadId });
+): Promise<boolean> {
+  const before = ctx.state.getJob(job.key);
 
-  const current = getJob(ctx.db, job.key);
+  if (isCancelling(before)) {
+    return handleCancelledAttach(ctx, job, threadId);
+  }
 
-  if (!current || latestRun(ctx.db, job.key)?.id !== run.id) {
+  if (!before || ctx.state.latestRun(job.key)?.id !== run.id) {
     return false;
   }
 
-  if (current.threadId === null) {
-    updateJob(ctx.db, job.key, { threadId, sessionLabel });
+  await ctx.state.patchRun(run.id, { threadId });
+
+  let after: StateJob | undefined;
+
+  if (before.threadId === null) {
+    try {
+      after = await ctx.state.patchJob(job.key, { threadId, sessionLabel: sessionLabel ?? null });
+    } catch (error) {
+      await ctx.state.refresh().catch(() => {});
+
+      if (isCancelling(ctx.state.getJob(job.key))) {
+        return handleCancelledAttach(ctx, job, threadId);
+      }
+
+      throw error;
+    }
   }
 
-  if (current.state !== "running") {
-    if (current.threadId === null) {
-      ctx.onChange();
-    }
+  const latest = ctx.state.getJob(job.key);
 
+  if (isCancelling(after) || isCancelling(latest)) {
+    return handleCancelledAttach(ctx, job, threadId);
+  }
+
+  if (!latest || latest.state !== "running" || ctx.state.latestRun(job.key)?.id !== run.id) {
     return false;
   }
 
@@ -248,36 +302,38 @@ export function attachSession(
 }
 
 // Only applies while the job is still on the session the runner replaced.
-export function saveReplacement(
+export async function saveReplacement(
   ctx: MillDeps,
   key: number,
   replacedThreadId: string,
   { threadId, sessionLabel, agentSessionId }: SessionReplacement,
-): void {
+): Promise<void> {
   if (threadId === undefined && sessionLabel === undefined && agentSessionId === undefined) {
     return;
   }
 
-  if (getJob(ctx.db, key)?.threadId !== replacedThreadId) {
+  if (ctx.state.getJob(key)?.threadId !== replacedThreadId) {
     return;
   }
 
-  const run = latestRun(ctx.db, key);
+  const run = ctx.state.latestRun(key);
 
-  updateJob(ctx.db, key, {
-    threadId,
-    agentSessionId,
-    sessionLabel: threadId !== undefined ? (sessionLabel ?? null) : sessionLabel,
+  await ctx.state.patchJob(key, {
+    ...(threadId !== undefined ? { threadId } : {}),
+    ...(agentSessionId !== undefined ? { agentSessionId } : {}),
+    ...(threadId !== undefined
+      ? { sessionLabel: sessionLabel ?? null }
+      : sessionLabel !== undefined
+        ? { sessionLabel }
+        : {}),
   });
 
   if (run && threadId !== undefined) {
-    updateRun(ctx.db, run.id, { threadId });
+    await ctx.state.patchRun(run.id, { threadId });
   }
-
-  ctx.onChange();
 }
 
-function promptTarget(job: Job): PromptTarget | undefined {
+function promptTarget(job: StateJob): PromptTarget | undefined {
   if (
     job.targetKind === "none" ||
     job.targetKind === "pr" ||
@@ -301,9 +357,8 @@ function promptTarget(job: Job): PromptTarget | undefined {
 }
 
 function buildPrompt(
-  ctx: MillDeps,
-  job: Job,
-  run: Run,
+  job: StateJob,
+  run: StateRun,
   prBaseBranch: string,
   config: Config,
 ): string | null {
@@ -355,35 +410,11 @@ function buildPrompt(
   });
 }
 
-// A merged parent's branch is deleted, so stack on the nearest ancestor that still has one.
-export function liveStackParent(
-  graph: ReadonlyMap<string, readonly string[]>,
-  id: string,
-  lookup: (id: string) => Job | undefined,
-): Job | undefined {
-  const parentOf = (childId: string) => {
-    const parentId = stackParent(graph, childId);
-
-    return parentId ? lookup(parentId) : undefined;
-  };
-  let parent = parentOf(id);
-
-  while (parent?.state === "merged") {
-    parent = parentOf(parent.id);
-  }
-
-  return parent;
-}
-
 async function branchBase(
-  ctx: MillDeps,
-  job: Job,
+  job: StateJob,
+  parent: StateJob | null,
   config: Config,
 ): Promise<{ baseBranch: string; prBaseBranch: string }> {
-  const parent = liveStackParent(repoGraph(ctx.db, job.repoId), job.id, (id) =>
-    findJob(ctx.db, job.repoId, id),
-  );
-
   if (parent) {
     await git(job.repoPath, ["fetch", "origin", parent.branchName]).catch(() => {});
 
@@ -403,51 +434,4 @@ async function branchBase(
   const branch = await fetchDefaultBranch(job.repoPath);
 
   return { baseBranch: `origin/${branch}`, prBaseBranch: branch };
-}
-
-export function graphFor(repoJobs: Job[], edges: Array<[number, number]>): Map<string, string[]> {
-  const byKey = new Map(repoJobs.map((job) => [job.key, job]));
-  const graph = new Map<string, string[]>(repoJobs.map((job) => [job.id, []]));
-
-  for (const [jobKey, dependsOnKey] of edges) {
-    const job = byKey.get(jobKey);
-    const dep = byKey.get(dependsOnKey);
-
-    if (job && dep) {
-      graph.get(job.id)?.push(dep.id);
-    }
-  }
-
-  return graph;
-}
-
-// Returns block reasons for jobs whose persisted dependencies point outside their repoId group.
-export function crossGroupBlocks(
-  repoByKey: ReadonlyMap<number, Job>,
-  allByKey: ReadonlyMap<number, Job>,
-  edges: ReadonlyArray<readonly [number, number]>,
-): Map<string, string> {
-  const reasons = new Map<string, string>();
-
-  for (const [jobKey, depKey] of edges) {
-    const job = repoByKey.get(jobKey);
-
-    if (!job || repoByKey.has(depKey) || reasons.has(job.id)) {
-      continue;
-    }
-
-    const dep = allByKey.get(depKey);
-    const label = dep ? `${dep.id} (${dep.repoId})` : `#${depKey}`;
-
-    reasons.set(job.id, `dependency ${label} is in another repo group`);
-  }
-
-  return reasons;
-}
-
-export function repoGraph(db: Queryable, repoId: string): Map<string, string[]> {
-  return graphFor(
-    listJobs(db).filter((job) => job.repoId === repoId),
-    listDependencies(db),
-  );
 }

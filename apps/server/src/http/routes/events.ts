@@ -1,94 +1,63 @@
-import {
-  jobListQuerySchema,
-  type JobList,
-  type JobListQuery,
-  type JobsEvent,
-} from "@openmill/core";
+import { jobListQuerySchema, type StateJobListQuery } from "@openmill/core";
 import { Hono } from "hono";
 import { streamSSE, type SSEStreamingApi } from "hono/streaming";
 import type { Mill } from "../../mill/index.ts";
-import type { EventBus } from "../../sys/events.ts";
 import { validate } from "../validate.ts";
 
 const KEEPALIVE_MS = 15_000;
 
-async function streamJobs(
+async function proxyJobsStream(
   mill: Mill,
-  events: EventBus,
-  query: JobListQuery,
-  snapshot: JobList,
+  query: StateJobListQuery,
   stream: SSEStreamingApi,
-  ended: AbortSignal,
+  requestEnded: AbortSignal,
 ): Promise<void> {
-  let sent = "";
-  let dirty = false;
-  let flushing = false;
+  const localAbort = new AbortController();
+  const ended = AbortSignal.any([requestEnded, localAbort.signal]);
+  let writes = Promise.resolve();
 
-  async function write(event: JobsEvent["event"], list: JobList): Promise<void> {
-    const data = JSON.stringify(list);
+  stream.onAbort(() => localAbort.abort());
 
-    if (data !== sent) {
-      sent = data;
-      await stream.writeSSE({ event, data });
-    }
-  }
-
-  async function flush(): Promise<void> {
-    flushing = true;
-
-    try {
-      while (dirty && !ended.aborted) {
-        dirty = false;
-        await write("update", await mill.view(query));
-      }
-    } catch {
-      stream.abort();
-    } finally {
-      flushing = false;
-    }
-  }
-
-  await write("snapshot", snapshot);
-
-  if (ended.aborted) {
-    return;
-  }
-
-  const unsubscribe = events.subscribe(() => {
-    dirty = true;
-
-    if (!flushing) {
-      void flush();
-    }
-  });
-  const keepalive = setInterval(() => void stream.write(": keepalive\n\n"), KEEPALIVE_MS);
-  const done = Promise.withResolvers<void>();
-
-  stream.onAbort(done.resolve);
-  ended.addEventListener("abort", () => done.resolve(), { once: true });
+  const keepalive = setInterval(() => {
+    void stream.write(": keepalive\n\n").catch(() => localAbort.abort());
+  }, KEEPALIVE_MS);
 
   try {
-    await done.promise;
+    await mill.streamEvents(query, {
+      signal: ended,
+      onEvent: ({ event, data }) => {
+        if (ended.aborted) {
+          return;
+        }
+
+        const serialized = JSON.stringify(data);
+
+        writes = writes
+          .then(() => {
+            if (!ended.aborted) {
+              return stream.writeSSE({ event, data: serialized });
+            }
+          })
+          .catch(() => {
+            localAbort.abort();
+          });
+      },
+    });
+    await writes;
+  } catch {
+    stream.abort();
   } finally {
     clearInterval(keepalive);
-    unsubscribe();
+    localAbort.abort();
   }
 }
 
-export function eventRoutes(mill: Mill, events: EventBus, shutdown: AbortSignal) {
+export function eventRoutes(mill: Mill, shutdown: AbortSignal) {
   return new Hono().get("/", validate("query", jobListQuerySchema), async (c) => {
-    const query = c.req.valid("query");
-    const snapshot = await mill.list(query);
+    const query = await mill.resolveListQuery(c.req.valid("query"));
 
     return streamSSE(c, (stream) =>
-      streamJobs(
-        mill,
-        events,
-        query,
-        snapshot,
-        stream,
-        AbortSignal.any([shutdown, c.req.raw.signal]),
-      ),
+      proxyJobsStream(mill, query, stream, AbortSignal.any([shutdown, c.req.raw.signal])),
     );
   });
 }

@@ -13,7 +13,6 @@ import {
 import {
   getJob,
   insertJob,
-  listDependencies,
   listJobs,
   openDb,
   saveObservation,
@@ -30,8 +29,9 @@ import { adoptJob } from "./adopt.ts";
 import type { MillDeps } from "./context.ts";
 import { createFollowupRunner } from "./followups.ts";
 import { adoptPr, applyPrEvents } from "./pr-events.ts";
-import { graphFor, launch } from "./session.ts";
-import { makeMillDeps, makeRunner } from "./test-helpers.ts";
+import { graphFor } from "./scheduling.ts";
+import { launch } from "./session.ts";
+import { TEST_WORKER_ID, makeMillDeps, makeRunner } from "./test-helpers.ts";
 import { applySession } from "./session-state.ts";
 
 const CONFIG: Config = { ...DEFAULT_CONFIG, agent: "claude" };
@@ -273,8 +273,8 @@ describe("adoptJob", () => {
       agent: "claude",
     });
 
-    const jobs = listJobs(db);
-    const graph = graphFor(jobs, listDependencies(db));
+    const jobs = ctx.state.jobs();
+    const graph = graphFor(jobs, ctx.state.dependencies());
     const states = new Map(
       jobs.map((job) => [
         job.id,
@@ -294,7 +294,7 @@ describe("adoptJob", () => {
     const parentRow = jobs.find((job) => job.id === parent.id);
     const childRow = jobs.find((job) => job.id === child.id);
 
-    applyPrEvents(ctx, parentRow!.key, ["merged"], {
+    await applyPrEvents(ctx, parentRow!.key, ["merged"], {
       state: "MERGED",
       headSha: "deadbeef",
       checks: { state: "SUCCESS", checks: [] },
@@ -329,6 +329,7 @@ describe("adoptJob", () => {
       branchName: "openmill/parent",
       worktreePath: join(repo, "..", "wt-parent"),
       runner: "rex",
+      workerId: TEST_WORKER_ID,
       state: "done",
       prUrl: "https://github.com/org/repo/pull/19",
       prBaseBranch: "main",
@@ -358,7 +359,7 @@ describe("adoptJob", () => {
       dependsOn: [],
     });
 
-    const row = listJobs(db)[0]!;
+    const row = ctx.state.jobs()[0]!;
 
     expect(row.repoPath).toBe(repo);
     expect(row.worktreePath).toBe(worktreePath(ctx.paths, repo, "feat-wip"));
@@ -380,7 +381,7 @@ describe("adoptJob", () => {
     );
 
     expect(stacked).toEqual({ id: "child", action: "added", runner: "rex", agent: "claude" });
-    expect((await listJobsView(ctx.db, { repo })).jobs.map((job) => job.id)).toEqual([
+    expect((await listJobsView(ctx, { repo })).jobs.map((job) => job.id)).toEqual([
       "feat-wip",
       "child",
     ]);
@@ -495,6 +496,7 @@ describe("adoptJob", () => {
       threadComments: {},
       changesRequestedReviewId: null,
     });
+    await ctx.state.refresh();
 
     const followups = createFollowupRunner(ctx, { get: () => CONFIG });
 
@@ -538,6 +540,7 @@ describe("adoptJob", () => {
     const job = listJobs(db)[0]!;
 
     updateJob(db, job.key, { threadId: "t-42", worktreePath: wt });
+    await ctx.state.refresh();
 
     // Manual turn starts (done -> running) and finishes cleanly (running -> done) with no prior runs.
     await applySession(ctx, job.key, makeSession({ status: "running" }));

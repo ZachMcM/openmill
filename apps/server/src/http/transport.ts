@@ -47,6 +47,7 @@ export function socketFetch(socketPath: string): typeof fetch {
           method: req.method,
           path: `${url.pathname}${url.search}`,
           headers: Object.fromEntries(req.headers),
+          agent: false,
           signal: req.signal,
         },
         (res) => {

@@ -1,4 +1,4 @@
-import type { Run } from "@openmill/db";
+import type { StateRun } from "@openmill/core";
 import { describe, expect, it } from "vitest";
 import type { SessionState } from "../runner/types.ts";
 import { hasNewerTurn, recheckAt, turnStatus } from "./turns.ts";
@@ -9,7 +9,7 @@ function at(seconds: number): Date {
   return new Date(DELIVERED + seconds * 1_000);
 }
 
-function makeRun(overrides: Partial<Run> = {}): Run {
+function makeRun(overrides: Partial<StateRun> = {}): StateRun {
   return {
     id: 1,
     jobKey: 1,
@@ -24,8 +24,8 @@ function makeRun(overrides: Partial<Run> = {}): Run {
     threadId: "block-1",
     runnerRunId: null,
     statusAt: null,
-    deliveredAt: at(0),
-    startedAt: at(-5),
+    deliveredAt: at(0).getTime(),
+    startedAt: at(-5).getTime(),
     endedAt: null,
     result: null,
     ...overrides,
@@ -70,7 +70,11 @@ describe("turnStatus", () => {
   });
 
   it("measures a turn a human started from the status that resumed it", () => {
-    const run = makeRun({ deliveredAt: null, startedAt: at(12), statusAt: at(10) });
+    const run = makeRun({
+      deliveredAt: null,
+      startedAt: at(12).getTime(),
+      statusAt: at(10).getTime(),
+    });
 
     expect(turnStatus(run, makeSession("done", 11), at(13).getTime())).toBe("settled");
   });
@@ -84,7 +88,9 @@ describe("hasNewerTurn", () => {
     ["a settled idle", makeSession("idle", 11), 26, true],
     ["no status", makeSession("idle", null), 60, false],
   ])("reads %s", (_name, session, now, expected) => {
-    expect(hasNewerTurn(makeRun({ statusAt: at(10) }), session, at(now).getTime())).toBe(expected);
+    expect(hasNewerTurn(makeRun({ statusAt: at(10).getTime() }), session, at(now).getTime())).toBe(
+      expected,
+    );
   });
 
   it("ignores statuses from before a prompt whose turn was never seen", () => {

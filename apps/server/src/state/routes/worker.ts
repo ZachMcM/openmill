@@ -1,5 +1,6 @@
 import {
   claimLaunchRequestSchema,
+  stateCreateRunSchema,
   statePatchJobSchema,
   statePatchRunSchema,
   stateSaveObservationSchema,
@@ -51,7 +52,17 @@ export function workerRoutes(store: StateStore, events: EventBus, shutdown: Abor
       (c) => {
         const key = Number(c.req.valid("param").key);
 
-        return c.json({ job: store.patchJob(key, c.req.valid("json")) });
+        return c.json(store.patchJob(key, c.req.valid("json")));
+      },
+    )
+    .post(
+      "/jobs/:key/runs",
+      validate("param", jobKeyParamSchema),
+      validate("json", stateCreateRunSchema),
+      (c) => {
+        const key = Number(c.req.valid("param").key);
+
+        return c.json(store.createRun(key, c.req.valid("json")));
       },
     )
     .patch(
@@ -61,7 +72,7 @@ export function workerRoutes(store: StateStore, events: EventBus, shutdown: Abor
       (c) => {
         const id = Number(c.req.valid("param").id);
 
-        return c.json({ run: store.patchRun(id, c.req.valid("json")) });
+        return c.json(store.patchRun(id, c.req.valid("json")));
       },
     )
     .put(

@@ -36,29 +36,20 @@ export function jobRoutes(mill: Mill) {
     .get("/", validate("query", jobListQuerySchema), async (c) =>
       c.json(await mill.list(c.req.valid("query"))),
     )
-    .get("/:id", validate("query", jobQuerySchema), async (c) => {
-      const job = await mill.resolve(c.req.param("id"), c.req.valid("query"));
-
-      return c.json(mill.show(job));
-    })
-    .post("/:id/cancel", validate("query", jobQuerySchema), async (c) => {
-      const job = await mill.resolve(c.req.param("id"), c.req.valid("query"));
-
-      return c.json(await mill.cancel(job));
-    })
-    .post("/:id/requeue", validate("query", jobQuerySchema), async (c) => {
-      const job = await mill.resolve(c.req.param("id"), c.req.valid("query"));
-
-      return c.json(await mill.requeue(job));
-    })
+    .get("/:id", validate("query", jobQuerySchema), async (c) =>
+      c.json(await mill.show(c.req.param("id"), c.req.valid("query"))),
+    )
+    .post("/:id/cancel", validate("query", jobQuerySchema), async (c) =>
+      c.json(await mill.cancel(c.req.param("id"), c.req.valid("query"))),
+    )
+    .post("/:id/requeue", validate("query", jobQuerySchema), async (c) =>
+      c.json(await mill.requeue(c.req.param("id"), c.req.valid("query"))),
+    )
     .post(
       "/:id/handoff",
       validate("query", jobQuerySchema),
       validate("json", handoffRequestSchema),
-      async (c) => {
-        const job = await mill.resolve(c.req.param("id"), c.req.valid("query"));
-
-        return c.json(await mill.handoff(job, c.req.valid("json")));
-      },
+      async (c) =>
+        c.json(await mill.handoff(c.req.param("id"), c.req.valid("json"), c.req.valid("query"))),
     );
 }

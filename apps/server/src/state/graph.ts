@@ -83,7 +83,22 @@ export function recomputeRepoWaiting(db: Queryable, repoId: string): void {
   }
 
   const byId = new Map(repoJobs.map((job) => [job.id, job]));
-  const graph = graphFor(repoJobs, listDependencies(db));
+  const edges = listDependencies(db);
+  const graph = graphFor(repoJobs, edges);
+  const byKey = new Map(allJobs.map((job) => [job.key, job]));
+  const externalBlocks = new Map<string, string>();
+
+  for (const [key, depKey] of edges) {
+    const job = byKey.get(key);
+    const dep = byKey.get(depKey);
+
+    if (job?.repoId === repoId && dep?.repoId !== repoId && !externalBlocks.has(job.id)) {
+      const label = dep ? `${dep.id} (${dep.repoId})` : `#${depKey}`;
+
+      externalBlocks.set(job.id, `dependency ${label} is in another repo group`);
+    }
+  }
+
   const states = new Map<string, SchedulableJob>(
     repoJobs.map((job) => [
       job.id,
@@ -96,7 +111,7 @@ export function recomputeRepoWaiting(db: Queryable, repoId: string): void {
     ]),
   );
 
-  for (const [id, update] of waitingUpdates(graph, states)) {
+  for (const [id, update] of waitingUpdates(graph, states, externalBlocks)) {
     const job = byId.get(id);
 
     if (job) {

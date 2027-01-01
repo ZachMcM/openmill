@@ -32,17 +32,17 @@ export function jobRoutes(store: StateStore) {
       c.json(store.list(c.req.valid("query"))),
     )
     .get("/:id", validate("query", stateJobQuerySchema), (c) => {
-      const job = store.resolve(c.req.param("id"), c.req.valid("query").repoId);
+      const job = store.resolve(c.req.param("id"), c.req.valid("query"));
 
       return c.json(store.show(job));
     })
     .post("/:id/cancel", validate("query", stateJobQuerySchema), (c) => {
-      const job = store.resolve(c.req.param("id"), c.req.valid("query").repoId);
+      const job = store.resolve(c.req.param("id"), c.req.valid("query"));
 
       return c.json(store.cancel(job));
     })
     .post("/:id/requeue", validate("query", stateJobQuerySchema), (c) => {
-      const job = store.resolve(c.req.param("id"), c.req.valid("query").repoId);
+      const job = store.resolve(c.req.param("id"), c.req.valid("query"));
 
       return c.json({ state: store.requeue(job) });
     });

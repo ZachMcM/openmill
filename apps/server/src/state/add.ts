@@ -16,6 +16,7 @@ import {
   deleteObservation,
   insertJob,
   latestRun,
+  listJobs,
   setDependencies,
   updateJob,
   updateRun,
@@ -26,8 +27,9 @@ import {
 import { StateApiError } from "./errors.ts";
 import { recomputeRepoWaiting, repoGraph } from "./graph.ts";
 import {
+  checkoutCollision,
+  competingCheckoutError,
   derivedBase,
-  jobsById,
   resolveDerivedId,
   sameReusableTarget,
   targetRef,
@@ -166,7 +168,6 @@ function writePlannedJob(
   if (plan.action === "updated") {
     updateJob(tx, plan.job.key, {
       ...targetFields,
-      repoPath: input.repoPath,
       worktreePath: plan.worktreePath,
       workerId,
       workerName,
@@ -195,7 +196,6 @@ function writePlannedJob(
 
   updateJob(tx, plan.job.key, {
     ...targetFields,
-    repoPath: input.repoPath,
     worktreePath: plan.worktreePath,
     workerId,
     workerName,
@@ -297,7 +297,7 @@ function resolveWorktreePath(
   const dir = input.worktreesDir ?? batchWorktreesDir;
 
   if (dir !== undefined) {
-    return worktreePathForDir(dir, input.repoPath, id);
+    return worktreePathForDir(dir, existing?.repoPath ?? input.repoPath, id);
   }
 
   return existing?.worktreePath;
@@ -312,7 +312,14 @@ function planRepoBatch(
   batchWorktreesDir: string | undefined,
   formatError: JobErrorFormatter,
 ): RepoBatchPlan {
-  const existing = jobsById(tx, repoId);
+  const allJobs = listJobs(tx);
+  const existing = new Map(
+    allJobs.filter((job) => job.repoId === repoId).map((job) => [job.id, job]),
+  );
+  const repoPaths = new Set(items.map((item) => item.input.repoPath));
+  const checkoutIds = allJobs
+    .filter((job) => job.repoId !== repoId && repoPaths.has(job.repoPath))
+    .map((job) => job.id);
   const explicitIds = new Set<string>();
 
   for (const item of items) {
@@ -330,7 +337,7 @@ function planRepoBatch(
     explicitIds.add(item.explicitId);
   }
 
-  const taken = new Set([...existing.keys(), ...branchIds, ...explicitIds]);
+  const taken = new Set([...existing.keys(), ...checkoutIds, ...branchIds, ...explicitIds]);
   const plannedIds = new Set<string>();
   const plannedDerived: Array<{ id: string; target: StateAddJobInput["target"] }> = [];
   const plans: PlannedJob[] = [];
@@ -366,6 +373,18 @@ function planRepoBatch(
     }
 
     plannedIds.add(id);
+
+    const competing = competingCheckoutError(
+      allJobs,
+      repoId,
+      item.input.repoPath,
+      id,
+      item.dependsOn,
+    );
+
+    if (competing !== undefined) {
+      throw new StateApiError(409, formatError(item.index, id, competing));
+    }
 
     const job = existing.get(id);
     let action: AddAction;
@@ -412,6 +431,17 @@ function planRepoBatch(
         400,
         formatError(item.index, id, "worktreePath or worktreesDir is required"),
       );
+    }
+
+    const collision = checkoutCollision(allJobs, {
+      repoPath: job?.repoPath ?? item.input.repoPath,
+      existingKey: job?.key,
+      branch: job ? job.branchName : branchName(id),
+      worktree: resolvedWorktree,
+    });
+
+    if (collision !== undefined) {
+      throw new StateApiError(409, formatError(item.index, id, collision));
     }
 
     plans.push({

@@ -1,5 +1,4 @@
-import type { NeedsInputRequest, NeedsInputResult } from "@openmill/core";
-import { getJob, listJobs, updateJob, type Job, type Run } from "@openmill/db";
+import type { NeedsInputRequest, NeedsInputResult, StateJob, StateRun } from "@openmill/core";
 import { ApiError, repoRoot } from "../http/validate.ts";
 import { isTracked } from "../runner/session-watcher.ts";
 import { justWentIdle, liveSession } from "../runner/types.ts";
@@ -20,13 +19,13 @@ export async function requestInput(
     throw new ApiError(409, `the agent of ${job.id} isn't running a turn`);
   }
 
-  const current = getJob(ctx.db, job.key);
+  const current = ctx.state.getJob(job.key);
 
   if (!current || current.threadId !== job.threadId || !canAsk(ctx, current)) {
     throw new ApiError(409, `${job.id} changed while its question was being saved; try again`);
   }
 
-  updateJob(ctx.db, job.key, {
+  await ctx.state.patchJob(job.key, {
     pendingInputReason: reason,
     ...(current.state === "needs_input" ? { blockedReason: null } : {}),
   });
@@ -38,8 +37,8 @@ export async function requestInput(
 // up the job for good. The session is read again, because a new turn may have just asked it.
 export async function dropStaleQuestion(
   ctx: MillDeps,
-  job: Job,
-  run: Run | undefined,
+  job: StateJob,
+  run: StateRun | undefined,
 ): Promise<boolean> {
   if (!run || job.threadId === null) {
     return false;
@@ -48,7 +47,7 @@ export async function dropStaleQuestion(
   const session = liveSession(
     await ctx.runners[job.runner]?.show(job.threadId).catch(() => undefined),
   );
-  const current = getJob(ctx.db, job.key);
+  const current = ctx.state.getJob(job.key);
 
   if (
     !session?.statusUpdatedAt ||
@@ -62,20 +61,19 @@ export async function dropStaleQuestion(
     return false;
   }
 
-  updateJob(ctx.db, job.key, { pendingInputReason: null });
-  ctx.onChange();
+  await ctx.state.patchJob(job.key, { pendingInputReason: null });
 
   return true;
 }
 
-function canAsk(ctx: MillDeps, job: Job): boolean {
+function canAsk(ctx: MillDeps, job: StateJob): boolean {
   return ctx.runners[job.runner] !== undefined && (job.state === "running" || isTracked(job));
 }
 
-async function jobAt(ctx: MillDeps, worktree: string): Promise<Job> {
-  const found: Job[] = [];
+async function jobAt(ctx: MillDeps, worktree: string): Promise<StateJob> {
+  const found: StateJob[] = [];
 
-  for (const job of listJobs(ctx.db)) {
+  for (const job of ctx.state.ownedJobs()) {
     if (samePath(job.worktreePath, worktree) && (await ownsWorktree(job, worktree))) {
       found.push(job);
     }
@@ -103,7 +101,7 @@ async function jobAt(ctx: MillDeps, worktree: string): Promise<Job> {
 }
 
 // Another clone or branch can replace a worktree that was removed.
-async function ownsWorktree(job: Job, worktree: string): Promise<boolean> {
+async function ownsWorktree(job: StateJob, worktree: string): Promise<boolean> {
   try {
     const [repo, current, branch] = await Promise.all([
       gitDirs(job.repoPath),

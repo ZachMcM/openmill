@@ -69,7 +69,7 @@ export async function setUpWorktree(
       return false;
     }
 
-    onWorktreeSetup?.();
+    await onWorktreeSetup?.();
   }
 
   await rm(marker, { force: true });
@@ -159,7 +159,7 @@ async function runSetup(
     );
 
     throw new Error(
-      `rex_worktree_setup ${problem}${detail ? `: ${detail.slice(-REPORTED_OUTPUT_LENGTH)}` : ""}\nTo change the command, run openmill config set rex_worktree_setup --repo ${repoPath}. Then retry ${jobId}. ~/.openmill/server.log has more of the output`,
+      `rex_worktree_setup ${problem}${detail ? `: ${detail.slice(-REPORTED_OUTPUT_LENGTH)}` : ""}\nTo change the command, run openmill config set rex_worktree_setup --repo ${repoPath}. Then retry ${jobId}. ~/.openmill/worker.log has more of the output`,
     );
   } finally {
     clearTimeout(timeout);

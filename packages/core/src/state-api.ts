@@ -160,6 +160,8 @@ export interface StateObservation {
 export type StateDependency = [jobKey: number, dependsOnKey: number];
 
 export interface WorkerStateSnapshot {
+  serverId?: string;
+  revision?: number;
   jobs: StateJob[];
   runs: StateRun[];
   observations: StateObservation[];
@@ -173,6 +175,7 @@ export interface WorkerStateEvent {
 
 export const stateSuggestIdSchema = z.object({
   repoId: z.string().min(1),
+  repoPath: z.string().min(1).optional(),
   target: jobTargetSchema,
   existingBranchIds: z.array(z.string()).optional(),
 });
@@ -253,12 +256,17 @@ export type StateAdoptRequest = z.infer<typeof stateAdoptRequestSchema>;
 
 export const stateJobQuerySchema = z.object({
   repoId: z.string().min(1).optional(),
+  repoPath: z.string().min(1).optional(),
+  exact: z.literal("true").optional(),
 });
+
+export type StateJobQuery = z.infer<typeof stateJobQuerySchema>;
 
 export const stateJobListQuerySchema = z.object({
   since: z.iso.datetime({ offset: true }).optional(),
   state: z.union([z.enum(JOB_STATES), z.array(z.enum(JOB_STATES))]).optional(),
   repoId: z.string().min(1).optional(),
+  repoPath: z.string().min(1).optional(),
   workerId: z.string().min(1).optional(),
   all: z.literal("true").optional(),
 });
@@ -325,6 +333,7 @@ export const claimLaunchRequestSchema = z.object({
 export type ClaimLaunchRequest = z.infer<typeof claimLaunchRequestSchema>;
 
 export interface ClaimLaunchResult {
+  revision?: number;
   job: StateJob;
   run: StateRun;
   stackParent: StateJob | null;
@@ -346,6 +355,9 @@ export const statePatchJobSchema = z.object({
   workerId: z.string().min(1).optional(),
   from: z.array(z.enum(JOB_STATES)).min(1).optional(),
   state: z.enum(JOB_STATES).optional(),
+  agent: z.enum(AGENTS).nullable().optional(),
+  model: z.string().nullable().optional(),
+  effort: z.string().nullable().optional(),
   baseBranch: z.string().nullable().optional(),
   prBaseBranch: z.string().nullable().optional(),
   threadId: z.string().nullable().optional(),
@@ -365,6 +377,24 @@ export const statePatchJobSchema = z.object({
 });
 
 export type StatePatchJobRequest = z.infer<typeof statePatchJobSchema>;
+
+export const stateCreateRunSchema = z.object({
+  workerId: z.string().min(1),
+  setState: z.literal("running").optional(),
+  agent: z.string().nullable().optional(),
+  model: z.string().nullable().optional(),
+  effort: z.string().nullable().optional(),
+  kind: z.enum(["feature", "followup", "restack"]).optional(),
+  trigger: stateTriggerSchema.nullable().optional(),
+  gate: z.literal("closed").nullable().optional(),
+  startSha: z.string().nullable().optional(),
+  restack: stateRestackSchema.nullable().optional(),
+  threadId: z.string().nullable().optional(),
+  statusAt: z.number().int().nullable().optional(),
+  deliveredAt: z.number().int().nullable().optional(),
+});
+
+export type StateCreateRunRequest = z.infer<typeof stateCreateRunSchema>;
 
 export const statePatchRunSchema = z.object({
   threadId: z.string().nullable().optional(),
@@ -399,4 +429,5 @@ export type StateSaveObservationRequest = z.infer<typeof stateSaveObservationSch
 export interface DeleteJobResult {
   deleted: true;
   key: number;
+  revision?: number;
 }

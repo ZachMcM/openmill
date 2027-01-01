@@ -3,7 +3,7 @@ import { RUNNER_LABELS, resolvePaths, type Config, type Paths } from "@openmill/
 import { readConfig } from "@openmill/server/config";
 import { Command } from "commander";
 import pc from "picocolors";
-import { localClient, serverStatus } from "../lib/connect.ts";
+import { legacyDaemonStatus, localClient, serverStatus } from "../lib/connect.ts";
 import { verifyAgent, verifyRunner } from "../lib/runners.ts";
 import { settingsProblem } from "../lib/settings.ts";
 import { hasCommand, run } from "../lib/system.ts";
@@ -141,15 +141,21 @@ async function checkMacosNotifier(paths: Paths): Promise<Check[]> {
 }
 
 async function checkServer(paths: Paths): Promise<Check[]> {
-  const status = await serverStatus(localClient());
+  const [status, legacy] = await Promise.all([serverStatus(localClient()), legacyDaemonStatus()]);
   const server: Check = status
     ? { level: "pass", label: "server", detail: `running ${status.version} (pid ${status.pid})` }
-    : { level: "info", label: "server", detail: "not running, starts on the next command" };
+    : legacy.kind === "legacy"
+      ? {
+          level: "warn",
+          label: "server",
+          detail: `legacy daemon running${legacy.version ? ` ${legacy.version}` : ""}${legacy.pid ? ` (pid ${legacy.pid})` : ""} on ${paths.socket}; run openmill server stop to upgrade`,
+        }
+      : { level: "info", label: "server", detail: "not running, starts on the next command" };
 
   return [
     server,
-    { level: "info", label: "socket", detail: paths.socket },
-    { level: "info", label: "log", detail: paths.log },
+    { level: "info", label: "socket", detail: paths.workerSocket },
+    { level: "info", label: "log", detail: paths.workerLog },
   ];
 }
 

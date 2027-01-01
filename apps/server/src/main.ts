@@ -1,7 +1,7 @@
 import pkg from "../package.json" with { type: "json" };
-import { runServerForeground } from "./index.ts";
+import { runWorkerForeground } from "./index.ts";
 
-await runServerForeground({
+await runWorkerForeground({
   version: pkg.version,
   log: (message) => console.error(message),
 });

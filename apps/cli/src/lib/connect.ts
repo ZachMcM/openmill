@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
 import { resolvePaths } from "@openmill/core";
+import { probeLegacyDaemon, stopLegacyDaemon, type LegacyProbe } from "@openmill/server";
 import { createClient, type Client, type ServerStatus } from "@openmill/server/client";
 import pkg from "../../package.json" with { type: "json" };
 import { spin } from "./ui.ts";
@@ -17,6 +18,14 @@ export async function serverStatus(client: Client): Promise<Partial<ServerStatus
 
 export async function isRunning(client: Client): Promise<boolean> {
   return (await serverStatus(client)) !== undefined;
+}
+
+export function legacyDaemonStatus(): Promise<LegacyProbe> {
+  return probeLegacyDaemon(resolvePaths().socket);
+}
+
+export function stopLegacyServer(): Promise<boolean> {
+  return stopLegacyDaemon(resolvePaths());
 }
 
 async function waitFor(condition: () => Promise<boolean>, isDone = () => false): Promise<boolean> {
@@ -37,12 +46,12 @@ export async function stopServer(client: Client): Promise<void> {
   await client.shutdown();
 
   if (!(await waitFor(async () => !(await isRunning(client))))) {
-    throw new Error("the openmill server didn't stop");
+    throw new Error("the openmill worker didn't stop");
   }
 }
 
 export function localClient(): Client {
-  return createClient(resolvePaths().socket);
+  return createClient(resolvePaths().workerSocket);
 }
 
 export async function connect(): Promise<Client> {
@@ -54,10 +63,10 @@ export async function connect(): Promise<Client> {
       return client;
     }
 
-    await spin("restarting the openmill server", () => stopServer(client));
+    await spin("restarting the openmill worker", () => stopServer(client));
   }
 
-  return spin("starting the openmill server", () => start(client));
+  return spin("starting the openmill worker", () => start(client));
 }
 
 async function start(client: Client): Promise<Client> {
@@ -65,10 +74,10 @@ async function start(client: Client): Promise<Client> {
 
   mkdirSync(paths.home, { recursive: true, mode: 0o700 });
 
-  const log = openSync(paths.log, "a");
+  const log = openSync(paths.workerLog, "a");
   const child = spawn(
     process.execPath,
-    [...process.execArgv, process.argv[1] as string, "server", "run"],
+    [...process.execArgv, process.argv[1] as string, "worker", "run"],
     {
       detached: true,
       stdio: ["ignore", log, log],
@@ -86,5 +95,5 @@ async function start(client: Client): Promise<Client> {
     return client;
   }
 
-  throw new Error(`the openmill server didn't start; see ${paths.log}`);
+  throw new Error(`the openmill worker didn't start; see ${paths.workerLog}`);
 }

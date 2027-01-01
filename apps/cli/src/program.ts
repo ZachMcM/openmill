@@ -19,6 +19,7 @@ import { skillCommand } from "./commands/skill.ts";
 import { uninstallCommand } from "./commands/uninstall.ts";
 import { updateCommand } from "./commands/update.ts";
 import { watchCommand } from "./commands/watch/index.ts";
+import { workerCommand } from "./commands/worker.ts";
 
 export function createProgram(): Command {
   return new Command()
@@ -40,6 +41,7 @@ export function createProgram(): Command {
     .addCommand(runnerCommand())
     .addCommand(skillCommand())
     .addCommand(serverCommand())
+    .addCommand(workerCommand(), { hidden: true })
     .addCommand(installCommand())
     .addCommand(doctorCommand())
     .addCommand(updateCommand())

@@ -22,8 +22,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ApiError } from "../http/validate.ts";
 import { addBatch, addJob } from "./add.ts";
-import { suggestJobId } from "./job-id.ts";
-import { makeMillDeps, makeRunner } from "./test-helpers.ts";
+import { TEST_WORKER_ID, makeMillDeps, makeRunner } from "./test-helpers.ts";
 
 const CONFIG: Config = { ...DEFAULT_CONFIG, agent: "claude" };
 
@@ -298,6 +297,7 @@ describe("addBatch", () => {
       branchName: "openmill/running-1",
       worktreePath: "/tmp/wt-running-1",
       runner: "rex",
+      workerId: TEST_WORKER_ID,
       state: "running",
       threadId: "t-1",
     });
@@ -317,6 +317,7 @@ describe("addBatch", () => {
       branchName: "openmill/running-2",
       worktreePath: "/tmp/wt-running-2",
       runner: "rex",
+      workerId: TEST_WORKER_ID,
       state: "running",
       threadId: "t-2",
     });
@@ -578,6 +579,7 @@ describe("addBatch", () => {
       branchName: "openmill/job",
       worktreePath: join(repo, "old"),
       runner: "t3",
+      workerId: TEST_WORKER_ID,
       agent: "claudeAgent",
       model: "anthropic/opus",
       effort: "high",
@@ -723,7 +725,16 @@ describe("addBatch", () => {
       state: "running",
     });
 
-    expect(await suggestJobId(db, repo, { kind: "prompt", text: "auth" })).toBe("auth-2");
+    expect(
+      (
+        await ctx.state.client().jobs.suggestId({
+          repoId: "github.com/acme/app",
+          repoPath: repo,
+          target: { kind: "prompt", text: "auth" },
+          existingBranchIds: [],
+        })
+      ).id,
+    ).toBe("auth-2");
 
     const derived = await addJob(
       ctx,

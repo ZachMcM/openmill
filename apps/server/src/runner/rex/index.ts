@@ -344,7 +344,7 @@ export function createRexRunner(
         effort: input.effort,
       });
 
-      input.onAgentSession(agentSessionId ?? null);
+      await input.onAgentSession(agentSessionId ?? null);
 
       const opened = await tabs.open(input, command);
 

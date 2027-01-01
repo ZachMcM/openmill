@@ -5,47 +5,17 @@ import {
   nextAvailableId,
   parseTarget,
   slugify,
-  validateJobId,
-  type AddRequest,
+  type JobTarget,
+  type TargetKind,
 } from "@openmill/core";
-import { listJobs, type Job, type Queryable } from "@openmill/db";
-import { ApiError } from "../http/validate.ts";
-import { gitRoot, listJobBranchIds, resolveRepoId } from "../sys/git.ts";
 
-export type JobErrorFormatter = (index: number, id: string | undefined, message: string) => string;
-
-export interface NormalizedAddRequest {
-  index: number;
-  request: AddRequest;
-  repoId: string;
-  repoPath: string;
-  requestedId: string | undefined;
-  explicitId: string | undefined;
-  dependsOn: string[];
+export interface ExistingJobTarget {
+  id: string;
+  targetKind: TargetKind;
+  targetRef: string | null;
 }
 
-export async function suggestJobId(
-  db: Queryable,
-  repoPath: string,
-  target: AddRequest["target"],
-): Promise<string> {
-  const [branchIds, repoId] = await Promise.all([
-    listJobBranchIds(repoPath),
-    resolveRepoId(repoPath),
-  ]);
-  const allJobs = listJobs(db);
-  const existing = new Map(
-    allJobs.filter((job) => job.repoId === repoId).map((job) => [job.id, job]),
-  );
-  const checkoutIds = allJobs
-    .filter((job) => job.repoPath === repoPath && job.repoId !== repoId)
-    .map((job) => job.id);
-  const taken = new Set([...existing.keys(), ...checkoutIds, ...branchIds]);
-
-  return resolveDerivedId(target, undefined, existing, taken);
-}
-
-export function derivedBase(target: AddRequest["target"]): string | undefined {
+export function derivedBase(target: JobTarget): string | undefined {
   switch (target.kind) {
     case "none":
       return undefined;
@@ -65,8 +35,8 @@ export function derivedBase(target: AddRequest["target"]): string | undefined {
 }
 
 export function sameReusableTarget(
-  left: AddRequest["target"],
-  right: AddRequest["target"],
+  left: JobTarget,
+  right: JobTarget,
   base: string | undefined,
 ): boolean {
   if (left.kind !== right.kind) {
@@ -89,9 +59,9 @@ export function sameReusableTarget(
 }
 
 function matchingJobId(
-  target: AddRequest["target"],
+  target: JobTarget,
   base: string | undefined,
-  existing: ReadonlyMap<string, Job>,
+  existing: ReadonlyMap<string, ExistingJobTarget>,
 ): string | undefined {
   if (
     target.kind !== "file" &&
@@ -174,9 +144,9 @@ function sameIssue(
 }
 
 export function resolveDerivedId(
-  target: AddRequest["target"],
+  target: JobTarget,
   requestedId: string | undefined,
-  existing: ReadonlyMap<string, Job>,
+  existing: ReadonlyMap<string, ExistingJobTarget>,
   taken: ReadonlySet<string>,
 ): string {
   const base = derivedBase(target);
@@ -209,7 +179,7 @@ export function randomFallbackId(prefix: string, taken: ReadonlySet<string>): st
   return nextAvailableId(prefix, taken);
 }
 
-export function targetRef(target: AddRequest["target"]): string | null {
+export function targetRef(target: JobTarget): string | null {
   switch (target.kind) {
     case "file":
       return target.path;
@@ -223,91 +193,4 @@ export function targetRef(target: AddRequest["target"]): string | null {
     case "none":
       return null;
   }
-}
-
-export async function normalizeAddRequests(
-  requests: readonly AddRequest[],
-  formatError: JobErrorFormatter,
-): Promise<NormalizedAddRequest[]> {
-  const repoRoots = new Map<string, string>();
-  const repoIds = new Map<string, string>();
-  const normalized: NormalizedAddRequest[] = [];
-
-  for (const [index, request] of requests.entries()) {
-    let requestedId: string | undefined;
-
-    if (request.id !== undefined) {
-      const validId = validateJobId(request.id);
-
-      if (!validId.ok) {
-        throw new ApiError(400, formatError(index, request.id, validId.error));
-      }
-
-      requestedId = validId.value;
-    }
-
-    if (request.target.kind === "none" && !request.interactive) {
-      throw new ApiError(
-        400,
-        formatError(index, requestedId, "a target is required unless interactive mode is enabled"),
-      );
-    }
-
-    if (request.target.kind === "prompt" && request.target.text.trim() === "") {
-      throw new ApiError(400, formatError(index, requestedId, "prompt must not be empty"));
-    }
-
-    const dependsOnSet = new Set<string>();
-
-    for (const rawDep of request.dependsOn) {
-      const validDep = validateJobId(rawDep);
-
-      if (!validDep.ok) {
-        throw new ApiError(
-          400,
-          formatError(index, requestedId, `invalid dependency: ${validDep.error}`),
-        );
-      }
-
-      dependsOnSet.add(validDep.value);
-    }
-
-    let repoPath = repoRoots.get(request.repo);
-
-    if (repoPath === undefined) {
-      try {
-        repoPath = await gitRoot(request.repo);
-      } catch {
-        throw new ApiError(
-          400,
-          formatError(
-            index,
-            requestedId,
-            `${request.repo} is not inside a git repository; pass --repo`,
-          ),
-        );
-      }
-
-      repoRoots.set(request.repo, repoPath);
-    }
-
-    let repoId = repoIds.get(repoPath);
-
-    if (repoId === undefined) {
-      repoId = await resolveRepoId(repoPath);
-      repoIds.set(repoPath, repoId);
-    }
-
-    normalized.push({
-      index,
-      request,
-      repoId,
-      repoPath,
-      requestedId,
-      explicitId: request.idSource === "explicit" ? requestedId : undefined,
-      dependsOn: [...dependsOnSet],
-    });
-  }
-
-  return normalized;
 }

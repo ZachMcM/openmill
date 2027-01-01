@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import * as p from "@clack/prompts";
 import { resolvePaths, type Paths } from "@openmill/core";
+import { findLiveDaemonOwner, stopLegacyDaemon } from "@openmill/server";
 import { Command } from "commander";
 import pc from "picocolors";
 import { localClient, serverStatus, stopServer } from "../lib/connect.ts";
@@ -36,12 +37,29 @@ async function uninstall(options: UninstallOptions): Promise<void> {
   try {
     await step("Stopping the server", async () => {
       const client = localClient();
+      const running = Boolean(await serverStatus(client));
 
-      if (!(await serverStatus(client))) {
-        return "not running";
+      if (running) {
+        await stopServer(client);
       }
 
-      await stopServer(client);
+      const stoppedLegacy = await stopLegacyDaemon(paths, () => {}, {
+        rejectStateServer: options.purge,
+      });
+
+      if (options.purge) {
+        const owner = findLiveDaemonOwner(paths);
+
+        if (owner) {
+          throw new Error(
+            `an ${owner.label} (pid ${owner.pid}) is still running; stop it before running uninstall --purge`,
+          );
+        }
+      }
+
+      if (!running && !stoppedLegacy) {
+        return "not running";
+      }
     });
 
     for (const { path, result } of await uninstallSkills(paths)) {

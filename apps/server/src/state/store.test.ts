@@ -368,9 +368,10 @@ describe("StateStore atomic launch, cancel, requeue, prune, and worker ops", () 
 
     // Wrong worker cannot delete active; owning worker can.
     expect(catchApiError(() => store.deleteJob(activeKey, WORKER_B.workerId))?.status).toBe(409);
-    expect(store.deleteJob(activeKey, WORKER_A.workerId)).toEqual({
+    expect(store.deleteJob(activeKey, WORKER_A.workerId)).toMatchObject({
       deleted: true,
       key: activeKey,
+      revision: expect.any(Number),
     });
     expect(catchApiError(() => store.resolve("active"))?.status).toBe(404);
   });

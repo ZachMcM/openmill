@@ -2,15 +2,14 @@ import {
   RUNNER_LABELS,
   SESSION_STATES,
   WATCHED_STATES,
-  conflictReason,
   decideConflict,
-  stackedOn,
   type ConflictDecision,
   type JobState,
   type PrEvent,
   type PrObservation,
+  type StateJob,
+  type StateRestack,
 } from "@openmill/core";
-import { getJob, latestRun, listJobs, updateJob, type Job, type RestackRecord } from "@openmill/db";
 import type { DiscoveredPr } from "../github/discover.ts";
 import { git, withRepoLock } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
@@ -23,40 +22,60 @@ const PR_STATE_EVENTS: ReadonlyArray<[PrEvent, JobState]> = [
   ["reopened", "done"],
 ];
 
-export function applyPrEvents(
+export async function applyPrEvents(
   ctx: MillDeps,
-  key: number,
+  target: number | StateJob,
   events: PrEvent[],
   observation: PrObservation,
-): void {
-  const job = getJob(ctx.db, key);
+  hadOpenRun?: boolean,
+): Promise<void> {
+  const before = typeof target === "number" ? ctx.state.getJob(target) : target;
 
-  if (!job) {
+  if (!before) {
     return;
   }
 
-  ctx.log(`${job.id} PR events: ${events.join(", ")}`);
+  ctx.log(`${before.id} PR events: ${events.join(", ")}`);
 
-  if (!WATCHED_STATES.includes(job.state as JobState)) {
+  if (!WATCHED_STATES.includes(before.state)) {
     return;
   }
 
   const next = PR_STATE_EVENTS.find(([event]) => events.includes(event))?.[1];
+  const current = ctx.state.getJob(before.key);
 
-  const fields = { blockedReason: null, nextRun: null };
+  if (next) {
+    let transitioned = current?.state === next;
 
-  if (next && transition(ctx, key, { to: next, fields }) && next !== "done") {
-    void prEnded(ctx, job, next, observation.headSha);
+    if (!transitioned) {
+      transitioned =
+        (await transition(ctx, before.key, {
+          to: next,
+          fields: {
+            blockedReason: null,
+            nextRun: null,
+            ...(next === "merged" && before.prBaseBranch && observation.headSha
+              ? { parentMerged: { base: before.prBaseBranch, cut: observation.headSha } }
+              : {}),
+          },
+        })) !== undefined;
+    }
+
+    if (transitioned && next !== "done") {
+      void prEnded(ctx, before, next, observation.headSha, hadOpenRun).catch((error: unknown) =>
+        ctx.log(`finishing ended PR for ${before.id} failed: ${String(error)}`),
+      );
+    }
   }
 
-  if (!next && events.includes("head_moved") && job.state === "awaiting_push") {
-    void fetchPushed(ctx, job);
+  if (!next && events.includes("head_moved") && before.state === "awaiting_push") {
+    void fetchPushed(ctx, before);
   }
 }
 
 // Only the session watcher completes awaiting_push jobs, one check at a time, so a push can't
 // complete the same run twice. A push from another clone needs this fetch before it can see it.
-async function fetchPushed(ctx: MillDeps, job: Job): Promise<void> {
+async function fetchPushed(ctx: MillDeps, job: StateJob): Promise<void> {
   try {
     await withRepoLock(job.repoPath, () => git(job.repoPath, ["fetch", "origin", job.branchName]));
     ctx.onSchedule();
@@ -65,17 +84,25 @@ async function fetchPushed(ctx: MillDeps, job: Job): Promise<void> {
   }
 }
 
-export function applyMergeable(ctx: MillDeps, key: number, mergeable: boolean | null): void {
-  const job = getJob(ctx.db, key);
+export async function applyMergeable(
+  ctx: MillDeps,
+  key: number,
+  mergeable: boolean | null,
+): Promise<void> {
+  const job = ctx.state.getJob(key);
 
   if (job && conflictDecision(ctx, job, mergeable) === "clear") {
-    transition(ctx, key, { from: ["needs_input"], to: "done", fields: { blockedReason: null } });
+    await transition(ctx, key, {
+      from: ["needs_input"],
+      to: "done",
+      fields: { blockedReason: null },
+    });
   }
 }
 
 export function conflictDecision(
   ctx: MillDeps,
-  job: Job,
+  job: StateJob,
   mergeable: boolean | null,
 ): ConflictDecision {
   // The agent's question can read just like openmill's own conflict reason.
@@ -84,7 +111,7 @@ export function conflictDecision(
   }
 
   return decideConflict({
-    state: job.state as JobState,
+    state: job.state,
     restacking: job.restack !== null,
     parentRestacking: parentRestacking(ctx, job),
     blockedReason: job.blockedReason,
@@ -100,46 +127,49 @@ const RESTACK_RUN_STATES: readonly JobState[] = [
   "awaiting_push",
 ];
 
-function parentRestacking(ctx: MillDeps, job: Job): boolean {
-  const parent = listJobs(ctx.db).find(
-    (other) =>
-      other.repoId === job.repoId && other.key !== job.key && other.branchName === job.prBaseBranch,
-  );
+function parentRestacking(ctx: MillDeps, job: StateJob): boolean {
+  const parent = ctx.state
+    .jobs()
+    .find(
+      (other) =>
+        other.repoId === job.repoId &&
+        other.key !== job.key &&
+        other.branchName === job.prBaseBranch,
+    );
 
   return (
     parent !== undefined &&
     (parent.restack !== null ||
-      (latestRun(ctx.db, parent.key)?.kind === "restack" &&
-        RESTACK_RUN_STATES.includes(parent.state as JobState)))
+      (ctx.state.latestRun(parent.key)?.kind === "restack" &&
+        RESTACK_RUN_STATES.includes(parent.state)))
   );
 }
 
-export async function adoptPr(ctx: MillDeps, job: Job, pr: DiscoveredPr): Promise<boolean> {
+export async function adoptPr(ctx: MillDeps, job: StateJob, pr: DiscoveredPr): Promise<boolean> {
   if (pr.state === "OPEN") {
-    const run = latestRun(ctx.db, job.key);
+    const run = ctx.state.latestRun(job.key);
 
     if (run && !run.endedAt) {
-      endRun(ctx, run, { status: "done" });
+      await endRun(ctx, run, { status: "done" });
     }
 
     if (pr.baseRefName && pr.baseRefName !== job.prBaseBranch) {
-      updateJob(ctx.db, job.key, {
+      await ctx.state.patchJob(job.key, {
         baseBranch: `origin/${pr.baseRefName}`,
         prBaseBranch: pr.baseRefName,
       });
     }
 
-    const current = getJob(ctx.db, job.key);
+    const current = ctx.state.getJob(job.key);
 
     // The PR is tracked from here on, but it doesn't answer the agent's question.
     if (current?.state === "needs_input" && current.pendingInputReason !== null) {
-      updateJob(ctx.db, job.key, { prUrl: pr.url });
-      ctx.onChange();
-    } else if (!finish(ctx, job.key, pr.url)) {
+      await ctx.state.patchJob(job.key, { prUrl: pr.url });
+    } else if (!(await finish(ctx, job.key, pr.url))) {
       return false;
     }
 
-    savePrTitle(ctx, job, pr.title);
+    await savePrTitle(ctx, job, pr.title);
 
     return true;
   }
@@ -147,15 +177,22 @@ export async function adoptPr(ctx: MillDeps, job: Job, pr: DiscoveredPr): Promis
   const state = pr.state === "MERGED" ? "merged" : "closed";
 
   if (
-    !transition(ctx, job.key, {
+    !(await transition(ctx, job.key, {
       to: state,
-      fields: { prUrl: pr.url, blockedReason: null, nextRun: null },
-    })
+      fields: {
+        prUrl: pr.url,
+        blockedReason: null,
+        nextRun: null,
+        ...(state === "merged" && job.prBaseBranch && pr.headSha
+          ? { parentMerged: { base: job.prBaseBranch, cut: pr.headSha } }
+          : {}),
+      },
+    }))
   ) {
     return false;
   }
 
-  savePrTitle(ctx, job, pr.title);
+  await savePrTitle(ctx, job, pr.title);
   await prEnded(ctx, job, state, pr.headSha);
 
   return true;
@@ -163,22 +200,20 @@ export async function adoptPr(ctx: MillDeps, job: Job, pr: DiscoveredPr): Promis
 
 async function prEnded(
   ctx: MillDeps,
-  job: Job,
+  job: StateJob,
   state: JobState,
   headSha: string | undefined,
+  hadOpenRun?: boolean,
 ): Promise<void> {
-  const run = latestRun(ctx.db, job.key);
-  const live = SESSION_STATES.includes(job.state as JobState) && run !== undefined && !run.endedAt;
+  const run = ctx.state.latestRun(job.key);
+  const runOpen = run !== undefined && !run.endedAt;
+  const live = SESSION_STATES.includes(job.state) && (hadOpenRun ?? runOpen);
 
-  if (run && live) {
-    endRun(ctx, run, { status: "done" });
+  if (run && runOpen && SESSION_STATES.includes(job.state)) {
+    await endRun(ctx, run, { status: "done" });
   }
 
   if (state === "merged") {
-    if (job.prBaseBranch && headSha) {
-      markDependents(ctx, job, { base: job.prBaseBranch, cut: headSha });
-    }
-
     await cleanUpMerged(ctx, job, live, headSha);
   }
 
@@ -187,35 +222,23 @@ async function prEnded(
   }
 }
 
-export function markDependents(ctx: MillDeps, parent: Job, restack: RestackRecord): void {
-  for (const job of listJobs(ctx.db)) {
-    if (!stackedOn(job, parent)) {
-      continue;
-    }
-
-    // A child that hasn't restacked yet still forks from its first cut, not from the parent's
-    // intermediate heads.
-    updateJob(ctx.db, job.key, {
-      restack: { ...restack, cut: job.restack?.cut ?? restack.cut },
-    });
-
-    // The fast lane can report the conflict a parent merge causes before the watcher sees the merge.
-    if (
-      job.pendingInputReason === null &&
-      job.blockedReason === conflictReason(parent.branchName)
-    ) {
-      transition(ctx, job.key, {
-        from: ["needs_input"],
-        to: "done",
-        fields: { blockedReason: null },
-      });
-    }
-  }
+export async function markDependents(
+  ctx: MillDeps,
+  parent: StateJob,
+  restack: StateRestack,
+): Promise<void> {
+  await ctx.state.patchJob(parent.key, {
+    parentMoved: {
+      base: restack.base,
+      cut: restack.cut,
+      ...(restack.targetSha !== undefined ? { targetSha: restack.targetSha } : {}),
+    },
+  });
 }
 
-async function cleanUpMerged(
+export async function cleanUpMerged(
   ctx: MillDeps,
-  job: Job,
+  job: StateJob,
   live: boolean,
   headSha: string | undefined,
 ): Promise<void> {

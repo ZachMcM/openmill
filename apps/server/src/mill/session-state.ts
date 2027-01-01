@@ -1,16 +1,12 @@
-import { RUNNER_LABELS } from "@openmill/core";
 import {
-  getJob,
-  insertRun,
-  latestRun,
-  updateJob,
-  updateRun,
-  type Job,
-  type NewRun,
-  type Run,
-} from "@openmill/db";
+  RUNNER_LABELS,
+  type StateJob,
+  type StatePatchRunRequest,
+  type StateRun,
+} from "@openmill/core";
+import { ApiClientError } from "../http/transport.ts";
 import type { SessionState } from "../runner/types.ts";
-import { branchState, isAncestor } from "../sys/git.ts";
+import { branchState } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
 import {
   adoptBranchPr,
@@ -19,17 +15,17 @@ import {
   waitForInput,
   type RefreshPr,
 } from "./finish-run.ts";
-import { agentRebasedOnto, completeFollowup } from "./followups.ts";
+import { completeFollowup, wasDiscarded } from "./restack.ts";
 import { dropStaleQuestion } from "./input-request.ts";
 import {
   answeredFields,
   awaitsAnswer,
   awaitsOpenSession,
   endRun,
+  hasOpenWork,
   inEditTurn,
   inSession,
   notify,
-  hasOpenWork,
   transition,
 } from "./lifecycle.ts";
 import { busy, hasNewerTurn, statusFields, syncRun, turnStatus } from "./turns.ts";
@@ -43,7 +39,7 @@ export async function applySession(
   session: SessionState,
   refreshPr: RefreshPr = async () => undefined,
 ): Promise<void> {
-  const job = getJob(ctx.db, key);
+  const job = ctx.state.getJob(key);
 
   if (!job || job.threadId !== session.threadId) {
     return;
@@ -51,10 +47,10 @@ export async function applySession(
 
   // An agent can report idle, or ask for trust or a sign-in, before it reads its prompt.
   if (job.takeover && session.status !== "idle" && session.pendingRequestCount === 0) {
-    updateJob(ctx.db, key, { takeover: null });
+    await ctx.state.patchJob(key, { takeover: null });
   }
 
-  const run = latestRun(ctx.db, key);
+  const run = ctx.state.latestRun(key);
 
   switch (job.state) {
     case "running":
@@ -81,7 +77,7 @@ export async function applySession(
 }
 
 // Whether a done job's agent asked a question in a turn that ended before openmill saw it working.
-function askedUnseen(job: Job, run: Run | undefined, session: SessionState): boolean {
+function askedUnseen(job: StateJob, run: StateRun | undefined, session: SessionState): boolean {
   return (
     job.pendingInputReason !== null &&
     !hasOpenWork(session) &&
@@ -95,28 +91,31 @@ export async function applyGoneSession(
   threadId: string,
   refreshPr: RefreshPr = async () => undefined,
 ): Promise<void> {
-  const job = getJob(ctx.db, key);
+  const job = ctx.state.getJob(key);
 
   if (!job || job.threadId !== threadId || ctx.launches.isLaunching(key)) {
     return;
   }
 
-  const run = latestRun(ctx.db, key);
+  const run = ctx.state.latestRun(key);
 
   // The agent asked a question, and its session closed before openmill saw the turn.
-  if (
-    job.pendingInputReason !== null &&
-    !awaitsAnswer(job) &&
-    transition(ctx, key, {
-      from: ["needs_input", "awaiting_push", "done", "failed"],
-      to: "running",
-    })
-  ) {
-    const asking = job.state === "failed" ? resumeFailedRun(ctx, job, run) : run;
+  if (job.pendingInputReason !== null && !awaitsAnswer(job)) {
+    const moved =
+      job.state === "failed"
+        ? await resumeFailedRun(ctx, job, run)
+        : (await transition(ctx, key, {
+              from: ["needs_input", "awaiting_push", "done"],
+              to: "running",
+            }))
+          ? run
+          : "not_moved";
 
-    await finishRun(ctx, { ...job, state: "running" }, asking, "gone", refreshPr);
+    if (moved !== "not_moved") {
+      await finishRun(ctx, { ...job, state: "running" }, moved, "gone", refreshPr);
 
-    return;
+      return;
+    }
   }
 
   switch (job.state) {
@@ -130,7 +129,7 @@ export async function applyGoneSession(
       return;
     case "needs_input":
       if (awaitsOpenSession(job)) {
-        leaveOpenSession(ctx, key);
+        await leaveOpenSession(ctx, key);
 
         return;
       }
@@ -147,14 +146,18 @@ export async function applyGoneSession(
   }
 }
 
-function leaveOpenSession(ctx: MillDeps, key: number): void {
-  transition(ctx, key, { from: ["needs_input"], to: "done", fields: { blockedReason: null } });
+async function leaveOpenSession(ctx: MillDeps, key: number): Promise<void> {
+  await transition(ctx, key, {
+    from: ["needs_input"],
+    to: "done",
+    fields: { blockedReason: null },
+  });
 }
 
 async function onRunning(
   ctx: MillDeps,
-  job: Job,
-  run: Run | undefined,
+  job: StateJob,
+  run: StateRun | undefined,
   session: SessionState,
   refreshPr: RefreshPr,
 ): Promise<void> {
@@ -166,27 +169,26 @@ async function onRunning(
     case "waiting":
       return;
     case "never_started":
-      waitForInput(ctx, job, run, NEVER_STARTED_REASON);
+      await waitForInput(ctx, job, run, NEVER_STARTED_REASON);
 
       return;
-    case "blocked":
-      if (run) {
-        updateRun(ctx.db, run.id, statusFields(session));
-      }
+    case "blocked": {
+      const synced = run ? await syncRun(ctx.state, run, session) : undefined;
 
-      waitForInput(
+      await waitForInput(
         ctx,
         job,
-        run,
+        synced,
         session.pendingRequestReason ?? `waiting for input in ${RUNNER_LABELS[job.runner]}`,
       );
 
       return;
+    }
     case "settled":
       await finishRun(
         ctx,
         job,
-        run ? syncRun(ctx.db, run, session) : undefined,
+        run ? await syncRun(ctx.state, run, session) : undefined,
         session,
         refreshPr,
       );
@@ -195,8 +197,8 @@ async function onRunning(
 
 async function onAwaitingPush(
   ctx: MillDeps,
-  job: Job,
-  run: Run | undefined,
+  job: StateJob,
+  run: StateRun | undefined,
   session: SessionState,
   refreshPr: RefreshPr,
 ): Promise<void> {
@@ -217,40 +219,20 @@ async function onAwaitingPush(
     }
   }
 
-  if (!transition(ctx, job.key, { from: ["awaiting_push"], to: "running" })) {
+  if (!(await transition(ctx, job.key, { from: ["awaiting_push"], to: "running" }))) {
     return;
   }
 
   // An open run keeps its gate closed, so a turn that doesn't push returns to awaiting_push.
-  const updated = run && syncRun(ctx.db, run, session);
+  const updated = run ? await syncRun(ctx.state, run, session) : undefined;
 
   await onRunning(ctx, { ...job, state: "running" }, updated, session, refreshPr);
 }
 
-// A clean branch with nothing left to push can also mean the user threw the run's commits away.
-async function wasDiscarded(job: Job, run: Run): Promise<boolean> {
-  if (!run.startSha) {
-    return false;
-  }
-
-  if (await isAncestor(job.worktreePath, "HEAD", run.startSha)) {
-    return true;
-  }
-
-  // The remote can move during the run, so a reset can also land on a commit past startSha.
-  const restack = run.restack ?? job.restack;
-
-  return (
-    run.kind === "restack" &&
-    restack !== null &&
-    (await agentRebasedOnto(job, restack, run.startSha)) === undefined
-  );
-}
-
 async function completeIfPushed(
   ctx: MillDeps,
-  job: Job,
-  run: Run | undefined,
+  job: StateJob,
+  run: StateRun | undefined,
   refreshPr: RefreshPr,
   session?: SessionState,
 ): Promise<void> {
@@ -275,27 +257,27 @@ async function completeIfPushed(
     await refreshAfterRun(ctx, job, openRun, refreshPr);
   }
 
-  const current = getJob(ctx.db, job.key);
+  const current = ctx.state.getJob(job.key);
 
   if (
     current?.state !== "awaiting_push" ||
     current.pendingInputReason !== null ||
-    latestRun(ctx.db, job.key)?.id !== run?.id
+    ctx.state.latestRun(job.key)?.id !== run?.id
   ) {
     return;
   }
 
   if (!openRun) {
-    transition(ctx, job.key, { from: ["awaiting_push"], to: "done" });
+    await transition(ctx, job.key, { from: ["awaiting_push"], to: "done" });
 
     return;
   }
 
-  const updated = session ? syncRun(ctx.db, openRun, session) : openRun;
+  const updated = session ? await syncRun(ctx.state, openRun, session) : openRun;
 
   if (discarded) {
-    endRun(ctx, updated, { status: "needs_input", reason: DISCARDED_REASON });
-    transition(ctx, job.key, {
+    await endRun(ctx, updated, { status: "needs_input", reason: DISCARDED_REASON });
+    await transition(ctx, job.key, {
       from: ["awaiting_push"],
       to: "needs_input",
       fields: { blockedReason: DISCARDED_REASON },
@@ -305,41 +287,59 @@ async function completeIfPushed(
     return;
   }
 
-  endRun(ctx, updated, { status: "done" });
+  await endRun(ctx, updated, { status: "done" });
   await completeFollowup(ctx, job.key, updated);
 }
 
-// A failed run is over, so its work goes on in a new one. A feature run whose PR is open has nothing
-// left to track, so the turn counts as an edit instead.
-function resumeFailedRun(
+// A failed run is over, so its work goes on in a new one atomically with failed -> running.
+// A feature run whose PR is open has nothing left to track, so the turn counts as an edit instead.
+async function resumeFailedRun(
   ctx: MillDeps,
-  job: Job,
-  run: Run | undefined,
+  job: StateJob,
+  run: StateRun | undefined,
   session?: SessionState,
-): Run | undefined {
+): Promise<StateRun | undefined | "not_moved"> {
   if (job.prUrl !== null && (run === undefined || run.kind === "feature")) {
-    return run && session ? syncRun(ctx.db, run, session) : run;
+    const moved = await transition(ctx, job.key, {
+      from: ["failed"],
+      to: "running",
+      fields: { blockedReason: null },
+    });
+
+    if (!moved) {
+      return "not_moved";
+    }
+
+    return run && session ? syncRun(ctx.state, run, session) : run;
   }
 
-  return insertRun(ctx.db, {
-    jobKey: job.key,
-    agent: run?.agent ?? job.agent ?? null,
-    model: run?.model ?? job.model ?? null,
-    effort: run?.effort ?? job.effort ?? null,
-    kind: run?.kind ?? "feature",
-    trigger: run?.trigger ?? null,
-    gate: run?.gate ?? null,
-    startSha: run?.startSha ?? null,
-    restack: run?.restack ?? null,
-    threadId: job.threadId,
-    ...(session ? statusFields(session) : {}),
-  });
+  try {
+    return await ctx.state.createRun(job.key, {
+      setState: "running",
+      agent: run?.agent ?? job.agent ?? null,
+      model: run?.model ?? job.model ?? null,
+      effort: run?.effort ?? job.effort ?? null,
+      kind: run?.kind ?? "feature",
+      trigger: run?.trigger ?? null,
+      gate: run?.gate ?? null,
+      startSha: run?.startSha ?? null,
+      restack: run?.restack ?? null,
+      threadId: job.threadId,
+      ...(session ? statusFields(session) : {}),
+    });
+  } catch (error) {
+    if (error instanceof ApiClientError && (error.status === 404 || error.status === 409)) {
+      return "not_moved";
+    }
+
+    throw error;
+  }
 }
 
 async function onFailed(
   ctx: MillDeps,
-  job: Job,
-  run: Run | undefined,
+  job: StateJob,
+  run: StateRun | undefined,
   session: SessionState,
   refreshPr: RefreshPr,
 ): Promise<void> {
@@ -351,17 +351,11 @@ async function onFailed(
     return;
   }
 
-  if (
-    !transition(ctx, job.key, {
-      from: ["failed"],
-      to: "running",
-      fields: { blockedReason: null },
-    })
-  ) {
+  const resumed = await resumeFailedRun(ctx, job, run, session);
+
+  if (resumed === "not_moved") {
     return;
   }
-
-  const resumed = resumeFailedRun(ctx, job, run, session);
 
   if (!hasOpenWork(session)) {
     await finishRun(ctx, { ...job, state: "running" }, resumed, session, refreshPr);
@@ -370,8 +364,8 @@ async function onFailed(
 
 async function onDone(
   ctx: MillDeps,
-  job: Job,
-  run: Run | undefined,
+  job: StateJob,
+  run: StateRun | undefined,
   session: SessionState,
   refreshPr: RefreshPr,
 ): Promise<void> {
@@ -388,19 +382,19 @@ async function onDone(
   }
 
   if (run && !run.endedAt) {
-    endRun(ctx, run, run.result ?? { status: "done" });
+    await endRun(ctx, run, run.result ?? { status: "done" });
   }
 
   if (run) {
-    updateRun(ctx.db, run.id, statusFields(session));
+    await syncRun(ctx.state, run, session);
   }
 
   if (
-    !transition(ctx, job.key, {
+    !(await transition(ctx, job.key, {
       from: ["done"],
       to: "running",
       fields: { blockedReason: null },
-    })
+    }))
   ) {
     return;
   }
@@ -409,7 +403,7 @@ async function onDone(
     await finishRun(
       ctx,
       { ...job, state: "running" },
-      latestRun(ctx.db, job.key),
+      ctx.state.latestRun(job.key),
       session,
       refreshPr,
     );
@@ -418,18 +412,18 @@ async function onDone(
 
 async function onNeedsInput(
   ctx: MillDeps,
-  job: Job,
-  run: Run | undefined,
+  job: StateJob,
+  run: StateRun | undefined,
   session: SessionState,
   refreshPr: RefreshPr,
 ): Promise<void> {
   if (awaitsOpenSession(job)) {
     if (!busy(session) && session.pendingRequestCount === 0) {
       if (run) {
-        updateRun(ctx.db, run.id, statusFields(session));
+        await syncRun(ctx.state, run, session);
       }
 
-      leaveOpenSession(ctx, job.key);
+      await leaveOpenSession(ctx, job.key);
     }
 
     return;
@@ -449,13 +443,17 @@ async function onNeedsInput(
 
   if (busy(session)) {
     if (run) {
-      updateRun(ctx.db, run.id, {
+      const patch: StatePatchRunRequest = {
         ...statusFields(session),
         ...(!inEditTurn(job, run) ? { result: null } : {}),
-      });
+      };
+
+      if (Object.keys(patch).length > 0) {
+        await ctx.state.patchRun(run.id, patch);
+      }
     }
 
-    transition(ctx, job.key, {
+    await transition(ctx, job.key, {
       from: ["needs_input"],
       to: "running",
       fields: answeredFields(job),
@@ -468,16 +466,14 @@ async function onNeedsInput(
   const onlyIdle = awaitsAnswer(job) && session.status === "idle";
 
   if (run && !onlyIdle && hasNewerTurn(run, session) && session.pendingBackgroundTasks === 0) {
-    const fields: Partial<NewRun> = {
+    const patch: StatePatchRunRequest = {
       ...statusFields(session),
       ...(!inEditTurn(job, run) ? { result: null } : {}),
     };
-    const updated: Run = { ...run, ...fields };
-
-    updateRun(ctx.db, run.id, fields);
+    const updated = Object.keys(patch).length > 0 ? await ctx.state.patchRun(run.id, patch) : run;
 
     if (
-      transition(ctx, job.key, {
+      await transition(ctx, job.key, {
         from: ["needs_input"],
         to: "running",
         fields: answeredFields(job),

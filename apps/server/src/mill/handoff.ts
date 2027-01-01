@@ -5,17 +5,12 @@ import {
   savedExecution,
   type ExecutionOverrides,
   type HandoffResult,
-  type JobState,
   type RunnerName,
+  type StateJob,
+  type StateNextRun,
+  type StateRun,
+  type StateTakeover,
 } from "@openmill/core";
-import {
-  getJob,
-  latestRun,
-  type Job,
-  type NextRunRecord,
-  type Run,
-  type TakeoverRecord,
-} from "@openmill/db";
 import { ApiError } from "../http/validate.ts";
 import { liveSession, runnerFor } from "../runner/types.ts";
 import { errorDetail } from "../sys/exec.ts";
@@ -27,7 +22,7 @@ import { busy } from "./turns.ts";
 
 const conflict = (message: string) => new ApiError(409, message);
 
-export function supportedRunner({ id, runner }: Job): RunnerName {
+export function supportedRunner({ id, runner }: Pick<StateJob, "id" | "runner">): RunnerName {
   if (!isRunner(runner)) {
     throw conflict(
       `${id} ran in ${RUNNER_LABELS[runner]}, which openmill no longer starts jobs in; add its target again with --id ${id} --force to start over`,
@@ -38,7 +33,7 @@ export function supportedRunner({ id, runner }: Job): RunnerName {
 }
 
 // What to queue to run a job's last run again. Null means a feature run.
-export function resumedRun(run: Run | undefined): NextRunRecord | null {
+export function resumedRun(run: StateRun | undefined): StateNextRun | null {
   if (!run || run.kind === "feature") {
     return null;
   }
@@ -57,7 +52,7 @@ export function resumedRun(run: Run | undefined): NextRunRecord | null {
 // work. The user can start a turn then, the agent can ask a question as it opens the PR, and openmill
 // can run out of follow-up attempts. A run that continues such a stop counts too, since it doesn't
 // say what it continues. Without a PR, an ended run is never finished work.
-function stoppedAfterRun(job: Job, run: Run): boolean {
+function stoppedAfterRun(job: StateJob, run: StateRun): boolean {
   const { endedAt, statusAt } = run;
 
   if (job.prUrl === null) {
@@ -73,7 +68,7 @@ function stoppedAfterRun(job: Job, run: Run): boolean {
 
 // Continues whatever was in progress. It settles like a turn the user started: the gate leaves the
 // push to the user, and without a start commit, a branch with nothing new to push is done.
-const CONTINUED_TURN: NextRunRecord = {
+const CONTINUED_TURN: StateNextRun = {
   kind: "followup",
   trigger: null,
   gate: "closed",
@@ -82,7 +77,7 @@ const CONTINUED_TURN: NextRunRecord = {
 };
 
 // Every other follow-up has a trigger.
-export function continuesTurn({ kind, trigger }: Run): boolean {
+export function continuesTurn({ kind, trigger }: Pick<StateRun, "kind" | "trigger">): boolean {
   return kind === "followup" && trigger === null;
 }
 
@@ -92,11 +87,11 @@ export function continuesTurn({ kind, trigger }: Run): boolean {
 // Without overrides, it starts a takeover again whose agent never read its prompt.
 export async function rerunWith(
   ctx: MillDeps,
-  job: Job,
+  job: StateJob,
   overrides: ExecutionOverrides,
 ): Promise<HandoffResult> {
   const runner = supportedRunner(job);
-  const run = latestRun(ctx.db, job.key);
+  const run = ctx.state.latestRun(job.key);
   const session = job.sessionLabel ?? `openmill show ${job.id}`;
 
   if (!run) {
@@ -129,18 +124,19 @@ export async function rerunWith(
     );
   }
 
-  const isUnchanged = () => {
-    const current = getJob(ctx.db, job.key);
+  const isUnchanged = async () => {
+    await ctx.state.refresh();
+    const current = ctx.state.getJob(job.key);
 
     return (
       current?.state === job.state &&
       current.agent === job.agent &&
       current.threadId === job.threadId &&
-      latestRun(ctx.db, job.key)?.id === run.id
+      ctx.state.latestRun(job.key)?.id === run.id
     );
   };
 
-  if (!isUnchanged()) {
+  if (!(await isUnchanged())) {
     throw conflict(`${job.id} changed while it was being handed off; try again`);
   }
 
@@ -152,19 +148,19 @@ export async function rerunWith(
       throw conflict(`${job.id} is running again; wait for it to stop before handing it off`);
     }
 
-    if (!isUnchanged()) {
+    if (!(await isUnchanged())) {
       throw conflict(`${job.id} changed while it was being handed off; try again`);
     }
   }
 
   await releaseSessions(ctx, [{ job, runner, conflict }]);
 
-  if (!isUnchanged()) {
+  if (!(await isUnchanged())) {
     throw conflict(`${job.id} changed while it was being handed off; try again`);
   }
 
-  transition(ctx, job.key, {
-    from: [job.state as JobState],
+  const moved = await transition(ctx, job.key, {
+    from: [job.state],
     to: "queued",
     fields: {
       agent,
@@ -177,8 +173,12 @@ export async function rerunWith(
     },
   });
 
+  if (!moved) {
+    throw conflict(`${job.id} changed while it was being handed off; try again`);
+  }
+
   if (run.endedAt === null) {
-    endRun(ctx, run, {
+    await endRun(ctx, run, {
       status: "cancelled",
       reason: switched ? `${agent} took over` : "requeued",
     });
@@ -192,7 +192,11 @@ export async function rerunWith(
   };
 }
 
-async function takeoverFrom(ctx: MillDeps, job: Job, run: Run): Promise<TakeoverRecord | null> {
+async function takeoverFrom(
+  ctx: MillDeps,
+  job: StateJob,
+  run: StateRun,
+): Promise<StateTakeover | null> {
   // The job's agent never started on its own takeover, so the work is still the earlier agent's.
   if (job.takeover) {
     return job.takeover;

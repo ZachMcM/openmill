@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   PROTOCOL_VERSION,
   filterJobs,
@@ -14,8 +15,10 @@ import {
   type StateAddRequest,
   type StateAdoptRequest,
   type StateCancelResult,
+  type StateCreateRunRequest,
   type StateJob,
   type StateJobListQuery,
+  type StateJobQuery,
   type StateObservation,
   type StatePatchJobRequest,
   type StatePatchRunRequest,
@@ -42,13 +45,14 @@ import { cancelStateJob, pruneStateJobs, requeueStateJob } from "./actions.ts";
 import { addStateJobs } from "./add.ts";
 import { adoptStateJob } from "./adopt.ts";
 import { StateApiError } from "./errors.ts";
-import { jobLinks, summarizeJob, summarizeRun } from "./graph.ts";
+import { recomputeRepoWaiting, jobLinks, summarizeJob, summarizeRun } from "./graph.ts";
 import { suggestJobId } from "./job-id.ts";
 import { saveWorkerObservation } from "./observations.ts";
 import { WorkerPresenceTracker } from "./presence.ts";
 import {
   buildWorkerSnapshot,
   claimWorkerLaunch,
+  createWorkerRun,
   deleteWorkerJob,
   patchWorkerJob,
   patchWorkerRun,
@@ -64,11 +68,31 @@ export class StateStore {
   readonly presence: WorkerPresenceTracker;
   private readonly db: Db;
   private readonly events: EventBus;
+  private readonly serverId = randomUUID();
+  private revision = 0;
 
   constructor({ db, events, presence = new WorkerPresenceTracker() }: StateStoreOptions) {
     this.db = db;
     this.events = events;
     this.presence = presence;
+
+    // Reconcile persisted dependency states before workers receive their first snapshot.
+    db.transaction((tx) => {
+      const waiting = listJobs(tx).filter(
+        (job) => job.state === "queued" || job.state === "blocked",
+      );
+
+      for (const repoId of new Set(waiting.map((job) => job.repoId))) {
+        recomputeRepoWaiting(tx, repoId);
+      }
+    });
+  }
+
+  private bump(): number {
+    this.revision += 1;
+    this.events.emit();
+
+    return this.revision;
   }
 
   status(version: string): StateServerStatus {
@@ -84,8 +108,8 @@ export class StateStore {
     };
   }
 
-  suggestId({ repoId, target, existingBranchIds = [] }: StateSuggestIdRequest): string {
-    return suggestJobId(this.db, repoId, target, existingBranchIds);
+  suggestId({ repoId, repoPath, target, existingBranchIds = [] }: StateSuggestIdRequest): string {
+    return suggestJobId(this.db, repoId, target, existingBranchIds, repoPath);
   }
 
   add(request: StateAddRequest): AddResult {
@@ -105,7 +129,7 @@ export class StateStore {
       throw new Error("addStateJobs returned no result");
     }
 
-    this.events.emit();
+    this.bump();
 
     const { id, action, runner, agent } = result;
 
@@ -115,7 +139,7 @@ export class StateStore {
   addBatch(request: StateAddBatchRequest): AddBatchResult {
     const jobs = addStateJobs(this.db, request, formatBatchJobError);
 
-    this.events.emit();
+    this.bump();
 
     return { jobs };
   }
@@ -123,7 +147,7 @@ export class StateStore {
   adopt(request: StateAdoptRequest): AdoptResult {
     const result = adoptStateJob(this.db, request);
 
-    this.events.emit();
+    this.bump();
 
     return result;
   }
@@ -132,7 +156,7 @@ export class StateStore {
     return this.view(query);
   }
 
-  view({ since, state, repoId, workerId, all }: StateJobListQuery): JobList {
+  view({ since, state, repoId, repoPath, workerId, all }: StateJobListQuery): JobList {
     const allJobs = listJobs(this.db);
     const scopedJobs =
       workerId === undefined ? allJobs : allJobs.filter((job) => job.workerId === workerId);
@@ -140,6 +164,7 @@ export class StateStore {
       since: since === undefined ? undefined : new Date(since),
       states: state === undefined ? undefined : [state].flat(),
       repo: repoId,
+      repoPath,
       all: all === "true",
     });
     const runs = latestRuns(
@@ -154,18 +179,47 @@ export class StateStore {
     };
   }
 
-  resolve(id: string, repoId?: string): Job {
+  resolve(id: string, selector?: string | StateJobQuery): Job {
+    const query: StateJobQuery =
+      typeof selector === "string" ? { repoId: selector } : (selector ?? {});
     const matches = findJobsById(this.db, id);
 
     if (matches.length === 0) {
       throw new StateApiError(404, `no job with id ${id}`);
     }
 
+    if (query.exact === "true" && query.repoId !== undefined) {
+      const exact = matches.find((job) => job.repoId === query.repoId);
+
+      if (!exact) {
+        throw new StateApiError(404, `no job with id ${id} in ${query.repoId}`);
+      }
+
+      return exact;
+    }
+
     if (matches.length === 1) {
       return matches[0] as Job;
     }
 
-    const match = repoId !== undefined ? matches.find((job) => job.repoId === repoId) : undefined;
+    let match: Job | undefined;
+
+    if (query.repoPath !== undefined && query.repoId !== undefined) {
+      const byCheckout = matches.filter((job) => job.repoPath === query.repoPath);
+
+      match =
+        byCheckout.length === 1
+          ? byCheckout[0]
+          : (byCheckout.length > 1 ? byCheckout : matches).find(
+              (job) => job.repoId === query.repoId,
+            );
+    } else if (query.repoId !== undefined) {
+      const byPath = matches.filter((job) => job.repoPath === query.repoId);
+
+      match =
+        matches.find((job) => job.repoId === query.repoId) ??
+        (byPath.length === 1 ? byPath[0] : undefined);
+    }
 
     if (!match) {
       const repos = matches.map((job) => job.repoId).join(", ");
@@ -185,6 +239,8 @@ export class StateStore {
     const current = getJob(this.db, job.key) ?? job;
     const allJobs = listJobs(this.db);
     const links = jobLinks(allJobs, listDependencies(this.db), allJobs);
+    // The last run may have used another agent than the one a waiting job starts next.
+    const started = current.state === "queued" || current.state === "blocked" ? undefined : run;
 
     return {
       ...summarizeJob(current, run, links.get(current.key)),
@@ -194,9 +250,9 @@ export class StateStore {
       branch: current.branchName,
       worktree: current.worktreePath,
       prBaseBranch: current.prBaseBranch,
-      agent: run?.agent ?? current.agent,
-      model: run?.model ?? current.model,
-      effort: run?.effort ?? current.effort,
+      agent: started?.agent ?? current.agent,
+      model: started?.model ?? current.model,
+      effort: started?.effort ?? current.effort,
       lastResult: run?.result ?? null,
       runs: runs.map(summarizeRun),
     };
@@ -205,7 +261,7 @@ export class StateStore {
   cancel(job: Job): StateCancelResult {
     const result = cancelStateJob(this.db, this.presence, job);
 
-    this.events.emit();
+    this.bump();
 
     return result;
   }
@@ -213,7 +269,7 @@ export class StateStore {
   requeue(job: Job): JobState {
     const nextState = requeueStateJob(this.db, job);
 
-    this.events.emit();
+    this.bump();
 
     return nextState;
   }
@@ -222,60 +278,69 @@ export class StateStore {
     const result = pruneStateJobs(this.db, request);
 
     if (!request.dryRun && (result.pruned.length > 0 || result.pendingCleanup.length > 0)) {
-      this.events.emit();
+      this.bump();
     }
 
     return result;
   }
 
   workerSnapshot(workerId: string): WorkerStateSnapshot {
-    return buildWorkerSnapshot(this.db, workerId);
+    return {
+      serverId: this.serverId,
+      revision: this.revision,
+      ...buildWorkerSnapshot(this.db, workerId),
+    };
   }
 
   claimLaunch(jobKey: number, workerId: string): ClaimLaunchResult {
     const result = claimWorkerLaunch(this.db, jobKey, workerId);
+    const revision = this.bump();
 
-    this.events.emit();
-
-    return result;
+    return { ...result, revision };
   }
 
-  patchJob(jobKey: number, patch: StatePatchJobRequest): StateJob {
+  patchJob(jobKey: number, patch: StatePatchJobRequest): { job: StateJob; revision: number } {
     const job = patchWorkerJob(this.db, jobKey, patch);
+    const revision = this.bump();
 
-    this.events.emit();
-
-    return job;
+    return { job, revision };
   }
 
-  patchRun(runId: number, patch: StatePatchRunRequest): StateRun {
+  createRun(
+    jobKey: number,
+    input: StateCreateRunRequest,
+  ): { job: StateJob; run: StateRun; revision: number } {
+    const result = createWorkerRun(this.db, jobKey, input);
+    const revision = this.bump();
+
+    return { ...result, revision };
+  }
+
+  patchRun(runId: number, patch: StatePatchRunRequest): { run: StateRun; revision: number } {
     const run = patchWorkerRun(this.db, runId, patch);
+    const revision = this.bump();
 
-    this.events.emit();
-
-    return run;
+    return { run, revision };
   }
 
   saveObservation(
     jobKey: number,
     input: StateSaveObservationRequest,
-  ): { job: StateJob; observation: StateObservation } {
+  ): { job: StateJob; observation: StateObservation; revision: number } {
     const result = saveWorkerObservation(this.db, jobKey, input);
+    const revision = this.bump();
 
-    this.events.emit();
-
-    return result;
+    return { ...result, revision };
   }
 
   deleteJob(jobKey: number, workerId: string): DeleteJobResult {
     const outcome = deleteWorkerJob(this.db, jobKey, workerId);
-
-    this.events.emit();
+    const revision = this.bump();
 
     if (!outcome.ok) {
       throw new StateApiError(409, outcome.conflict);
     }
 
-    return outcome.result;
+    return { ...outcome.result, revision };
   }
 }

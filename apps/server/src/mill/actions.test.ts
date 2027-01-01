@@ -13,8 +13,8 @@ import {
   type Db,
 } from "@openmill/db";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { listJobsView, requeueJob, resolveJob, showJob } from "./actions.ts";
-import { makeMillDeps } from "./test-helpers.ts";
+import { listJobsView, requeueJobById, showJobById } from "./actions.ts";
+import { TEST_WORKER_ID, makeMillDeps } from "./test-helpers.ts";
 
 let db: Db;
 
@@ -37,6 +37,7 @@ function addJob(id: string, state: string, repoPath = "/repo") {
     branchName: `openmill/${id}`,
     worktreePath: `/worktrees/${id}`,
     runner: "rex",
+    workerId: TEST_WORKER_ID,
   });
 }
 
@@ -45,8 +46,9 @@ it("links each listed job to its dependencies and tree parent, hidden or not", a
   const b = addJob("b", "merged");
   const c = addJob("c", "running");
   const d = addJob("d", "queued");
+  const ctx = makeMillDeps({ db });
   const links = async (query: Parameters<typeof listJobsView>[1]) =>
-    (await listJobsView(db, query)).jobs.map(({ id, dependsOn, parentId }) => [
+    (await listJobsView(ctx, query)).jobs.map(({ id, dependsOn, parentId }) => [
       id,
       dependsOn,
       parentId,
@@ -82,12 +84,24 @@ it("keeps dependencies apart when two repos share a job ID", async () => {
 
   setDependencies(db, one.key, [base.key]);
 
-  expect((await listJobsView(db, {})).jobs.map((job) => job.dependsOn)).toEqual([[], ["base"], []]);
-  expect(showJob(db, one)).toMatchObject({ dependsOn: ["base"], parentId: "base" });
-  expect(showJob(db, two)).toMatchObject({ dependsOn: [], parentId: null });
+  const ctx = makeMillDeps({ db });
+
+  expect((await listJobsView(ctx, {})).jobs.map((job) => job.dependsOn)).toEqual([
+    [],
+    ["base"],
+    [],
+  ]);
+  expect(await showJobById(ctx, one.id, one.repoId)).toMatchObject({
+    dependsOn: ["base"],
+    parentId: "base",
+  });
+  expect(await showJobById(ctx, two.id, two.repoId)).toMatchObject({
+    dependsOn: [],
+    parentId: null,
+  });
 });
 
-it("shows every run of a job, oldest first", () => {
+it("shows every run of a job, oldest first", async () => {
   const job = addJob("a", "running");
   const other = addJob("b", "running");
   const trigger = { reviewId: "r1", threads: ["t1"], checks: ["lint"], headSha: "abc" };
@@ -112,8 +126,11 @@ it("shows every run of a job, oldest first", () => {
     startedAt: new Date(4000),
   });
 
-  expect(showJob(db, job)).toMatchObject({ ...agent, lastResult: null });
-  expect(showJob(db, job).runs).toEqual([
+  const ctx = makeMillDeps({ db });
+  const detail = await showJobById(ctx, job.id, job.repoId);
+
+  expect(detail).toMatchObject({ ...agent, lastResult: null });
+  expect(detail.runs).toEqual([
     {
       id: first.id,
       kind: "feature",
@@ -142,7 +159,6 @@ it("shows every run of a job, oldest first", () => {
 });
 
 it("requeues failed and needs_input jobs but leaves the push of an awaiting_push job to the user", async () => {
-  const ctx = makeMillDeps({ db });
   const add = (id: string, state: string) => {
     const { key } = addJob(id, state);
 
@@ -154,21 +170,33 @@ it("requeues failed and needs_input jobs but leaves the push of an awaiting_push
   const failed = add("failed", "failed");
   const waiting = add("waiting", "needs_input");
   const unpushed = add("unpushed", "awaiting_push");
+  const ctx = makeMillDeps({ db });
 
-  expect(await requeueJob(ctx, failed, DEFAULT_CONFIG)).toEqual({ state: "queued" });
+  expect(await requeueJobById(ctx, failed.id, failed.repoId, DEFAULT_CONFIG)).toEqual({
+    state: "queued",
+  });
   expect(getJob(db, failed.key)?.nextRun).toMatchObject({ gate: "closed", resume: true });
-  expect(await requeueJob(ctx, waiting, DEFAULT_CONFIG)).toEqual({ state: "done" });
+  expect(await requeueJobById(ctx, waiting.id, waiting.repoId, DEFAULT_CONFIG)).toEqual({
+    state: "done",
+  });
 
-  await expect(requeueJob(ctx, unpushed, DEFAULT_CONFIG)).rejects.toMatchObject({
+  await expect(
+    requeueJobById(ctx, unpushed.id, unpushed.repoId, DEFAULT_CONFIG),
+  ).rejects.toMatchObject({
     status: 409,
     message: expect.stringMatching(/detects it automatically.*openmill show unpushed/),
   });
   updateJob(db, unpushed.key, { sessionLabel: "openmill / #7 Fix push" });
-  await expect(requeueJob(ctx, getJob(db, unpushed.key)!, DEFAULT_CONFIG)).rejects.toMatchObject({
+  await ctx.state.refresh();
+  await expect(
+    requeueJobById(ctx, unpushed.id, unpushed.repoId, DEFAULT_CONFIG),
+  ).rejects.toMatchObject({
     status: 409,
     message: expect.stringContaining("openmill / #7 Fix push"),
   });
-  expect(showJob(db, getJob(db, unpushed.key)!).sessionLabel).toBe("openmill / #7 Fix push");
+  expect((await showJobById(ctx, unpushed.id, unpushed.repoId)).sessionLabel).toBe(
+    "openmill / #7 Fix push",
+  );
   expect(getJob(db, unpushed.key)).toMatchObject({ state: "awaiting_push", nextRun: null });
 });
 
@@ -178,12 +206,13 @@ it("won't requeue a failed T3 Code job, and leaves it as it was", async () => {
   updateJob(db, key, { runner: "t3", agent: "claudeAgent", threadId: "t-1", prUrl: "https://pr" });
 
   const job = getJob(db, key)!;
+  const ctx = makeMillDeps({ db });
 
-  await expect(requeueJob(makeMillDeps({ db }), job, DEFAULT_CONFIG)).rejects.toMatchObject({
+  await expect(requeueJobById(ctx, job.id, job.repoId, DEFAULT_CONFIG)).rejects.toMatchObject({
     status: 409,
     message: expect.stringContaining("--id old --force"),
   });
-  expect(showJob(db, getJob(db, key)!)).toMatchObject({
+  expect(await showJobById(ctx, job.id, job.repoId)).toMatchObject({
     state: "failed",
     runner: "t3",
     agent: "claudeAgent",
@@ -198,7 +227,7 @@ it("prefers the canonical repoId match over a legacy repoPath row with the same 
     execFileSync("git", ["init", "-q"], { cwd: repo });
     execFileSync("git", ["remote", "add", "origin", "git@github.com:Org/App.git"], { cwd: repo });
 
-    const legacy = insertJob(db, {
+    insertJob(db, {
       id: "auth",
       repoId: repo,
       repoPath: repo,
@@ -208,8 +237,9 @@ it("prefers the canonical repoId match over a legacy repoPath row with the same 
       branchName: "openmill/auth",
       worktreePath: "/worktrees/auth-old",
       runner: "rex",
+      workerId: TEST_WORKER_ID,
     });
-    const active = insertJob(db, {
+    insertJob(db, {
       id: "auth",
       repoId: "github.com/org/app",
       repoPath: repo,
@@ -219,16 +249,22 @@ it("prefers the canonical repoId match over a legacy repoPath row with the same 
       branchName: "openmill/auth",
       worktreePath: "/worktrees/auth-new",
       runner: "rex",
+      workerId: TEST_WORKER_ID,
     });
 
-    expect((await resolveJob(db, "auth", repo)).key).toBe(active.key);
-    expect((await resolveJob(db, "auth", "github.com/org/app")).key).toBe(active.key);
-    expect((await resolveJob(db, "auth", { repoId: repo })).key).toBe(legacy.key);
-    expect((await resolveJob(db, "auth", { repoId: "github.com/org/app" })).key).toBe(active.key);
-    await expect(resolveJob(db, "auth", { repoId: "github.com/org/other" })).rejects.toMatchObject({
-      status: 404,
-    });
-    expect(legacy.key).not.toBe(active.key);
+    const ctx = makeMillDeps({ db });
+
+    expect((await showJobById(ctx, "auth", repo)).worktree).toBe("/worktrees/auth-new");
+    expect((await showJobById(ctx, "auth", "github.com/org/app")).worktree).toBe(
+      "/worktrees/auth-new",
+    );
+    expect((await showJobById(ctx, "auth", { repoId: repo })).worktree).toBe("/worktrees/auth-old");
+    expect((await showJobById(ctx, "auth", { repoId: "github.com/org/app" })).worktree).toBe(
+      "/worktrees/auth-new",
+    );
+    await expect(
+      showJobById(ctx, "auth", { repoId: "github.com/org/other" }),
+    ).rejects.toMatchObject({ status: 404 });
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
@@ -267,11 +303,13 @@ it("honors the exact checkout path when two checkouts of the same origin share a
       runner: "rex",
     });
 
-    expect((await resolveJob(db, "auth", cloneA)).key).toBe(jobA.key);
-    expect((await resolveJob(db, "auth", cloneB)).key).toBe(jobB.key);
-    expect((await listJobsView(db, { repo: cloneB, all: "true" })).jobs.map((j) => j.repo)).toEqual(
-      [cloneA, cloneB],
-    );
+    const ctx = makeMillDeps({ db });
+
+    expect((await showJobById(ctx, "auth", cloneA)).worktree).toBe(jobA.worktreePath);
+    expect((await showJobById(ctx, "auth", cloneB)).worktree).toBe(jobB.worktreePath);
+    expect(
+      (await listJobsView(ctx, { repo: cloneB, all: "true" })).jobs.map((j) => j.repo),
+    ).toEqual([cloneA, cloneB]);
   } finally {
     rmSync(cloneA, { recursive: true, force: true });
     rmSync(cloneB, { recursive: true, force: true });
