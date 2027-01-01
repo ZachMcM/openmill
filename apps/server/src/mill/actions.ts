@@ -9,12 +9,13 @@ import {
   treeParent,
   type CancelResult,
   type Config,
+  type HandoffRequest,
+  type HandoffResult,
   type JobDetail,
   type JobList,
   type JobListQuery,
   type JobState,
   type JobSummary,
-  type RequeueRequest,
   type RequeueResult,
   type RunSummary,
 } from "@openmill/core";
@@ -36,10 +37,10 @@ import { ApiError } from "../http/validate.ts";
 import { liveSession, runnerFor } from "../runner/types.ts";
 import { gitRoot, resolveRepoId } from "../sys/git.ts";
 import { sessionRef, type MillDeps } from "./context.ts";
-import { endRun, findPr, sessionGone, transition } from "./lifecycle.ts";
+import { rerunWith, resumedRun, supportedRunner } from "./handoff.ts";
+import { endRun, findPr, sessionGone, stopReason, transition } from "./lifecycle.ts";
 import { adoptPr } from "./pr-events.ts";
 import { graphFor, saveReplacement } from "./session.ts";
-import { requeueWithSettings, resumedRun, supportedRunner } from "./switch-agent.ts";
 import { busy } from "./turns.ts";
 
 export async function listJobsView(
@@ -228,14 +229,8 @@ async function interruptSession(ctx: MillDeps, job: Job, run: Run | undefined): 
   }
 }
 
-export async function requeueJob(
-  ctx: MillDeps,
-  job: Job,
-  config: Config,
-  settings: RequeueRequest = {},
-): Promise<RequeueResult> {
+export async function requeueJob(ctx: MillDeps, job: Job, config: Config): Promise<RequeueResult> {
   const { db } = ctx;
-  const changesSettings = Object.values(settings).some((value) => value !== undefined);
 
   const moved = (await detectHandFinished(ctx, [job])).has(job.key);
   const current = getJob(db, job.key);
@@ -245,13 +240,6 @@ export async function requeueJob(
   if (moved && state && state !== "needs_input") {
     updateJob(db, job.key, { pendingInputReason: null });
     ctx.onSchedule();
-
-    if (changesSettings) {
-      throw new ApiError(
-        409,
-        `openmill found the PR of ${job.id}, so it's ${state} now and has no unfinished run to continue`,
-      );
-    }
 
     return { state };
   }
@@ -274,17 +262,11 @@ export async function requeueJob(
     );
   }
 
-  if (changesSettings) {
-    await requeueWithSettings(ctx, current, settings);
-
-    return { state: "queued" };
-  }
-
   if (state === "needs_input") {
     if (canReopenNeedsInput(current) && (await sessionGone(ctx, current))) {
       // The agent taking over never read its prompt, so reopening its session would leave it idle.
       if (current.takeover) {
-        await requeueWithSettings(ctx, current, settings);
+        await rerunWith(ctx, current, {});
 
         return { state: "queued" };
       }
@@ -323,6 +305,41 @@ export async function requeueJob(
   ctx.onSchedule();
 
   return { state: "queued" };
+}
+
+export async function handoffJob(
+  ctx: MillDeps,
+  job: Job,
+  request: HandoffRequest,
+): Promise<HandoffResult> {
+  const moved = (await detectHandFinished(ctx, [job])).has(job.key);
+  const current = getJob(ctx.db, job.key);
+
+  if (moved) {
+    ctx.onSchedule();
+  }
+
+  if (!current || !REQUEUEABLE_STATES.includes(current.state as JobState)) {
+    throw new ApiError(
+      409,
+      moved
+        ? `openmill found the PR of ${job.id}, so it's ${current?.state} now and has nothing to hand off`
+        : `${job.id} is ${current?.state}; only failed and needs_input jobs can be handed off`,
+    );
+  }
+
+  if (
+    request.agent === current.agent &&
+    request.model === undefined &&
+    request.effort === undefined
+  ) {
+    throw new ApiError(
+      409,
+      `${job.id} already uses ${request.agent}; name another agent, pass --model or --effort, or run openmill requeue ${job.id}`,
+    );
+  }
+
+  return rerunWith(ctx, current, request);
 }
 
 function canReopenNeedsInput(
@@ -433,15 +450,12 @@ function summary(
   run: Run | undefined,
   { dependsOn, parentId }: JobLinks = { dependsOn: [], parentId: null },
 ): JobSummary {
-  const runReason =
-    job.state === "needs_input" || job.state === "failed" ? (run?.result?.reason ?? null) : null;
-
   return {
     id: job.id,
     repo: job.repoPath,
     repoId: job.repoId,
     state: job.state,
-    reason: job.blockedReason ?? job.waitReason ?? runReason,
+    reason: stopReason(job, run),
     runner: job.runner,
     workerId: job.workerId,
     workerName: job.workerName,

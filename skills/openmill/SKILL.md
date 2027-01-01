@@ -83,9 +83,8 @@ stacking choice that isn't obvious. Don't poll afterward unless the user asks.
   question and moves the job to `done` once a PR exists and the session is open).
 - `openmill needs-input` is for the agent working on a job. Don't run it to manage jobs.
 - If a `failed` or `needs_input` job's agent can't finish, such as after a usage limit, another agent
-  can continue in the same worktree with `openmill requeue <id> --agent <name>`. It also takes
-  `--model` and `--effort`, and drops any pending question. Ask the user first, and which agent to
-  use.
+  can continue in the same worktree with `openmill handoff <id> <agent>`. It also takes `--model` and
+  `--effort`, and drops any pending question. Ask the user first, and which agent to use.
 - Ask before you run `openmill cancel` or `openmill add --force`. Force starts the job over with its
   original prompt and forgets its PR, so don't use it to switch agents.
 

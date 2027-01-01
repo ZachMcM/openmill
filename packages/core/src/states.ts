@@ -78,7 +78,7 @@ export function isUnstarted(job: {
   state: string;
   threadId: string | null;
   prUrl: string | null;
-  takeover?: boolean;
+  takeover?: object | null;
 }): boolean {
   return (
     UPDATABLE_STATES.includes(job.state as JobState) &&

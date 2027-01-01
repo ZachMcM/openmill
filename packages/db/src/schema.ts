@@ -58,6 +58,13 @@ export interface RunResultRecord {
   reason?: string;
 }
 
+export interface TakeoverRecord {
+  // Where the agent that did the work left its conversation, or null if openmill couldn't find it.
+  transcript: string | null;
+  // Why the job stopped, such as a usage limit or the question the agent asked.
+  reason: string | null;
+}
+
 export interface Job {
   key: number;
   id: string;
@@ -93,7 +100,7 @@ export interface Job {
   rexSessionId: string | null;
   // Set when the job switches agents, until the new agent starts a turn. An agent can exit as soon
   // as its tab opens, and the next launch must still know the worktree holds another agent's work.
-  takeover: boolean;
+  takeover: TakeoverRecord | null;
   nextRun: NextRunRecord | null;
   restack: RestackRecord | null;
   workerId: string | null;

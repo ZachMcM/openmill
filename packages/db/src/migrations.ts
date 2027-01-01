@@ -173,6 +173,6 @@ export const migrations: readonly string[] = [
   ALTER TABLE jobs ADD COLUMN pendingAction text;
   `,
   `
-  ALTER TABLE jobs ADD COLUMN takeover integer NOT NULL DEFAULT 0;
+  ALTER TABLE jobs ADD COLUMN takeover text;
   `,
 ];

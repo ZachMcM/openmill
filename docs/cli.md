@@ -175,21 +175,24 @@ detects the push. Requeueing a job that is waiting for an answer drops its quest
 from [T3 Code](./configuration.md#coming-from-t3-code) can't be requeued. See [Follow-ups and push
 gates](./how-it-works.md#follow-ups-and-push-gates).
 
-Pass any of these flags to continue the job's unfinished run with other settings:
+### `openmill handoff <id> <agent>`
 
-| Flag               | Description                                                              |
-| ------------------ | ------------------------------------------------------------------------ |
-| `--agent <name>`   | Agent that takes over the job: `claude`, `codex`, `pi`, `grok`, or `agy` |
-| `--model <name>`   | Model for the rest of the job. `default` clears the saved one            |
-| `--effort <level>` | Effort for the rest of the job. `default` clears the saved one           |
+Have another agent (`claude`, `codex`, `pi`, `grok`, or `agy`) continue a `failed` or `needs_input`
+job, such as when the first one hit a usage limit. The job keeps its worktree, branch, and PR. In a
+terminal, leave out the agent, or both arguments, to pick from a list.
 
-Another agent doesn't inherit the job's model or effort. It starts a new session in the same
-worktree. If you only change the model or effort, the same agent resumes its conversation in a new
-tab. See [Switching agents](./how-it-works.md#switching-agents).
+| Flag               | Description                                                    |
+| ------------------ | -------------------------------------------------------------- |
+| `--model <name>`   | Model for the rest of the job. `default` clears the saved one  |
+| `--effort <level>` | Effort for the rest of the job. `default` clears the saved one |
 
-With these flags, a `needs_input` job doesn't need an open PR, but it does need an unfinished run.
-openmill returns an error if the job is waiting for another reason, such as when its follow-up
-attempts ran out.
+The new agent starts its own session in the same worktree, and its prompt says where to find the old
+agent's transcript. It doesn't inherit the job's model or effort. To change only those, name the
+job's own agent with `--model` or `--effort`. It resumes its conversation in a new tab.
+
+openmill returns an error for jobs in any other state, adopted jobs it hasn't run yet, and jobs from [T3
+Code](./configuration.md#coming-from-t3-code). See [Handing off a
+job](./how-it-works.md#handing-off-a-job).
 
 ### `openmill needs-input <reason>`
 

@@ -13,6 +13,8 @@ import {
   type AdoptResult,
   type CancelResult,
   type Config,
+  type HandoffRequest,
+  type HandoffResult,
   type JobDetail,
   type JobList,
   type JobListQuery,
@@ -22,7 +24,6 @@ import {
   type Paths,
   type PruneRequest,
   type PruneResult,
-  type RequeueRequest,
   type RequeueResult,
   type SchedulableJob,
 } from "@openmill/core";
@@ -49,6 +50,7 @@ import {
   awaitsHandOff,
   cancelJob,
   detectHandFinished,
+  handoffJob,
   listJobsView,
   requeueJob,
   resolveJob,
@@ -202,8 +204,12 @@ export class Mill {
     return cancelJob(this.ctx, job);
   }
 
-  async requeue(job: Job, settings: RequeueRequest): Promise<RequeueResult> {
-    return requeueJob(this.ctx, job, await this.currentConfig(), settings);
+  async requeue(job: Job): Promise<RequeueResult> {
+    return requeueJob(this.ctx, job, await this.currentConfig());
+  }
+
+  handoff(job: Job, request: HandoffRequest): Promise<HandoffResult> {
+    return handoffJob(this.ctx, job, request);
   }
 
   async prune({ states, before, repo, dryRun }: PruneRequest): Promise<PruneResult> {

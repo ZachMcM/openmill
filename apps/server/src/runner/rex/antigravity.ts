@@ -3,13 +3,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-const DATA_DIR = join(homedir(), ".gemini", "antigravity-cli");
+export const ANTIGRAVITY_DIR = join(homedir(), ".gemini", "antigravity-cli");
 
 const settingsSchema = z.object({ trustedWorkspaces: z.array(z.string()).nullish() });
 const conversationsSchema = z.record(z.string(), z.string());
 
 async function readData<T>(schema: z.ZodType<T>, ...path: string[]): Promise<T | undefined> {
-  const file = join(DATA_DIR, ...path);
+  const file = join(ANTIGRAVITY_DIR, ...path);
 
   try {
     return schema.parse(JSON.parse(await readFile(file, "utf8")));

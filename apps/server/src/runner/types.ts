@@ -68,6 +68,8 @@ export interface SessionRef {
   callerSessionId: string | null;
 }
 
+export type TranscriptQuery = Pick<SessionRef, "agent" | "agentSessionId" | "worktreePath">;
+
 export interface ReopenInput extends SessionRef, WorktreeSetup {
   // Turns false when the job no longer wants its session, which a slow reopen must respect.
   isCurrent: () => boolean;
@@ -126,6 +128,8 @@ export interface Runner {
   reopen?(input: ReopenInput): Promise<SessionReplacement | undefined>;
   // Returns a human-readable location label for an existing session, or null if unavailable.
   describeSession?(threadId: string): Promise<string | null>;
+  // Finds the file an agent saved a job's conversation in, for another agent to read.
+  findTranscript?(session: TranscriptQuery): Promise<string | undefined>;
   show(threadId: string): Promise<SessionLookup>;
   rename?(threadId: string, name: string): Promise<string | null | void>;
   interrupt?(target: { threadId: string; agent: string | null }): Promise<void>;

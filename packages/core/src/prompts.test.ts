@@ -219,7 +219,13 @@ describe("buildFollowupPrompt", () => {
 });
 
 describe("buildTakeoverPrompt", () => {
-  const input = { prompt: "Do the work.\n", branch: base.branch, base: "origin/main" };
+  const input = {
+    prompt: "Do the work.\n",
+    branch: base.branch,
+    base: "origin/main",
+    transcript: null,
+    reason: null,
+  };
 
   it("puts the checks before the run's own prompt, and fits them to the kind of run", () => {
     const feature = buildTakeoverPrompt({ ...input, kind: "feature", prUrl: null });
@@ -239,6 +245,21 @@ describe("buildTakeoverPrompt", () => {
     expect(withPr).toContain("The PR is already open at https://pr.");
     expect(followup).toContain("If `origin/openmill/example` has commits this worktree doesn't");
     expect(restack).toContain("If a rebase is in progress, continue it");
+  });
+
+  it("points to the other agent's transcript when there is one", () => {
+    const run = { ...input, kind: "feature", prUrl: null } as const;
+    const found = buildTakeoverPrompt({
+      ...run,
+      transcript: "/home/.claude/projects/p/1.jsonl",
+      reason: "usage limit reached",
+    });
+
+    expect(found).toContain("transcript at `/home/.claude/projects/p/1.jsonl`");
+    expect(found).toContain("- The job stopped with this reason: usage limit reached\n");
+    expect(found).not.toContain("You can't see its conversation");
+    expect(buildTakeoverPrompt(run)).toContain("You can't see its conversation");
+    expect(buildTakeoverPrompt(run)).not.toContain("transcript");
   });
 });
 

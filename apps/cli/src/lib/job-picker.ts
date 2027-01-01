@@ -4,16 +4,10 @@ import type { JobSummary } from "@openmill/core";
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import { connect } from "./connect.ts";
-import {
-  canChangeSettings,
-  isCancellableJob,
-  isRequeueableJob,
-  listQuery,
-  type ListOptions,
-} from "./jobs.ts";
+import { isCancellableJob, isRequeueableJob, listQuery, type ListOptions } from "./jobs.ts";
 import { age, answer, isInteractive, state } from "./ui.ts";
 
-type PickCommand = "show" | "cancel" | "requeue" | "requeue with other settings";
+type PickCommand = "show" | "cancel" | "requeue" | "hand off";
 
 type JobRef = JobSummary | { id: string; repo: string; state?: undefined };
 
@@ -21,7 +15,7 @@ const EMPTY_MESSAGES: Record<PickCommand, string> = {
   show: "no jobs to show",
   cancel: "no jobs can be cancelled",
   requeue: "no jobs can be requeued",
-  "requeue with other settings": "no jobs can be requeued with other settings",
+  "hand off": "no jobs can be handed off",
 };
 
 async function listJobs(client: Client, options: ListOptions): Promise<JobSummary[]> {
@@ -37,9 +31,8 @@ async function candidates(client: Client, command: PickCommand): Promise<JobSumm
     case "cancel":
       return (await listJobs(client, {})).filter(isCancellableJob);
     case "requeue":
+    case "hand off":
       return (await listJobs(client, {})).filter(isRequeueableJob);
-    case "requeue with other settings":
-      return (await listJobs(client, {})).filter(canChangeSettings);
   }
 }
 

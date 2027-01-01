@@ -508,12 +508,12 @@ test("migrates v14 jobs without a takeover, and keeps one across a restart", () 
 
   db = openDb(path);
   expect(userVersion(db)).toBe(migrations.length);
-  expect(getJob(db, 1)?.takeover).toBe(false);
+  expect(getJob(db, 1)?.takeover).toBeNull();
 
-  updateJob(db, 1, { takeover: true });
+  updateJob(db, 1, { takeover: { transcript: "/t.jsonl", reason: null } });
   db.close();
   db = openDb(path);
-  expect(getJob(db, 1)?.takeover).toBe(true);
+  expect(getJob(db, 1)?.takeover).toEqual({ transcript: "/t.jsonl", reason: null });
 });
 
 test("migrates v13 jobs to canonical repoId, worker identity, and pendingAction", () => {

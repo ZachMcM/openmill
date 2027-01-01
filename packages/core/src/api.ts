@@ -29,10 +29,13 @@ export const executionOverridesSchema = z.object({
   effort: clearableSetting,
 });
 
-// Any setting here runs the job's unfinished run again with it.
-export const requeueRequestSchema = executionOverridesSchema.omit({ runner: true });
+export const handoffRequestSchema = z.object({
+  agent: z.enum(AGENTS),
+  model: clearableSetting,
+  effort: clearableSetting,
+});
 
-export type RequeueRequest = z.infer<typeof requeueRequestSchema>;
+export type HandoffRequest = z.infer<typeof handoffRequestSchema>;
 
 export const suggestIdSchema = z.object({
   repo: z.string().min(1),
@@ -184,6 +187,12 @@ export interface RequeueResult {
   state: JobState;
   reopened?: boolean;
   sessionLabel?: string | null;
+}
+
+export interface HandoffResult {
+  state: JobState;
+  // Whether the new agent takes over work whose transcript couldn't be found.
+  transcriptMissing: boolean;
 }
 
 export const pruneRequestSchema = z.object({

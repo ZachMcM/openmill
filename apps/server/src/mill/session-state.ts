@@ -51,7 +51,7 @@ export async function applySession(
 
   // An agent can report idle, or ask for trust or a sign-in, before it reads its prompt.
   if (job.takeover && session.status !== "idle" && session.pendingRequestCount === 0) {
-    updateJob(ctx.db, key, { takeover: false });
+    updateJob(ctx.db, key, { takeover: null });
   }
 
   const run = latestRun(ctx.db, key);

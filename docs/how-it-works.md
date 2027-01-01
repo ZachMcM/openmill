@@ -69,13 +69,13 @@ A Rex restart brings tabs back as plain shells. Rex may restart the agent itself
 30 seconds before it treats the agent as gone. It never types into a tab that isn't running the
 job's agent.
 
-### Switching agents
+### Handing off a job
 
-`openmill requeue <id> --agent <name>` has another agent continue a job, such as when the first one
-hit a usage limit. It works on a `failed` job, and on a `needs_input` job whose run hasn't finished:
+`openmill handoff <id> <agent>` has another agent continue a `failed` or `needs_input` job, such as
+when the first one hit a usage limit:
 
-1. openmill checks that the new agent can run, then closes the old agent's tab so that two agents
-   never share the worktree.
+1. openmill checks that the new agent can run and finds the old agent's transcript. Then it closes
+   the old agent's tab, so that two agents never share the worktree.
 2. The job goes back to `queued` with its ID, target, dependencies, base branch, PR, branch, and
    worktree. The worktree isn't touched, so commits, uncommitted changes, and a half-finished rebase
    are all still there.
@@ -84,12 +84,23 @@ hit a usage limit. It works on a `failed` job, and on a `needs_input` job whose 
    note that another agent worked here, and to check `git status`, the log, and the diff against the
    base first.
 
+The note also says why the job stopped and gives the path of the old agent's transcript. It tells the
+new agent to look there for decisions, unanswered questions, and anything you asked for that isn't
+done yet. openmill doesn't copy or summarize the file. It finds it by the agent's own session ID, in
+the folder where that agent keeps its sessions. Agents can change where that is, so if the file can't
+be found, `handoff` says so and the new agent only has the worktree to go on.
+
+A job can also stop after its last run has finished: in a turn you started yourself, when the agent
+asks a question as it opens the PR, or when openmill can't start its next follow-up or restack, such
+as when the attempts run out. The new agent then continues
+what was in progress instead of repeating that run. It commits its changes and leaves the push to
+you, unless you already asked for one, and the follow-up limit starts over. Only the transcript says
+what was in progress, so openmill refuses this handoff when it can't find it.
+
+A pending question is dropped, and the new agent asks again if it still needs the answer.
+
 If the new agent fails to start, plain `openmill requeue <id>` tries it again with the same note.
 Later follow-ups and restacks use the new agent.
-
-The new agent doesn't see a pending question, which is dropped, or anything you asked for in the old
-session. If a turn you started yourself left the job in `needs_input` after its run had finished,
-openmill refuses to switch. If that turn failed, the new agent continues the job's last run instead.
 
 ### Turns and draft PRs
 
@@ -120,7 +131,7 @@ gate. If no reply is needed, `openmill requeue <id>` drops the question and move
 PR to `done`.
 
 The question is also dropped if the turn ends in an error, the PR merges or closes, or you cancel
-the job, requeue it with other settings, or start it over with `--force`.
+the job, hand it off, or start it over with `--force`.
 
 Before you install a version of openmill without `needs-input`, answer or requeue the jobs waiting
 on a question. Older versions don't resume those jobs when you reply. If one of them finishes such a

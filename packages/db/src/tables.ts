@@ -37,7 +37,7 @@ export const jobs: Table<Job> = {
     threadLink: "text",
     agentSessionId: "text",
     rexSessionId: "text",
-    takeover: "boolean",
+    takeover: "json",
     nextRun: "json",
     restack: "json",
     workerId: "text",

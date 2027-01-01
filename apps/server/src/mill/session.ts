@@ -1,5 +1,6 @@
 import {
   RUNNER_LABELS,
+  buildContinuePrompt,
   buildFeaturePrompt,
   buildFollowupPrompt,
   buildInteractivePrompt,
@@ -29,6 +30,7 @@ import {
 import { fetchDefaultBranch, git, remoteBranchExists, withRepoLock } from "../sys/git.ts";
 import { runnerFor, type SessionReplacement, type StartedSession } from "../runner/types.ts";
 import { sessionRef, type MillDeps } from "./context.ts";
+import { continuesTurn } from "./handoff.ts";
 import { closeSession, fail, send, transition } from "./lifecycle.ts";
 import { interactiveReadyReason } from "./finish-run.ts";
 
@@ -137,6 +139,7 @@ async function startRun(
           branch: job.branchName,
           base: run.restack ? `origin/${run.restack.base}` : branches.baseBranch,
           prUrl: job.prUrl,
+          ...job.takeover,
         })
       : runPrompt;
   const text = message ?? prompt;
@@ -193,7 +196,7 @@ async function startRun(
       worktreePath: job.worktreePath,
       interactive: job.interactive,
       existingBranch,
-      takeover: job.takeover,
+      takeover: job.takeover !== null,
       isCurrent: isCurrentRun,
       onAgentSession: (agentSessionId) => updateJob(ctx.db, job.key, { agentSessionId }),
       agent: run.agent ?? undefined,
@@ -320,6 +323,10 @@ function buildPrompt(
       push,
       instructions: resolvePrompt(config, "followup", job.repoPath).text,
     });
+  }
+
+  if (continuesTurn(run) && job.prUrl) {
+    return buildContinuePrompt({ target, prUrl: job.prUrl, branch });
   }
 
   if (run.kind === "restack" && restack) {
