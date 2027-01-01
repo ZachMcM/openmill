@@ -20,6 +20,8 @@ export interface WorkerStatus {
   workerName: string;
   activeServer: string;
   serverConnected: boolean;
+  // Null when the active server is local.
+  tunnel: TunnelStatus | null;
   running: number;
   queued: number;
   serverVersion: string | null;

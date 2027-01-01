@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { iconPath } from "@openmill/assets";
 import {
   FINISHED_STATES,
@@ -25,6 +26,7 @@ import {
   type RequeueResult,
   type StateJob,
   type StateJobListQuery,
+  type TunnelStatus,
   type WorkerStatus,
 } from "@openmill/core";
 import type { GitHub } from "../github/client.ts";
@@ -69,6 +71,7 @@ import { applyGoneSession, applySession } from "./session-state.ts";
 import { recheckAt } from "./turns.ts";
 
 const HAND_OFF_CHECK_MS = 60_000;
+const SERVER_STATUS_TIMEOUT_MS = 3_000;
 
 export interface MillOptions {
   state?: WorkerStateSync;
@@ -76,6 +79,9 @@ export interface MillOptions {
   paths: Paths;
   config: ConfigReader;
   workerId: string;
+  // The server this worker started with. config.json can name another one until the worker restarts.
+  activeServer?: string;
+  tunnelStatus?: () => TunnelStatus | null;
   runners: Runners;
   github: GitHub;
   notifier?: Notify;
@@ -87,6 +93,8 @@ export class Mill {
   readonly state: WorkerStateSync;
   private readonly ctx: MillDeps;
   private readonly config: ConfigReader;
+  private readonly activeServer: string;
+  private readonly tunnelStatus: () => TunnelStatus | null;
   private readonly followups: FollowupRunner;
   private readonly pendingActions: PendingActionHandler;
   private readonly watcher: PrWatcher;
@@ -103,11 +111,15 @@ export class Mill {
     stateClient,
     config,
     workerId,
+    activeServer = config.get().activeServer,
+    tunnelStatus = () => null,
     log = () => {},
     debug = () => {},
     ...options
   }: MillOptions) {
     this.config = config;
+    this.activeServer = activeServer;
+    this.tunnelStatus = tunnelStatus;
     this.state =
       state ??
       new WorkerStateSync({
@@ -252,18 +264,23 @@ export class Mill {
   async status(version: string): Promise<WorkerStatus> {
     const config = this.config.get();
     const owned = this.state.ownedJobs();
-    const serverStatus = await this.state
-      .client()
-      .status()
-      .catch(() => undefined);
+    // A tunnel to a host that went away can hang until ssh notices, and status must not.
+    const serverStatus = await Promise.race([
+      this.state
+        .client()
+        .status()
+        .catch(() => undefined),
+      sleep(SERVER_STATUS_TIMEOUT_MS, undefined, { ref: false }),
+    ]);
 
     return {
       version,
       pid: process.pid,
       workerId: this.ctx.workerId,
       workerName: resolveWorkerName(config),
-      activeServer: config.activeServer,
+      activeServer: this.activeServer,
       serverConnected: this.state.isConnected(),
+      tunnel: this.tunnelStatus(),
       running: serverStatus?.running ?? countRunning(owned),
       queued: serverStatus?.queued ?? owned.filter((job) => job.state === "queued").length,
       serverVersion: serverStatus?.version ?? null,
