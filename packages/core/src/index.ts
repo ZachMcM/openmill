@@ -17,6 +17,7 @@ export * from "./prune.ts";
 export * from "./repo.ts";
 export * from "./scheduling.ts";
 export * from "./since.ts";
+export * from "./state-api.ts";
 export * from "./states.ts";
 export * from "./targets.ts";
 export * from "./tree.ts";

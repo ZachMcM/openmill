@@ -1,4 +1,3 @@
-import { request } from "node:http";
 import { hc } from "hono/client";
 import type {
   AddBatchRequest,
@@ -13,81 +12,15 @@ import type {
   PruneRequest,
 } from "@openmill/core";
 import type { AppType } from "./app.ts";
-import { createSseParser } from "./sse.ts";
+import {
+  ApiClientError,
+  snapshotMessageHandler,
+  socketFetch,
+  streamSocketSse,
+  unwrapResponse,
+} from "./transport.ts";
 
-export class ApiClientError extends Error {
-  readonly status: number;
-
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
-type Body<R> = R extends { json(): Promise<infer T> } ? T : never;
-
-async function unwrap<
-  R extends { ok: boolean; status: number; json(): Promise<unknown>; text(): Promise<string> },
->(response: Promise<R>): Promise<Exclude<Body<R>, { error: string }>> {
-  const res = await response;
-
-  if (!res.ok) {
-    throw new ApiClientError(res.status, errorMessage(await res.text()));
-  }
-
-  return (await res.json()) as Exclude<Body<R>, { error: string }>;
-}
-
-function errorMessage(body: string): string {
-  try {
-    const { error } = JSON.parse(body) as { error?: unknown };
-
-    return typeof error === "string" ? error : "request failed";
-  } catch {
-    return "request failed";
-  }
-}
-
-function socketFetch(socketPath: string): typeof fetch {
-  return async (input, init) => {
-    const req = new Request(input, init);
-    const url = new URL(req.url);
-    const payload = req.body ? Buffer.from(await req.arrayBuffer()) : undefined;
-
-    return new Promise<Response>((resolve, reject) => {
-      const outgoing = request(
-        {
-          socketPath,
-          method: req.method,
-          path: `${url.pathname}${url.search}`,
-          headers: Object.fromEntries(req.headers),
-        },
-        (res) => {
-          const chunks: Buffer[] = [];
-
-          res.on("data", (chunk: Buffer) => chunks.push(chunk));
-          res.on("end", () => {
-            const headers = new Headers();
-
-            for (const [name, value] of Object.entries(res.headers)) {
-              if (value !== undefined) {
-                headers.set(name, Array.isArray(value) ? value.join(", ") : value);
-              }
-            }
-
-            resolve(
-              new Response(Buffer.concat(chunks), { status: res.statusCode ?? 500, headers }),
-            );
-          });
-          res.on("error", reject);
-        },
-      );
-
-      outgoing.on("error", reject);
-      outgoing.end(payload);
-    });
-  };
-}
+export { ApiClientError };
 
 interface StreamOptions {
   signal: AbortSignal;
@@ -99,37 +32,9 @@ function streamEvents(
   url: URL,
   { signal, onEvent }: StreamOptions,
 ): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const fail = (error: Error) => (signal.aborted ? resolve() : reject(error));
-    const parse = createSseParser(({ event, data }) => {
-      if (event === "snapshot" || event === "update") {
-        onEvent({ event, data: JSON.parse(data) as JobsEvent["data"] });
-      }
-    });
-    const outgoing = request(
-      { socketPath, method: "GET", path: `${url.pathname}${url.search}`, agent: false, signal },
-      (res) => {
-        res.setEncoding("utf8");
-
-        if (res.statusCode !== 200) {
-          let body = "";
-
-          res.on("data", (chunk: string) => (body += chunk));
-          res.on("end", () =>
-            reject(new ApiClientError(res.statusCode ?? 500, errorMessage(body))),
-          );
-
-          return;
-        }
-
-        res.on("data", parse);
-        res.on("error", fail);
-        res.on("close", resolve);
-      },
-    );
-
-    outgoing.on("error", fail);
-    outgoing.end();
+  return streamSocketSse(socketPath, url, {
+    signal,
+    onMessage: snapshotMessageHandler<JobsEvent["data"]>(onEvent),
   });
 }
 
@@ -143,25 +48,26 @@ export function createClient(socketPath: string) {
   const api = hc<AppType>("http://openmill", { fetch: socketFetch(socketPath) });
 
   return {
-    status: () => unwrap(api.status.$get()),
-    shutdown: () => unwrap(api.shutdown.$post()),
+    status: () => unwrapResponse(api.status.$get()),
+    shutdown: () => unwrapResponse(api.shutdown.$post()),
     jobs: {
-      list: (query: JobListQuery = {}) => unwrap(api.jobs.$get({ query })),
-      add: (json: AddRequest) => unwrap(api.jobs.$post({ json })),
-      addBatch: (json: AddBatchRequest) => unwrap(api.jobs.batch.$post({ json })),
-      adopt: (json: AdoptRequest) => unwrap(api.jobs.adopt.$post({ json })),
+      list: (query: JobListQuery = {}) => unwrapResponse(api.jobs.$get({ query })),
+      add: (json: AddRequest) => unwrapResponse(api.jobs.$post({ json })),
+      addBatch: (json: AddBatchRequest) => unwrapResponse(api.jobs.batch.$post({ json })),
+      adopt: (json: AdoptRequest) => unwrapResponse(api.jobs.adopt.$post({ json })),
       suggestId: (json: Pick<AddRequest, "repo" | "target">) =>
-        unwrap(api.jobs["suggest-id"].$post({ json })),
-      needsInput: (json: NeedsInputRequest) => unwrap(api.jobs["needs-input"].$post({ json })),
+        unwrapResponse(api.jobs["suggest-id"].$post({ json })),
+      needsInput: (json: NeedsInputRequest) =>
+        unwrapResponse(api.jobs["needs-input"].$post({ json })),
       get: (id: string, selector?: JobSelector) =>
-        unwrap(api.jobs[":id"].$get(jobRequest(id, selector))),
+        unwrapResponse(api.jobs[":id"].$get(jobRequest(id, selector))),
       cancel: (id: string, selector?: JobSelector) =>
-        unwrap(api.jobs[":id"].cancel.$post(jobRequest(id, selector))),
+        unwrapResponse(api.jobs[":id"].cancel.$post(jobRequest(id, selector))),
       requeue: (id: string, selector?: JobSelector) =>
-        unwrap(api.jobs[":id"].requeue.$post(jobRequest(id, selector))),
+        unwrapResponse(api.jobs[":id"].requeue.$post(jobRequest(id, selector))),
       handoff: (id: string, selector: JobSelector | undefined, json: HandoffRequest) =>
-        unwrap(api.jobs[":id"].handoff.$post({ ...jobRequest(id, selector), json })),
-      prune: (json: PruneRequest) => unwrap(api.jobs.prune.$post({ json })),
+        unwrapResponse(api.jobs[":id"].handoff.$post({ ...jobRequest(id, selector), json })),
+      prune: (json: PruneRequest) => unwrapResponse(api.jobs.prune.$post({ json })),
     },
     events: {
       stream: (query: JobListQuery, options: StreamOptions) =>

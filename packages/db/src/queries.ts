@@ -1,6 +1,14 @@
 import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
 import type { Queryable } from "./client.ts";
-import type { Job, NewJob, NewPrObservationRow, NewRun, PrObservationRow, Run } from "./schema.ts";
+import type {
+  Job,
+  NewJob,
+  NewPrObservationRow,
+  NewRun,
+  PendingActionRecord,
+  PrObservationRow,
+  Run,
+} from "./schema.ts";
 import { jobs, prObservations, runs, type ColumnKind, type Table } from "./tables.ts";
 
 type Row = Record<string, SQLOutputValue>;
@@ -173,6 +181,15 @@ export function backfillJobMetadata(
   update(db, jobs, patch, `"key" = ?`, key);
 }
 
+// Leaves updatedAt alone, because queuing worker cleanup isn't progress on a finished job.
+export function setPendingAction(
+  db: Queryable,
+  key: number,
+  pendingAction: PendingActionRecord | null,
+): void {
+  update(db, jobs, { pendingAction }, `"key" = ?`, key);
+}
+
 export function deleteJobs(db: Queryable, keys: number[]): void {
   if (keys.length > 0) {
     db.$client
@@ -216,6 +233,19 @@ export function listRuns(db: Queryable, jobKey: number): Run[] {
   return selectAll(db, runs, "WHERE jobKey = ? ORDER BY id", jobKey);
 }
 
+export function listRunsForJobs(db: Queryable, jobKeys: number[]): Run[] {
+  if (jobKeys.length === 0) {
+    return [];
+  }
+
+  return selectAll(
+    db,
+    runs,
+    `WHERE jobKey IN (${placeholders(jobKeys.length)}) ORDER BY id`,
+    ...jobKeys,
+  );
+}
+
 export function latestRuns(db: Queryable, jobKeys: number[]): Map<number, Run> {
   const latest = new Map<number, Run>();
 
@@ -240,6 +270,19 @@ export function getObservation(db: Queryable, jobKey: number): PrObservationRow 
   return selectOne(db, prObservations, "WHERE jobKey = ?", jobKey);
 }
 
+export function listObservations(db: Queryable, jobKeys: number[]): PrObservationRow[] {
+  if (jobKeys.length === 0) {
+    return [];
+  }
+
+  return selectAll(
+    db,
+    prObservations,
+    `WHERE jobKey IN (${placeholders(jobKeys.length)}) ORDER BY jobKey`,
+    ...jobKeys,
+  );
+}
+
 export function saveObservation(db: Queryable, row: NewPrObservationRow): void {
   const entries = encode(prObservations, row);
 
@@ -257,4 +300,8 @@ export function updateObservation(
   patch: Partial<NewPrObservationRow>,
 ): void {
   update(db, prObservations, patch, "jobKey = ?", jobKey);
+}
+
+export function deleteObservation(db: Queryable, jobKey: number): void {
+  db.$client.prepare("DELETE FROM pr_observations WHERE jobKey = ?").run(jobKey);
 }

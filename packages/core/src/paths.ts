@@ -54,8 +54,12 @@ function shortHash(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 8);
 }
 
+export function worktreePathForDir(worktreesDir: string, repoPath: string, id: string): string {
+  return join(worktreesDir, repoDirName(repoPath), id);
+}
+
 export function worktreePath(paths: Paths, repoPath: string, id: string): string {
-  return join(paths.worktreesDir, repoDirName(repoPath), id);
+  return worktreePathForDir(paths.worktreesDir, repoPath, id);
 }
 
 export function branchName(id: string): string {
