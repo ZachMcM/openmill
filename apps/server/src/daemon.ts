@@ -75,10 +75,12 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
       const drained = (mill?.close() ?? Promise.resolve()).then(() => true);
 
       // Those writes would hang on a tunnel that stopped answering, so stop waiting for it.
-      while (tunnel && !(await Promise.race([drained, sleep(DRAIN_CHECK_MS, false)]))) {
-        if (!(await probeStatus(tunnel.socketPath))) {
-          await tunnel.close();
-          break;
+      if (tunnel) {
+        while (!(await Promise.race([drained, sleep(DRAIN_CHECK_MS, false)]))) {
+          if (!(await probeStatus(tunnel.socketPath))) {
+            await tunnel.close();
+            break;
+          }
         }
       }
 
