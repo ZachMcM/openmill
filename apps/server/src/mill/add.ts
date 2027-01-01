@@ -1,4 +1,5 @@
 import {
+  FINISHED_STATES,
   SESSION_STATES,
   branchName,
   canTransition,
@@ -7,7 +8,6 @@ import {
   isUnstarted,
   resolveRepoConfig,
   savedExecution,
-  validateJobId,
   worktreePath,
   type AddAction,
   type AddBatchJobResult,
@@ -19,11 +19,11 @@ import {
   type ExecutionOverrides,
   type ExecutionSettings,
   type JobState,
-  type ResolvedRepoConfig,
 } from "@openmill/core";
 import {
   insertJob,
   latestRun,
+  listJobs,
   setDependencies,
   updateJob,
   updateRun,
@@ -31,33 +31,26 @@ import {
   type Queryable,
 } from "@openmill/db";
 import { ApiError } from "../http/validate.ts";
-import { gitRoot, listJobBranchIds } from "../sys/git.ts";
+import { resolveWorkerName } from "../sys/config-store.ts";
+import { listJobBranchIds } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
 import {
   derivedBase,
-  jobsById,
+  normalizeAddRequests,
   resolveDerivedId,
   sameReusableTarget,
   targetRef,
+  type JobErrorFormatter,
+  type NormalizedAddRequest,
 } from "./job-id.ts";
 import { assertReleased, releaseSessions, type Requeue } from "./release.ts";
 import { resolveRunnerSettings } from "./runner-settings.ts";
 import { repoGraph } from "./session.ts";
 
-type JobErrorFormatter = (index: number, id: string | undefined, message: string) => string;
-
-interface NormalizedRequest {
-  index: number;
-  request: AddRequest;
-  repoPath: string;
-  requestedId: string | undefined;
-  explicitId: string | undefined;
-  dependsOn: string[];
-}
-
 interface PlannedJob {
   index: number;
   id: string;
+  repoPath: string;
   action: AddAction;
   job: Job | undefined;
   request: AddRequest;
@@ -66,7 +59,7 @@ interface PlannedJob {
 }
 
 interface RepoBatchPlan {
-  repoPath: string;
+  repoId: string;
   existing: Map<string, Job>;
   plans: PlannedJob[];
 }
@@ -107,26 +100,36 @@ async function addJobs(
   config: Config,
 ): Promise<AddBatchJobResult[]> {
   const { db, paths } = ctx;
-  const normalized = await normalizeRequests(requests, formatError);
-  const byRepo = Map.groupBy(normalized, (item) => item.repoPath);
+  const workerName = resolveWorkerName(config);
+  const normalized = await normalizeAddRequests(requests, formatError);
+  const byRepo = Map.groupBy(normalized, (item) => item.repoId);
   const branchIdsByRepo = new Map<string, string[]>();
 
-  for (const [repoPath, items] of byRepo) {
-    const needsBranches = items.some((item) => item.explicitId === undefined);
+  for (const [repoId, items] of byRepo) {
+    const repoPaths = new Set(
+      items.filter((item) => item.explicitId === undefined).map((item) => item.repoPath),
+    );
+    const ids = new Set<string>();
 
-    branchIdsByRepo.set(repoPath, needsBranches ? await listJobBranchIds(repoPath) : []);
+    for (const repoPath of repoPaths) {
+      for (const id of await listJobBranchIds(repoPath)) {
+        ids.add(id);
+      }
+    }
+
+    branchIdsByRepo.set(repoId, [...ids]);
   }
 
   const planAll = (source: Queryable) =>
-    [...byRepo].map(([repoPath, items]) =>
+    [...byRepo].map(([repoId, items]) =>
       planRepoBatch(
         ctx,
         source,
-        repoPath,
+        repoId,
         items,
-        branchIdsByRepo.get(repoPath) ?? [],
+        branchIdsByRepo.get(repoId) ?? [],
         formatError,
-        resolveRepoConfig(config, repoPath),
+        config,
         defaults,
       ),
     );
@@ -142,7 +145,7 @@ async function addJobs(
 
     assertReleased(ctx, requeues(repoBatches, formatError), released);
 
-    for (const { repoPath, existing, plans } of repoBatches) {
+    for (const { repoId, existing, plans } of repoBatches) {
       const keyById = new Map<string, number>();
 
       for (const [id, job] of existing) {
@@ -157,7 +160,10 @@ async function addJobs(
           ...plan.settings,
           rexSessionId: plan.settings.runner === "rex" ? (rexSessionId ?? null) : null,
           ...(plan.job && plan.job.runner !== plan.settings.runner
-            ? { worktreePath: worktreePath(paths, repoPath, plan.id), agentSessionId: null }
+            ? {
+                worktreePath: worktreePath(paths, plan.job.repoPath, plan.id),
+                agentSessionId: null,
+              }
             : {}),
         };
         let jobKey: number;
@@ -165,9 +171,12 @@ async function addJobs(
         if (!plan.job) {
           const row = insertJob(tx, {
             id: plan.id,
-            repoPath,
+            repoId,
+            repoPath: plan.repoPath,
             branchName: branchName(plan.id),
-            worktreePath: worktreePath(paths, repoPath, plan.id),
+            worktreePath: worktreePath(paths, plan.repoPath, plan.id),
+            workerId: ctx.workerId,
+            workerName,
             ...fields,
           });
 
@@ -187,6 +196,9 @@ async function addJobs(
 
           updateJob(tx, plan.job.key, {
             ...fields,
+            workerId: ctx.workerId,
+            workerName,
+            pendingAction: null,
             state: "queued",
             baseBranch: null,
             prBaseBranch: null,
@@ -199,6 +211,7 @@ async function addJobs(
             sessionLabel: null,
             threadLink: null,
             agentSessionId: null,
+            takeover: null,
             nextRun: null,
             restack: null,
           });
@@ -256,95 +269,24 @@ function requeues(batches: readonly RepoBatchPlan[], formatError: JobErrorFormat
     );
 }
 
-async function normalizeRequests(
-  requests: readonly AddRequest[],
-  formatError: JobErrorFormatter,
-): Promise<NormalizedRequest[]> {
-  const repoRoots = new Map<string, string>();
-  const normalized: NormalizedRequest[] = [];
-
-  for (const [index, request] of requests.entries()) {
-    let requestedId: string | undefined;
-
-    if (request.id !== undefined) {
-      const validId = validateJobId(request.id);
-
-      if (!validId.ok) {
-        throw new ApiError(400, formatError(index, request.id, validId.error));
-      }
-
-      requestedId = validId.value;
-    }
-
-    if (request.target.kind === "none" && !request.interactive) {
-      throw new ApiError(
-        400,
-        formatError(index, requestedId, "a target is required unless interactive mode is enabled"),
-      );
-    }
-
-    if (request.target.kind === "prompt" && request.target.text.trim() === "") {
-      throw new ApiError(400, formatError(index, requestedId, "prompt must not be empty"));
-    }
-
-    const dependsOnSet = new Set<string>();
-
-    for (const rawDep of request.dependsOn) {
-      const validDep = validateJobId(rawDep);
-
-      if (!validDep.ok) {
-        throw new ApiError(
-          400,
-          formatError(index, requestedId, `invalid dependency: ${validDep.error}`),
-        );
-      }
-
-      dependsOnSet.add(validDep.value);
-    }
-
-    let repoPath = repoRoots.get(request.repo);
-
-    if (repoPath === undefined) {
-      try {
-        repoPath = await gitRoot(request.repo);
-      } catch {
-        throw new ApiError(
-          400,
-          formatError(
-            index,
-            requestedId,
-            `${request.repo} is not inside a git repository; pass --repo`,
-          ),
-        );
-      }
-
-      repoRoots.set(request.repo, repoPath);
-    }
-
-    normalized.push({
-      index,
-      request,
-      repoPath,
-      requestedId,
-      explicitId: request.idSource === "explicit" ? requestedId : undefined,
-      dependsOn: [...dependsOnSet],
-    });
-  }
-
-  return normalized;
-}
-
 function planRepoBatch(
   ctx: MillDeps,
   tx: Queryable,
-  repoPath: string,
-  items: readonly NormalizedRequest[],
+  repoId: string,
+  items: readonly NormalizedAddRequest[],
   branchIds: readonly string[],
   formatError: JobErrorFormatter,
-  config: ResolvedRepoConfig,
+  config: Config,
   defaults: readonly ExecutionOverrides[],
 ): RepoBatchPlan {
-  const existing = jobsById(tx, repoPath);
+  const allJobs = listJobs(tx);
+  const existing = new Map(
+    allJobs.filter((job) => job.repoId === repoId).map((job) => [job.id, job]),
+  );
+  const repoPaths = new Set(items.map((item) => item.repoPath));
+  const checkoutIds = allJobs
+    .filter((job) => job.repoId !== repoId && repoPaths.has(job.repoPath))
+    .map((job) => job.id);
   const explicitIds = new Set<string>();
 
   for (const item of items) {
@@ -362,7 +304,7 @@ function planRepoBatch(
     explicitIds.add(item.explicitId);
   }
 
-  const taken = new Set([...existing.keys(), ...branchIds, ...explicitIds]);
+  const taken = new Set([...existing.keys(), ...checkoutIds, ...branchIds, ...explicitIds]);
   const plannedIds = new Set<string>();
   const plannedDerived: Array<{ id: string; target: AddRequest["target"] }> = [];
   const plans: PlannedJob[] = [];
@@ -396,6 +338,39 @@ function planRepoBatch(
 
     plannedIds.add(id);
 
+    const competing = allJobs.find(
+      (other) => other.repoId !== repoId && other.repoPath === item.repoPath && other.id === id,
+    );
+
+    if (competing) {
+      throw new ApiError(
+        409,
+        formatError(
+          item.index,
+          id,
+          `job ${id} already exists on ${item.repoPath} under ${competing.repoId} (${competing.state})`,
+        ),
+      );
+    }
+
+    for (const depId of item.dependsOn) {
+      const competingDep = allJobs.find(
+        (other) =>
+          other.repoId !== repoId && other.repoPath === item.repoPath && other.id === depId,
+      );
+
+      if (competingDep) {
+        throw new ApiError(
+          409,
+          formatError(
+            item.index,
+            id,
+            `dependency ${depId} also exists on ${item.repoPath} under ${competingDep.repoId} (${competingDep.state})`,
+          ),
+        );
+      }
+    }
+
     const job = existing.get(id);
     let action: AddAction;
 
@@ -425,16 +400,35 @@ function planRepoBatch(
     }
 
     // A queued job keeps the settings it was added with, even if the config has changed since.
-    const base = (action === "updated" && job && savedExecution(job)) || config;
+    const base =
+      (action === "updated" && job && savedExecution(job)) ||
+      resolveRepoConfig(config, item.repoPath);
     const settings = resolveRunnerSettings(ctx.runners, base, [...defaults, item.request]);
 
     if (!settings.ok) {
       throw new ApiError(400, formatError(item.index, id, settings.error));
     }
 
+    const repoPath = job?.repoPath ?? item.repoPath;
+    const collision = checkoutCollision(allJobs, {
+      id,
+      repoPath,
+      existingKey: job?.key,
+      branch: job ? job.branchName : branchName(id),
+      worktree:
+        !job || job.runner !== settings.value.runner
+          ? worktreePath(ctx.paths, repoPath, id)
+          : job.worktreePath,
+    });
+
+    if (collision !== undefined) {
+      throw new ApiError(409, formatError(item.index, id, collision));
+    }
+
     plans.push({
       index: item.index,
       id,
+      repoPath: item.repoPath,
       action,
       job,
       request: item.request,
@@ -443,7 +437,7 @@ function planRepoBatch(
     });
   }
 
-  const graph = repoGraph(ctx.db, repoPath);
+  const graph = repoGraph(tx, repoId);
 
   for (const plan of plans) {
     graph.set(plan.id, plan.dependsOn);
@@ -455,7 +449,38 @@ function planRepoBatch(
     throw new ApiError(400, check.error);
   }
 
-  return { repoPath, existing, plans };
+  return { repoId, existing, plans };
+}
+
+function checkoutCollision(
+  allJobs: readonly Job[],
+  target: {
+    id: string;
+    repoPath: string;
+    existingKey: number | undefined;
+    branch: string;
+    worktree: string;
+  },
+): string | undefined {
+  for (const other of allJobs) {
+    if (other.key === target.existingKey) {
+      continue;
+    }
+
+    if (other.worktreePath === target.worktree) {
+      return `worktree ${target.worktree} is already used by job ${other.id} (${other.state})`;
+    }
+
+    if (
+      other.repoPath === target.repoPath &&
+      other.branchName === target.branch &&
+      !FINISHED_STATES.includes(other.state as JobState)
+    ) {
+      return `branch ${JSON.stringify(target.branch)} is already tracked by job ${other.id} (${other.state})`;
+    }
+  }
+
+  return undefined;
 }
 
 function jobFields(request: AddRequest) {

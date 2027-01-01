@@ -7,6 +7,8 @@ import { openDb, type Db } from "./client.ts";
 import { drizzleMigrations } from "./drizzle-legacy.ts";
 import { migrations } from "./migrations.ts";
 import {
+  backfillJobMetadata,
+  findJob,
   getJob,
   getObservation,
   insertJob,
@@ -25,6 +27,7 @@ let db: Db | undefined;
 
 const job = {
   id: "a",
+  repoId: "/repo",
   repoPath: "/repo",
   targetKind: "file" as const,
   targetRef: "a.md",
@@ -486,4 +489,127 @@ test("migrates v12 jobs to add sessionLabel and round-trips it", () => {
 
   updateJob(db, 1, { sessionLabel: null });
   expect(getJob(db, 1)?.sessionLabel).toBeNull();
+});
+
+test("migrates v14 jobs without a takeover, and keeps one across a restart", () => {
+  const path = join(dir, "openmill.db");
+  const v14 = new DatabaseSync(path);
+
+  for (const migration of migrations.slice(0, 14)) {
+    v14.exec(migration);
+  }
+
+  v14.exec(`
+    PRAGMA user_version = 14;
+    INSERT INTO jobs (id, repoPath, branchName, worktreePath, runner, state)
+      VALUES ('auth', '/repo', 'openmill/auth', '/worktrees/auth', 'rex', 'failed');
+  `);
+  v14.close();
+
+  db = openDb(path);
+  expect(userVersion(db)).toBe(migrations.length);
+  expect(getJob(db, 1)?.takeover).toBeNull();
+
+  updateJob(db, 1, { takeover: { transcript: "/t.jsonl", reason: null } });
+  db.close();
+  db = openDb(path);
+  expect(getJob(db, 1)?.takeover).toEqual({ transcript: "/t.jsonl", reason: null });
+});
+
+test("migrates v13 jobs to canonical repoId, worker identity, and pendingAction", () => {
+  const path = join(dir, "openmill.db");
+  const v13 = new DatabaseSync(path);
+
+  for (const migration of migrations.slice(0, 13)) {
+    v13.exec(migration);
+  }
+
+  v13.exec(`
+    PRAGMA user_version = 13;
+    INSERT INTO jobs (id, repoPath, branchName, worktreePath, runner, state, sessionLabel, updatedAt)
+      VALUES
+        ('auth', '/work/app', 'openmill/auth', '/worktrees/auth', 'rex', 'running', 'openmill / app/auth', 1000),
+        ('auth', '/work/other', 'openmill/auth', '/worktrees/other-auth', 'rex', 'done', NULL, 2000);
+  `);
+  v13.close();
+
+  db = openDb(path);
+  expect(userVersion(db)).toBe(migrations.length);
+  expect(getJob(db, 1)).toMatchObject({
+    id: "auth",
+    repoId: "/work/app",
+    repoPath: "/work/app",
+    sessionLabel: "openmill / app/auth",
+    workerId: null,
+    workerName: null,
+    pendingAction: null,
+    updatedAt: new Date(1000),
+  });
+  expect(getJob(db, 2)).toMatchObject({
+    id: "auth",
+    repoId: "/work/other",
+    repoPath: "/work/other",
+    workerId: null,
+    workerName: null,
+    pendingAction: null,
+    updatedAt: new Date(2000),
+  });
+
+  backfillJobMetadata(db, 1, {
+    repoId: "github.com/org/app",
+    workerId: "w-1",
+    workerName: "mac-studio",
+  });
+  expect(getJob(db, 1)).toMatchObject({
+    repoId: "github.com/org/app",
+    repoPath: "/work/app",
+    workerId: "w-1",
+    workerName: "mac-studio",
+    updatedAt: new Date(1000),
+  });
+  expect(findJob(db, "github.com/org/app", "auth")?.key).toBe(1);
+  expect(findJob(db, "/work/app", "auth")).toBeUndefined();
+
+  // Enforces UNIQUE(repoId, id) even when repoPath differs.
+  const open = db;
+
+  expect(() =>
+    insertJob(open, {
+      ...job,
+      id: "auth",
+      repoId: "github.com/org/app",
+      repoPath: "/Users/other/app",
+    }),
+  ).toThrow(/UNIQUE/);
+
+  // Allows the same id under a different repoId, and round-trips pendingAction.
+  const second = insertJob(db, {
+    ...job,
+    id: "auth",
+    repoId: "github.com/org/another",
+    repoPath: "/Users/other/another",
+    workerId: "w-2",
+    workerName: "linux-box",
+    pendingAction: "cancel",
+  });
+
+  db.close();
+  db = openDb(path);
+  expect(getJob(db, second.key)).toMatchObject({
+    repoId: "github.com/org/another",
+    repoPath: "/Users/other/another",
+    workerId: "w-2",
+    workerName: "linux-box",
+    pendingAction: "cancel",
+  });
+});
+
+test("rejects a database created by a newer schema version", () => {
+  const path = join(dir, "future.db");
+  const future = new DatabaseSync(path);
+
+  future.exec(`PRAGMA user_version = ${migrations.length + 1};`);
+  future.close();
+
+  expect(() => openDb(path)).toThrow(/newer than this version of openmill supports/);
 });

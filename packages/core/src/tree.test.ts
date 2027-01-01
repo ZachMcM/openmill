@@ -6,9 +6,13 @@ function job(id: string, parentId: string | null = null, repo = "/repos/app"): J
   return {
     id,
     repo,
+    repoId: repo,
     state: "queued",
     reason: null,
     runner: "rex",
+    workerId: null,
+    workerName: null,
+    pendingAction: null,
     threadId: null,
     sessionLabel: null,
     threadLink: null,

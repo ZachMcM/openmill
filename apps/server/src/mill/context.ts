@@ -8,6 +8,7 @@ import type { LaunchTracker } from "./launches.ts";
 export interface MillDeps {
   readonly db: Db;
   readonly paths: Paths;
+  readonly workerId: string;
   readonly runners: Runners;
   readonly github: GitHub;
   readonly notifier: Notify;

@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import type { BranchState } from "@openmill/core";
+import { canonicalRepoId, type BranchState } from "@openmill/core";
 import { exec } from "./exec.ts";
 
 interface WorktreeInfo {
@@ -141,6 +141,10 @@ export async function remoteOriginUrl(repo: string): Promise<string | undefined>
   } catch {
     return undefined;
   }
+}
+
+export async function resolveRepoId(repoPath: string): Promise<string> {
+  return canonicalRepoId(await remoteOriginUrl(repoPath), repoPath);
 }
 
 export async function fetchDefaultBranch(repo: string): Promise<string> {
@@ -323,11 +327,15 @@ export async function fetchBranch(job: {
   return head;
 }
 
+function notOnBranch(path: string, branch: string): string {
+  return `the worktree at ${path} isn't on ${branch}; check out ${branch} there first`;
+}
+
 async function assertHasBranch(repo: string, path: string, branch: string): Promise<void> {
   const holder = await findBranchWorktree(repo, branch);
 
   if (!holder || !samePath(holder, path)) {
-    throw new Error(`the worktree at ${path} isn't on ${branch}; check out ${branch} there first`);
+    throw new Error(notOnBranch(path, branch));
   }
 }
 
@@ -359,6 +367,20 @@ export async function openPublishedBranch(
   if ("problem" in synced) {
     throw new Error(`can't update ${path} to origin/${branch}: ${synced.problem}`);
   }
+}
+
+// Opens a worktree that holds another agent's unfinished work. That work stays exactly as it is, even
+// if it's behind origin or in the middle of a rebase, because the next agent sorts it out.
+export async function openStartedWorktree(
+  repo: string,
+  path: string,
+  branch: string,
+): Promise<void> {
+  if ((await checkedOutBranch(path)) !== branch) {
+    throw new Error(notOnBranch(path, branch));
+  }
+
+  await git(repo, ["fetch", "origin"]).catch(() => {});
 }
 
 export async function gitDirs(worktree: string): Promise<{ gitDir: string; gitCommonDir: string }> {

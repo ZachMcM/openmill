@@ -1,6 +1,6 @@
 import { RUNNER_LABELS, type JobDetail, type JobSummary } from "@openmill/core";
 import pc from "picocolors";
-import { branchLabel } from "../../lib/jobs.ts";
+import { branchLabel, workerLabel } from "../../lib/jobs.ts";
 import { formatFields } from "../../lib/output.ts";
 import { settingsLabel } from "../../lib/settings.ts";
 
@@ -12,6 +12,7 @@ export function formatDetail(job: JobSummary, detail: JobDetail | undefined): st
     ["branch", detail ? branchLabel(detail) : loading],
     ["pr", job.prUrl ?? "-"],
     ...(job.prTitle ? [["title", job.prTitle] as const] : []),
+    ["worker", workerLabel(job)],
     ["runner", detail ? settingsLabel(detail) : `${RUNNER_LABELS[job.runner]} / ${loading}`],
     ["deps", job.dependsOn.join(", ") || "-"],
     ...(job.sessionLabel || job.threadId ? [["session", job.sessionLabel ?? "-"] as const] : []),

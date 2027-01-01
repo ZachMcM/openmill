@@ -1,17 +1,23 @@
 import { readFile } from "node:fs/promises";
 import * as p from "@clack/prompts";
-import { PROMPT_KINDS, type PromptKind, type PromptSource } from "@openmill/core";
-import type { Client } from "@openmill/server/client";
+import {
+  PROMPT_KINDS,
+  resolvePaths,
+  resolvePrompt,
+  type PromptKind,
+  type PromptSource,
+} from "@openmill/core";
+import { readConfig, writePromptOverride } from "@openmill/server/config";
 import { Argument, Command } from "commander";
 import pc from "picocolors";
 import {
   pickScope,
   repoPath,
+  resolveGitRoot,
   scopeRepo,
   type RepoOption,
   type Scope,
 } from "../lib/config-prompts.ts";
-import { connect } from "../lib/connect.ts";
 import { editInEditor } from "../lib/editor.ts";
 import { readStdin } from "../lib/system.ts";
 import { answer, isInteractive } from "../lib/ui.ts";
@@ -42,17 +48,47 @@ async function promptText(text: string | undefined, file: string | undefined): P
   return text;
 }
 
-function fetchPrompt(client: Client, kind: PromptKind, scope: Scope) {
-  return client.prompts.get(kind, scopeRepo(scope));
+interface PromptView {
+  kind: PromptKind;
+  text: string;
+  source: PromptSource;
 }
 
-type Prompt = Awaited<ReturnType<typeof fetchPrompt>>;
+async function getPrompt(kind: PromptKind, repo: string | undefined): Promise<PromptView> {
+  const [config, root] = await Promise.all([
+    readConfig(resolvePaths().config),
+    repo === undefined ? undefined : resolveGitRoot(repo),
+  ]);
 
-function fetchPrompts(client: Client, scope: Scope): Promise<Prompt[]> {
-  return Promise.all(PROMPT_KINDS.map((kind) => fetchPrompt(client, kind, scope)));
+  return { kind, ...resolvePrompt(config, kind, root) };
 }
 
-async function selectPrompt(message: string, prompts: Prompt[]): Promise<Prompt> {
+async function setPrompt(
+  kind: PromptKind,
+  value: string | undefined,
+  repo: string | undefined,
+): Promise<PromptView> {
+  if (value !== undefined && value.trim() === "") {
+    throw new Error("prompt must not be empty");
+  }
+
+  const root = repo === undefined ? undefined : await resolveGitRoot(repo);
+  const config = await writePromptOverride(resolvePaths().config, kind, value, root);
+
+  return { kind, ...resolvePrompt(config, kind, root) };
+}
+
+async function fetchPrompts(scope: Scope): Promise<PromptView[]> {
+  const repo = scopeRepo(scope);
+  const [config, root] = await Promise.all([
+    readConfig(resolvePaths().config),
+    repo === undefined ? undefined : resolveGitRoot(repo),
+  ]);
+
+  return PROMPT_KINDS.map((kind) => ({ kind, ...resolvePrompt(config, kind, root) }));
+}
+
+async function selectPrompt(message: string, prompts: PromptView[]): Promise<PromptView> {
   return answer(
     await p.select({
       message,
@@ -65,11 +101,11 @@ async function selectPrompt(message: string, prompts: Prompt[]): Promise<Prompt>
   );
 }
 
-async function editPrompt(client: Client, scope: Scope, kind?: PromptKind): Promise<void> {
+async function editPrompt(scope: Scope, kind?: PromptKind): Promise<void> {
   const current =
     kind === undefined
-      ? await selectPrompt("Which prompt?", await fetchPrompts(client, scope))
-      : await fetchPrompt(client, kind, scope);
+      ? await selectPrompt("Which prompt?", await fetchPrompts(scope))
+      : await getPrompt(kind, scopeRepo(scope));
   const value = await editInEditor(current.text, `${current.kind}-prompt.md`);
 
   if (value === undefined) {
@@ -78,15 +114,13 @@ async function editPrompt(client: Client, scope: Scope, kind?: PromptKind): Prom
     return;
   }
 
-  const result = await client.prompts.set(current.kind, value, scopeRepo(scope));
+  const result = await setPrompt(current.kind, value, scopeRepo(scope));
 
   p.outro(summary(result));
 }
 
-async function resetPrompt(client: Client, scope: Scope): Promise<void> {
-  const overridden = (await fetchPrompts(client, scope)).filter(
-    (prompt) => prompt.source === scope.scope,
-  );
+async function resetPrompt(scope: Scope): Promise<void> {
+  const overridden = (await fetchPrompts(scope)).filter((prompt) => prompt.source === scope.scope);
 
   if (overridden.length === 0) {
     p.log.info("No prompt overrides to reset");
@@ -95,19 +129,17 @@ async function resetPrompt(client: Client, scope: Scope): Promise<void> {
   }
 
   const { kind } = await selectPrompt("Which override should be removed?", overridden);
-  const result = await client.prompts.unset(kind, scopeRepo(scope));
+  const result = await setPrompt(kind, undefined, scopeRepo(scope));
 
   p.outro(summary(result));
 }
 
 async function interactive(
   repo: string | undefined,
-  run: (client: Client, scope: Scope) => Promise<void>,
+  run: (scope: Scope) => Promise<void>,
 ): Promise<void> {
-  const client = await connect();
-
   p.intro(pc.inverse(" openmill prompt "));
-  await run(client, await pickScope(repo, "Which prompts?"));
+  await run(await pickScope(repo, "Which prompts?"));
 }
 
 function summary({ kind, source }: { kind: PromptKind; source: PromptSource }): string {
@@ -128,7 +160,7 @@ export function promptCommand(): Command {
         prompt.help({ error: true });
       }
 
-      await interactive(options.repo, (client, scope) => editPrompt(client, scope));
+      await interactive(options.repo, (scope) => editPrompt(scope));
     });
 
   prompt
@@ -136,7 +168,7 @@ export function promptCommand(): Command {
     .description("print the prompt that applies, and whether it is overridden")
     .addArgument(kindArgument("[kind]").default("feature"))
     .action(async (kind: PromptKind, _options: unknown, command: Command) => {
-      const result = await (await connect()).prompts.get(kind, repoPath(command.optsWithGlobals()));
+      const result = await getPrompt(kind, repoPath(command.optsWithGlobals()));
 
       report(result);
       console.log(result.text);
@@ -152,7 +184,7 @@ export function promptCommand(): Command {
       async (kind: PromptKind, text: string | undefined, _options: unknown, command: Command) => {
         const options = command.optsWithGlobals<RepoOption & { file?: string }>();
         const value = await promptText(text, options.file);
-        const result = await (await connect()).prompts.set(kind, value, repoPath(options));
+        const result = await setPrompt(kind, value, repoPath(options));
 
         report(result);
       },
@@ -169,8 +201,8 @@ export function promptCommand(): Command {
         );
       }
 
-      await interactive(command.optsWithGlobals<RepoOption>().repo, (client, scope) =>
-        editPrompt(client, scope, kind),
+      await interactive(command.optsWithGlobals<RepoOption>().repo, (scope) =>
+        editPrompt(scope, kind),
       );
     });
 
@@ -182,7 +214,7 @@ export function promptCommand(): Command {
       const options = command.optsWithGlobals<RepoOption>();
 
       if (kind !== undefined) {
-        const result = await (await connect()).prompts.unset(kind, repoPath(options));
+        const result = await setPrompt(kind, undefined, repoPath(options));
 
         report(result);
 

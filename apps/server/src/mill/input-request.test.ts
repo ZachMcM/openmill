@@ -101,6 +101,7 @@ function makeDeps(pr?: DiscoveredPr, live: SessionLookup = working): MillDeps {
 function addJob(job: Partial<NewJob> = {}, run: Partial<NewRun> = {}): Job {
   const inserted = insertJob(db, {
     id: "job-1",
+    repoId: repo,
     repoPath: repo,
     targetKind: "prompt",
     targetRef: "add sessions",

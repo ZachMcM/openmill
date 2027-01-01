@@ -50,6 +50,7 @@ function addStackedJob(id: string, base: string): Job {
 
   const { key } = insertJob(db, {
     id,
+    repoId: repo,
     repoPath: repo,
     targetKind: "prompt",
     branchName: id,

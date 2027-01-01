@@ -9,32 +9,38 @@ import {
   isConfigKey,
   isRepoConfigKey,
   isRepoOnlyKey,
+  parseConfigValue,
+  parseRepoConfigValue,
   resolveExecution,
+  resolvePaths,
   unknownConfigKey,
   type ClearableKey,
   type ConfigKey,
+  type ParsedValue,
   type PushMode,
   type RepoConfigKey,
 } from "@openmill/core";
-import type { Client } from "@openmill/server/client";
+import { unsetConfigValue, writeConfigValue, writeRepoConfigValue } from "@openmill/server/config";
 import pc from "picocolors";
 import {
   AGENT_OPTIONS,
   CLEAR,
   RUNNER_OPTIONS,
+  configSnapshot,
   configValidator,
   pickScope,
+  readConfigSnapshot,
   scopeRepo,
   selectValue,
+  type LocalConfigSnapshot,
   type Scope,
 } from "../../lib/config-prompts.ts";
-import { connect } from "../../lib/connect.ts";
 import { reportRemoved, warnConfiguredSettings } from "../../lib/settings.ts";
 import { clearableValue } from "../../lib/target.ts";
 import { answer } from "../../lib/ui.ts";
 
 type Key = ConfigKey | RepoConfigKey;
-type Snapshot = Awaited<ReturnType<typeof fetchConfig>>;
+type Snapshot = LocalConfigSnapshot;
 
 interface KeyState {
   value: unknown;
@@ -51,6 +57,7 @@ export const NOT_SET = "(not set)";
 const DESCRIPTIONS: Record<Key, string> = {
   base: "base branch for jobs with no dependency",
   rex_worktree_setup: "shell command that sets up each new Rex worktree",
+  workerName: "friendly name shown for this machine",
   runner: "where new jobs run",
   agent: "default agent for new jobs",
   model: "default model for new jobs",
@@ -88,8 +95,8 @@ function keysFor(scope: Scope): readonly Key[] {
   return scope.scope === "repo" ? REPO_CONFIG_KEYS : CONFIG_KEYS;
 }
 
-function fetchConfig(client: Client, scope: Scope) {
-  return client.config.get(scopeRepo(scope));
+function fetchConfig(scope: Scope): Promise<Snapshot> {
+  return readConfigSnapshot(scopeRepo(scope));
 }
 
 // What a repo gets for a setting it doesn't set. Its own runner or agent can clear the global value.
@@ -181,6 +188,8 @@ async function promptValue(snapshot: Snapshot, key: Key): Promise<string | undef
   const reset = inRepo && overridden ? { label: `Reset to global (${globalLabel})` } : undefined;
 
   switch (key) {
+    case "workerName":
+      return promptText(key, explicit, { blank: "uses this machine's hostname" });
     case "runner":
       return selectValue(DESCRIPTIONS[key], RUNNER_OPTIONS, text(value), reset);
     case "agent": {
@@ -237,22 +246,51 @@ async function promptValue(snapshot: Snapshot, key: Key): Promise<string | undef
   }
 }
 
+function parsedValue<T>(result: ParsedValue<T>): T {
+  if (!result.ok) {
+    throw new Error(result.error);
+  }
+
+  return result.value;
+}
+
 // Leaving out the value unsets the key.
 export async function saveValue(
-  client: Client,
   key: string,
   value: string | undefined,
   repo: string | undefined,
 ): Promise<Snapshot> {
-  const before = await client.config.get(repo);
+  const configPath = resolvePaths().config;
+  const before = await readConfigSnapshot(repo);
+  const raw = value === undefined ? undefined : isClearableKey(key) ? clearableValue(value) : value;
+  let written;
 
-  if (value === undefined) {
-    await client.config.unset(key, repo);
+  if (before.repo) {
+    if (!isRepoConfigKey(key)) {
+      throw new Error(`${key} can't be set per repo`);
+    }
+
+    written =
+      raw === undefined
+        ? await unsetConfigValue(configPath, key, before.repo.path)
+        : await writeRepoConfigValue(
+            configPath,
+            before.repo.path,
+            key,
+            parsedValue(parseRepoConfigValue(key, raw)),
+          );
   } else {
-    await client.config.set(key, isClearableKey(key) ? clearableValue(value) : value, repo);
+    if (!isConfigKey(key)) {
+      throw new Error(unknownConfigKey(key));
+    }
+
+    written =
+      raw === undefined
+        ? await unsetConfigValue(configPath, key)
+        : await writeConfigValue(configPath, key, parsedValue(parseConfigValue(key, raw)));
   }
 
-  const after = await client.config.get(repo);
+  const after = configSnapshot(written, before.repo?.path);
 
   if (key === "runner" || isClearableKey(key)) {
     reportRemoved(before, after, key);
@@ -262,26 +300,16 @@ export async function saveValue(
   return after;
 }
 
-async function saveKey(
-  client: Client,
-  scope: Scope,
-  key: Key,
-  value: string | undefined,
-): Promise<Snapshot> {
-  const snapshot = await saveValue(client, key, value, scopeRepo(scope));
+async function saveKey(scope: Scope, key: Key, value: string | undefined): Promise<Snapshot> {
+  const snapshot = await saveValue(key, value, scopeRepo(scope));
 
   p.log.success(`${key}: ${currentValue(snapshot, key)}`);
 
   return snapshot;
 }
 
-async function saveEdit(
-  client: Client,
-  scope: Scope,
-  snapshot: Snapshot,
-  key: Key,
-): Promise<Snapshot> {
-  return saveKey(client, scope, key, await promptValue(snapshot, key));
+async function saveEdit(scope: Scope, snapshot: Snapshot, key: Key): Promise<Snapshot> {
+  return saveKey(scope, key, await promptValue(snapshot, key));
 }
 
 function scopedKey(scope: Scope, key: string): Key {
@@ -296,8 +324,8 @@ function scopedKey(scope: Scope, key: string): Key {
   );
 }
 
-export async function editKeys(client: Client, scope: Scope): Promise<void> {
-  let snapshot = await fetchConfig(client, scope);
+export async function editKeys(scope: Scope): Promise<void> {
+  let snapshot = await fetchConfig(scope);
   let last: Key | undefined;
 
   for (;;) {
@@ -313,23 +341,23 @@ export async function editKeys(client: Client, scope: Scope): Promise<void> {
       break;
     }
 
-    snapshot = await saveEdit(client, scope, snapshot, key);
+    snapshot = await saveEdit(scope, snapshot, key);
     last = key;
   }
 
   p.outro("Saved");
 }
 
-export async function editKey(client: Client, scope: Scope, key: string): Promise<void> {
+export async function editKey(scope: Scope, key: string): Promise<void> {
   const configKey = scopedKey(scope, key);
-  const snapshot = await fetchConfig(client, scope);
+  const snapshot = await fetchConfig(scope);
 
-  await saveEdit(client, scope, snapshot, configKey);
+  await saveEdit(scope, snapshot, configKey);
   p.outro("Saved");
 }
 
-export async function unsetKey(client: Client, scope: Scope): Promise<void> {
-  const snapshot = await fetchConfig(client, scope);
+export async function unsetKey(scope: Scope): Promise<void> {
+  const snapshot = await fetchConfig(scope);
   const keys = keysFor(scope).filter((key) => keyState(snapshot, key).overridden);
 
   if (keys.length === 0) {
@@ -345,16 +373,14 @@ export async function unsetKey(client: Client, scope: Scope): Promise<void> {
     }),
   );
 
-  await saveKey(client, scope, key, undefined);
+  await saveKey(scope, key, undefined);
   p.outro("Saved");
 }
 
 export async function interactive(
   repo: string | undefined,
-  edit: (client: Client, scope: Scope) => Promise<void>,
+  edit: (scope: Scope) => Promise<void>,
 ): Promise<void> {
-  const client = await connect();
-
   p.intro(pc.inverse(" openmill config "));
-  await edit(client, await pickScope(repo));
+  await edit(await pickScope(repo));
 }

@@ -25,6 +25,7 @@ import { findCodexSession } from "./codex.ts";
 import { watchEvents } from "./events.ts";
 import { ownsStatus, parseCwd, parseOccupant, parseSession } from "./status.ts";
 import { createTabs } from "./tabs.ts";
+import { findTranscriptFile } from "./transcripts.ts";
 import { prepareWorktree, setUpWorktree } from "./worktree.ts";
 
 // Rex may still be bringing an agent back after a restart.
@@ -420,6 +421,13 @@ export function createRexRunner(
 
     describeSession(threadId) {
       return tabs.describeTab(threadId).catch(() => null);
+    },
+
+    async findTranscript({ agent: name, agentSessionId, worktreePath }) {
+      const agent = requireAgent(name);
+      const sessionId = agentSessionId ?? (await findConversation(agent, worktreePath));
+
+      return sessionId ? findTranscriptFile(agent, sessionId) : undefined;
     },
 
     async show(threadId) {

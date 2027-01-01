@@ -27,7 +27,7 @@ shared `openmill` session. See [Rex jobs](./usage.md#rex-jobs).
 | `--provider <name>`   | Deprecated alias for `--agent`                                                                                                     |
 | `--model <name>`      | Model for this job, passed as is to the agent. `default` clears the configured one                                                 |
 | `--effort <level>`    | Effort for this job. `default` clears the configured one                                                                           |
-| `--force`             | Replace an existing job with the same ID from scratch                                                                              |
+| `--force`             | Start an existing job with the same ID over, in the same worktree                                                                  |
 | `--batch <path>`      | Queue multiple jobs and their `deps` from a JSON file, or `-` to read stdin                                                        |
 
 If you pass another agent, the job doesn't inherit the model or effort. See [Inheriting and
@@ -174,6 +174,25 @@ for an `awaiting_push` job. Push the branch yourself or ask the agent to push it
 detects the push. Requeueing a job that is waiting for an answer drops its question. A failed job
 from [T3 Code](./configuration.md#coming-from-t3-code) can't be requeued. See [Follow-ups and push
 gates](./how-it-works.md#follow-ups-and-push-gates).
+
+### `openmill handoff <id> <agent>`
+
+Have another agent (`claude`, `codex`, `pi`, `grok`, or `agy`) continue a `failed` or `needs_input`
+job, such as when the first one hit a usage limit. The job keeps its worktree, branch, and PR. In a
+terminal, leave out the agent, or both arguments, to pick from a list.
+
+| Flag               | Description                                                    |
+| ------------------ | -------------------------------------------------------------- |
+| `--model <name>`   | Model for the rest of the job. `default` clears the saved one  |
+| `--effort <level>` | Effort for the rest of the job. `default` clears the saved one |
+
+The new agent starts its own session in the same worktree, and its prompt says where to find the old
+agent's transcript. It doesn't inherit the job's model or effort. To change only those, name the
+job's own agent with `--model` or `--effort`. It resumes its conversation in a new tab.
+
+openmill returns an error for jobs in any other state, adopted jobs it hasn't run yet, and jobs from [T3
+Code](./configuration.md#coming-from-t3-code). See [Handing off a
+job](./how-it-works.md#handing-off-a-job).
 
 ### `openmill needs-input <reason>`
 

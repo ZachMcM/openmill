@@ -29,6 +29,7 @@ afterEach(() => {
 function addJob(id: string, overrides: Partial<Parameters<typeof insertJob>[1]> = {}) {
   return insertJob(db, {
     id,
+    repoId: "/repo",
     repoPath: "/repo",
     targetKind: "file",
     targetRef: `${id}.md`,

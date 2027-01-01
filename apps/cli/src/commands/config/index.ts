@@ -7,8 +7,7 @@ import {
 } from "@openmill/core";
 import { Command } from "commander";
 import pc from "picocolors";
-import { repoPath, type RepoOption } from "../../lib/config-prompts.ts";
-import { connect } from "../../lib/connect.ts";
+import { readConfigSnapshot, repoPath, type RepoOption } from "../../lib/config-prompts.ts";
 import { table } from "../../lib/output.ts";
 import { isInteractive } from "../../lib/ui.ts";
 import {
@@ -54,9 +53,9 @@ export function configCommand(): Command {
     .description("print a value, after inheritance with --repo")
     .argument("<key>", `runner, ${KEYS_HELP}`)
     .action(async (key: string, _options: unknown, command: Command) => {
-      const { config: values, repo } = await (
-        await connect()
-      ).config.get(repoPath(command.optsWithGlobals()));
+      const { config: values, repo } = await readConfigSnapshot(
+        repoPath(command.optsWithGlobals()),
+      );
 
       if (repo && isRepoConfigKey(key)) {
         console.log(String(repo.resolved[key] ?? ""));
@@ -82,7 +81,7 @@ export function configCommand(): Command {
         const options = command.optsWithGlobals<RepoOption>();
 
         if (key !== undefined && value !== undefined) {
-          await saveValue(await connect(), key, value, repoPath(options));
+          await saveValue(key, value, repoPath(options));
 
           return;
         }
@@ -91,8 +90,8 @@ export function configCommand(): Command {
           throw new Error("usage: openmill config set <key> <value> [--repo <path>]");
         }
 
-        await interactive(options.repo, (client, scope) =>
-          key === undefined ? editKeys(client, scope) : editKey(client, scope, key),
+        await interactive(options.repo, (scope) =>
+          key === undefined ? editKeys(scope) : editKey(scope, key),
         );
       },
     );
@@ -105,7 +104,7 @@ export function configCommand(): Command {
       const options = command.optsWithGlobals<RepoOption>();
 
       if (key !== undefined) {
-        await saveValue(await connect(), key, undefined, repoPath(options));
+        await saveValue(key, undefined, repoPath(options));
 
         return;
       }
@@ -121,7 +120,7 @@ export function configCommand(): Command {
     .command("list")
     .description("print every value and where it comes from")
     .action(async (_options: unknown, command: Command) => {
-      const snapshot = await (await connect()).config.get(repoPath(command.optsWithGlobals()));
+      const snapshot = await readConfigSnapshot(repoPath(command.optsWithGlobals()));
       const { config: values, repo } = snapshot;
 
       if (!repo) {

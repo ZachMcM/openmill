@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DEFAULT_CONFIG } from "@openmill/core";
 import {
   getJob,
@@ -9,7 +13,7 @@ import {
   type Db,
 } from "@openmill/db";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { listJobsView, requeueJob, showJob } from "./actions.ts";
+import { listJobsView, requeueJob, resolveJob, showJob } from "./actions.ts";
 import { makeMillDeps } from "./test-helpers.ts";
 
 let db: Db;
@@ -25,6 +29,7 @@ afterEach(() => {
 function addJob(id: string, state: string, repoPath = "/repo") {
   return insertJob(db, {
     id,
+    repoId: repoPath,
     repoPath,
     state,
     targetKind: "file",
@@ -184,4 +189,91 @@ it("won't requeue a failed T3 Code job, and leaves it as it was", async () => {
     agent: "claudeAgent",
     threadId: "t-1",
   });
+});
+
+it("prefers the canonical repoId match over a legacy repoPath row with the same id", async () => {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "openmill-resolve-")));
+
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["remote", "add", "origin", "git@github.com:Org/App.git"], { cwd: repo });
+
+    const legacy = insertJob(db, {
+      id: "auth",
+      repoId: repo,
+      repoPath: repo,
+      state: "merged",
+      targetKind: "file",
+      targetRef: "auth.md",
+      branchName: "openmill/auth",
+      worktreePath: "/worktrees/auth-old",
+      runner: "rex",
+    });
+    const active = insertJob(db, {
+      id: "auth",
+      repoId: "github.com/org/app",
+      repoPath: repo,
+      state: "running",
+      targetKind: "file",
+      targetRef: "auth.md",
+      branchName: "openmill/auth",
+      worktreePath: "/worktrees/auth-new",
+      runner: "rex",
+    });
+
+    expect((await resolveJob(db, "auth", repo)).key).toBe(active.key);
+    expect((await resolveJob(db, "auth", "github.com/org/app")).key).toBe(active.key);
+    expect((await resolveJob(db, "auth", { repoId: repo })).key).toBe(legacy.key);
+    expect((await resolveJob(db, "auth", { repoId: "github.com/org/app" })).key).toBe(active.key);
+    await expect(resolveJob(db, "auth", { repoId: "github.com/org/other" })).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(legacy.key).not.toBe(active.key);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+it("honors the exact checkout path when two checkouts of the same origin share an id", async () => {
+  const cloneA = realpathSync(mkdtempSync(join(tmpdir(), "openmill-resolve-a-")));
+  const cloneB = realpathSync(mkdtempSync(join(tmpdir(), "openmill-resolve-b-")));
+
+  try {
+    for (const repo of [cloneA, cloneB]) {
+      execFileSync("git", ["init", "-q"], { cwd: repo });
+      execFileSync("git", ["remote", "add", "origin", "git@github.com:Org/App.git"], { cwd: repo });
+    }
+
+    const jobA = insertJob(db, {
+      id: "auth",
+      repoId: "github.com/org/app",
+      repoPath: cloneA,
+      state: "running",
+      targetKind: "file",
+      targetRef: "auth.md",
+      branchName: "openmill/auth",
+      worktreePath: "/worktrees/auth-a",
+      runner: "rex",
+    });
+    const jobB = insertJob(db, {
+      id: "auth",
+      repoId: cloneB,
+      repoPath: cloneB,
+      state: "running",
+      targetKind: "file",
+      targetRef: "auth.md",
+      branchName: "openmill/auth",
+      worktreePath: "/worktrees/auth-b",
+      runner: "rex",
+    });
+
+    expect((await resolveJob(db, "auth", cloneA)).key).toBe(jobA.key);
+    expect((await resolveJob(db, "auth", cloneB)).key).toBe(jobB.key);
+    expect((await listJobsView(db, { repo: cloneB, all: "true" })).jobs.map((j) => j.repo)).toEqual(
+      [cloneA, cloneB],
+    );
+  } finally {
+    rmSync(cloneA, { recursive: true, force: true });
+    rmSync(cloneB, { recursive: true, force: true });
+  }
 });

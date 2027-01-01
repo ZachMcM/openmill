@@ -4,12 +4,13 @@ export interface PruneFilter {
   states?: readonly JobState[];
   before?: Date;
   repo?: string;
+  repoPath?: string;
 }
 
 interface PrunableJob {
   key: number;
   state: string;
-  repoPath: string;
+  repoId: string;
   updatedAt: Date;
 }
 
@@ -22,7 +23,7 @@ export interface PruneSelection<T> {
 export function selectPrunable<T extends PrunableJob>(
   jobs: readonly T[],
   edges: ReadonlyArray<readonly [jobKey: number, dependsOnKey: number]>,
-  { states = FINISHED_STATES, before, repo }: PruneFilter,
+  { states = FINISHED_STATES, before, repo, repoPath }: PruneFilter,
 ): PruneSelection<T> {
   const byKey = new Map(jobs.map((job) => [job.key, job]));
   const selection: PruneSelection<T> = { prune: [], held: [] };
@@ -32,7 +33,7 @@ export function selectPrunable<T extends PrunableJob>(
       !FINISHED_STATES.includes(job.state as JobState) ||
       !states.includes(job.state as JobState) ||
       (before && job.updatedAt.getTime() >= before.getTime()) ||
-      (repo && job.repoPath !== repo)
+      (repo && job.repoId !== repo && (repoPath === undefined || job.repoId !== repoPath))
     ) {
       continue;
     }

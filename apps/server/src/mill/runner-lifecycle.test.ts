@@ -15,6 +15,7 @@ import {
   insertRun,
   latestRun,
   openDb,
+  updateJob,
   type Db,
   type Job,
   type NewJob,
@@ -23,10 +24,11 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DiscoveredPr } from "../github/discover.ts";
 import type { NotificationPayload } from "../notifier/types.ts";
-import type { Runner, SessionLookup, SessionState } from "../runner/types.ts";
+import type { Runner, SessionLookup, SessionState, StartSessionInput } from "../runner/types.ts";
+import { validateRexSettings } from "../runner/rex/agents.ts";
 import { SessionWatcher } from "../runner/session-watcher.ts";
 import { createEventBus } from "../sys/events.ts";
-import { cancelJob, requeueJob } from "./actions.ts";
+import { cancelJob, handoffJob, requeueJob, showJob } from "./actions.ts";
 import { addBatch, addJob } from "./add.ts";
 import type { MillDeps } from "./context.ts";
 import { Mill } from "./index.ts";
@@ -85,6 +87,7 @@ function makeDeps(runners: MillDeps["runners"], { pr }: { pr?: DiscoveredPr } = 
 function addStarted(job: Partial<NewJob> = {}, run: Partial<NewRun> = {}): Job {
   const inserted = insertJob(db, {
     id: "job-1",
+    repoId: repo,
     repoPath: repo,
     targetKind: "prompt",
     targetRef: "fix the bug",
@@ -498,6 +501,307 @@ describe("add --force", () => {
   });
 });
 
+describe("handoff", () => {
+  const claude = { agent: "claude", model: "opus", effort: "high" };
+  const trigger = { reviewId: null, threads: [], checks: ["lint"], headSha: "abc" };
+
+  function makeSwitching(overrides: Partial<Runner> = {}) {
+    const closed: string[] = [];
+    const started: StartSessionInput[] = [];
+    const ctx = makeDeps({
+      rex: makeRunner({
+        validateSettings: validateRexSettings,
+        close: async (threadId) => void closed.push(threadId),
+        findTranscript: async ({ agentSessionId }) => `/transcripts/${agentSessionId}.jsonl`,
+        start: async (input) => {
+          started.push(input);
+
+          return { threadId: "block-2" };
+        },
+        ...overrides,
+      }),
+    });
+
+    return { ctx, closed, started };
+  }
+
+  it("starts another agent on a failed follow-up, and remembers the takeover if its launch fails", async () => {
+    const job = addStarted(
+      {
+        ...claude,
+        state: "failed",
+        prUrl: PR_URL,
+        agentSessionId: "claude-1",
+        baseBranch: "origin/main",
+        prBaseBranch: "main",
+      },
+      {
+        ...claude,
+        kind: "followup",
+        trigger,
+        gate: "closed",
+        startSha: "abc",
+        endedAt: new Date(),
+      },
+    );
+    const failing = makeSwitching({
+      start: async () => {
+        throw new Error("the session is full");
+      },
+    });
+
+    await handoffJob(failing.ctx, job, { agent: "codex", effort: "low" });
+    expect(failing.closed).toEqual(["block-1"]);
+    expect(getJob(db, job.key)).toMatchObject({
+      state: "queued",
+      agent: "codex",
+      model: null,
+      effort: "low",
+      threadId: null,
+      agentSessionId: null,
+      prUrl: PR_URL,
+      baseBranch: "origin/main",
+      worktreePath: worktree,
+    });
+    expect(showJob(db, job)).toMatchObject({ agent: "codex", model: null, effort: "low" });
+
+    launch(failing.ctx, job.key, CONFIG);
+    await failing.ctx.launches.drain();
+    expect(getJob(db, job.key)).toMatchObject({
+      state: "failed",
+      takeover: { transcript: "/transcripts/claude-1.jsonl" },
+    });
+
+    const { ctx, started } = makeSwitching();
+
+    await requeueJob(ctx, getJob(db, job.key)!, CONFIG);
+    launch(ctx, job.key, CONFIG);
+    await ctx.launches.drain();
+
+    expect(started).toMatchObject([{ agent: "codex", effort: "low", takeover: true }]);
+    expect(started[0]?.model).toBeUndefined();
+    expect(started[0]?.message).toMatch(
+      /^Another agent already started[^]*claude-1\.jsonl[^]*Failing checks to fix: lint/,
+    );
+    expect(getJob(db, job.key)).toMatchObject({ threadId: "block-2" });
+    expect(latestRun(db, job.key)).toMatchObject({
+      kind: "followup",
+      gate: "closed",
+      agent: "codex",
+    });
+  });
+
+  it("starts over with the same note when the new agent's tab opened but the agent never ran", async () => {
+    const job = addStarted(
+      { ...claude, state: "failed", baseBranch: "origin/main", prBaseBranch: "main" },
+      { endedAt: new Date() },
+    );
+    // Sending would resume whatever conversation the agent had here before the switch.
+    const { ctx, closed, started } = makeSwitching();
+
+    await handoffJob(ctx, job, { agent: "codex" });
+    launch(ctx, job.key, CONFIG);
+    await ctx.launches.drain();
+    await applyGoneSession(ctx, job.key, "block-2");
+    expect(getJob(db, job.key)).toMatchObject({ state: "failed", threadId: "block-2" });
+
+    await requeueJob(ctx, getJob(db, job.key)!, CONFIG);
+    launch(ctx, job.key, CONFIG);
+    await ctx.launches.drain();
+    expect(closed).toEqual(["block-1", "block-2"]);
+
+    const note = expect.stringMatching(/^Another agent already started/);
+
+    expect(started).toMatchObject([{ message: note }, { message: note }]);
+
+    // Antigravity reports idle for the first seconds of a sign-in prompt.
+    await applySession(ctx, job.key, makeSession({ threadId: "block-2", status: "idle" }));
+    expect(getJob(db, job.key)?.takeover).not.toBeNull();
+
+    await applySession(ctx, job.key, makeSession({ threadId: "block-2", status: "running" }));
+    expect(getJob(db, job.key)).toMatchObject({ state: "running", takeover: null });
+  });
+
+  it("ends the open run of a needs_input job, even without a PR", async () => {
+    const job = addStarted({
+      ...claude,
+      state: "needs_input",
+      blockedReason: "Which?",
+      pendingInputReason: "Which?",
+    });
+    const { ctx } = makeSwitching();
+
+    expect(await handoffJob(ctx, job, { agent: "codex" })).toEqual({
+      state: "queued",
+      transcriptMissing: false,
+    });
+    expect(getJob(db, job.key)).toMatchObject({ pendingInputReason: null });
+    expect(latestRun(db, job.key)?.result).toEqual({
+      status: "cancelled",
+      reason: "codex took over",
+    });
+  });
+
+  it("continues a turn the user started, not the finished restack before it", async () => {
+    const ended = new Date(Date.now() - 60_000);
+    const job = addStarted(
+      {
+        ...claude,
+        prUrl: PR_URL,
+        agentSessionId: "claude-1",
+        baseBranch: "origin/main",
+        prBaseBranch: "main",
+      },
+      {
+        kind: "restack",
+        restack: { base: "merged-parent", cut: "abc" },
+        startSha: "abc",
+        statusAt: ended,
+        endedAt: ended,
+        result: { status: "done" },
+      },
+    );
+    const { ctx, started } = makeSwitching();
+
+    await applySession(ctx, job.key, makeSession({ status: "error", error: "usage limit" }));
+    expect(getJob(db, job.key)?.state).toBe("failed");
+
+    await handoffJob(ctx, job, { agent: "codex" });
+    launch(ctx, job.key, CONFIG);
+    await ctx.launches.drain();
+    expect(started[0]?.message).toMatch(/reason: usage limit[^]*what was in progress/);
+    expect(started[0]?.message).not.toContain("merged-parent");
+
+    git(worktree, "push", "origin", BRANCH);
+    await applySession(ctx, job.key, makeSession({ threadId: "block-2", status: "done" }));
+    expect(getJob(db, job.key)).toMatchObject({ state: "done", prBaseBranch: "main" });
+  });
+
+  it("needs the transcript again to hand on a continued turn that hasn't finished", async () => {
+    const job = addStarted(
+      { ...claude, state: "needs_input", prUrl: PR_URL },
+      { kind: "followup", trigger: null, gate: "closed" },
+    );
+    const { ctx, closed } = makeSwitching({ findTranscript: async () => undefined });
+
+    await expect(handoffJob(ctx, job, { agent: "codex" })).rejects.toThrow(/transcript/);
+    expect(closed).toEqual([]);
+  });
+
+  it("keeps the first agent's transcript when the next agent never ran", async () => {
+    const takeover = { transcript: "/transcripts/claude-1.jsonl", reason: "usage limit" };
+    const job = addStarted(
+      { agent: "codex", state: "failed", agentSessionId: "codex-1", takeover },
+      { endedAt: new Date() },
+    );
+
+    await handoffJob(makeSwitching().ctx, job, { agent: "pi" });
+    expect(getJob(db, job.key)).toMatchObject({ agent: "pi", agentSessionId: null, takeover });
+  });
+
+  it("starts a closed needs_input takeover over instead of reopening it", async () => {
+    const takeover = { transcript: null, reason: null };
+    const job = addStarted({ ...claude, state: "needs_input", takeover });
+    // Reopening would bring back a session that never got the prompt.
+    const { ctx } = makeSwitching({ show: async () => "gone" });
+
+    expect(await requeueJob(ctx, job, CONFIG)).toEqual({ state: "queued" });
+    expect(getJob(db, job.key)).toMatchObject({ ...claude, takeover });
+  });
+
+  it("keeps the conversation when only the model changes", async () => {
+    const job = addStarted(
+      { ...claude, state: "failed", agentSessionId: "claude-1" },
+      { endedAt: new Date() },
+    );
+    const { ctx, closed } = makeSwitching();
+
+    await handoffJob(ctx, job, { agent: "claude", model: "sonnet" });
+    expect(closed).toEqual(["block-1"]);
+    expect(getJob(db, job.key)).toMatchObject({
+      ...claude,
+      model: "sonnet",
+      threadId: "block-1",
+      agentSessionId: "claude-1",
+      takeover: null,
+    });
+  });
+
+  it("changes nothing when the switch isn't possible", async () => {
+    const { ctx, closed } = makeSwitching();
+    const unready = makeSwitching({
+      ready: async () => ({ ok: false, reason: "codex is too old" }),
+    });
+    const untraced = makeSwitching({
+      findTranscript: async () => {
+        throw new Error("unreadable");
+      },
+    });
+    const failed = addStarted({ ...claude, state: "failed" }, { endedAt: new Date() });
+    const finished = addStarted(
+      { ...claude, id: "job-2", state: "needs_input", prUrl: PR_URL, blockedReason: "stuck" },
+      { endedAt: new Date() },
+    );
+    const done = addStarted({ ...claude, id: "job-3", state: "done", prUrl: PR_URL });
+    const old = addStarted({ id: "job-4", state: "failed", runner: "t3" }, { endedAt: new Date() });
+
+    await expect(handoffJob(ctx, failed, { agent: "claude" })).rejects.toThrow(/already uses/);
+    await expect(handoffJob(unready.ctx, failed, { agent: "codex" })).rejects.toThrow(/too old/);
+    await expect(handoffJob(untraced.ctx, finished, { agent: "codex" })).rejects.toThrow(
+      /transcript .* can't be found/,
+    );
+    await expect(handoffJob(ctx, done, { agent: "codex" })).rejects.toThrow(/job-3 is done/);
+    await expect(handoffJob(ctx, old, { agent: "codex" })).rejects.toThrow(/T3 Code/);
+
+    expect([...closed, ...unready.closed, ...untraced.closed]).toEqual([]);
+
+    for (const job of [failed, finished, done, old]) {
+      expect(getJob(db, job.key)).toEqual(job);
+    }
+  });
+
+  it("refuses to close the old session if the job resumed during preflight or is busy", async () => {
+    const resumed = addStarted(
+      { ...claude, id: "job-resumed", state: "needs_input" },
+      { ...claude, endedAt: new Date() },
+    );
+    const switching = makeSwitching({
+      ready: async () => {
+        updateJob(db, resumed.key, { state: "running" });
+
+        return { ok: true };
+      },
+    });
+
+    await expect(handoffJob(switching.ctx, resumed, { agent: "codex" })).rejects.toThrow(
+      /changed while it was being handed off/,
+    );
+    expect(switching.closed).toEqual([]);
+    expect(getJob(db, resumed.key)?.state).toBe("running");
+
+    const busyJob = addStarted(
+      { ...claude, id: "job-busy", state: "needs_input" },
+      { ...claude, endedAt: new Date() },
+    );
+    const busyRunner = makeSwitching({
+      show: async () => ({
+        threadId: "block-1",
+        status: "running",
+        statusUpdatedAt: new Date(),
+        pendingRequestCount: 0,
+        pendingBackgroundTasks: 0,
+        error: null,
+      }),
+    });
+
+    await expect(handoffJob(busyRunner.ctx, busyJob, { agent: "codex" })).rejects.toThrow(
+      /running again/,
+    );
+    expect(busyRunner.closed).toEqual([]);
+    expect(getJob(db, busyJob.key)?.state).toBe("needs_input");
+  });
+});
+
 describe("session labels", () => {
   it("saves sessionLabel when a session is replaced on send, and updates it on PR rename", async () => {
     const job = addStarted({
@@ -751,7 +1055,7 @@ describe("session labels", () => {
       events: createEventBus(),
     });
 
-    mill.reconcile();
+    await mill.reconcile();
     await mill.close();
 
     expect(described).toEqual(["block-live"]);
@@ -797,7 +1101,7 @@ describe("launches cut short by a crash", () => {
       events: createEventBus(),
     });
 
-    mill.reconcile();
+    await mill.reconcile();
     await mill.close();
   }
 
@@ -886,7 +1190,7 @@ it("sends reconcile failures to the injected notifier, not the desktop", async (
     notifier: (payload) => sent.push(payload),
   });
 
-  mill.reconcile();
+  await mill.reconcile();
   await mill.close();
 
   expect(sent).toMatchObject([{ event: "failed", job: "job-1" }]);

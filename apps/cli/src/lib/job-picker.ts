@@ -1,20 +1,23 @@
 import { basename } from "node:path";
 import * as p from "@clack/prompts";
-import type { JobSummary } from "@openmill/core";
+import type { JobQuery, JobSummary } from "@openmill/core";
 import type { Client } from "@openmill/server/client";
 import pc from "picocolors";
 import { connect } from "./connect.ts";
 import { isCancellableJob, isRequeueableJob, listQuery, type ListOptions } from "./jobs.ts";
 import { age, answer, isInteractive, state } from "./ui.ts";
 
-type PickCommand = "show" | "cancel" | "requeue";
+type PickCommand = "show" | "cancel" | "requeue" | "hand off";
 
-type JobRef = JobSummary | { id: string; repo: string; state?: undefined };
+type JobRef =
+  | (JobSummary & { selector: JobQuery })
+  | { id: string; selector: JobQuery; state?: undefined };
 
 const EMPTY_MESSAGES: Record<PickCommand, string> = {
   show: "no jobs to show",
   cancel: "no jobs can be cancelled",
   requeue: "no jobs can be requeued",
+  "hand off": "no jobs can be handed off",
 };
 
 async function listJobs(client: Client, options: ListOptions): Promise<JobSummary[]> {
@@ -30,6 +33,7 @@ async function candidates(client: Client, command: PickCommand): Promise<JobSumm
     case "cancel":
       return (await listJobs(client, {})).filter(isCancellableJob);
     case "requeue":
+    case "hand off":
       return (await listJobs(client, {})).filter(isRequeueableJob);
   }
 }
@@ -54,7 +58,7 @@ async function pickJob(client: Client, command: PickCommand): Promise<JobSummary
     return undefined;
   }
 
-  const multiRepo = new Set(jobs.map((job) => job.repo)).size > 1;
+  const multiRepo = new Set(jobs.map((job) => job.repoId)).size > 1;
 
   return answer(
     await p.select({
@@ -78,7 +82,11 @@ export async function resolveJob(
   }
 
   const client = await connect();
-  const job = id === undefined ? await pickJob(client, command) : { id, repo: process.cwd() };
+  const picked = id === undefined ? await pickJob(client, command) : undefined;
+  const job: JobRef | undefined =
+    id === undefined
+      ? picked && { ...picked, selector: { repoId: picked.repoId } }
+      : { id, selector: { repo: process.cwd() } };
 
   return job && { client, job };
 }

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { CONFIG_JSON_SCHEMA } from "./config-schema.ts";
 import {
-  CONFIG_JSON_SCHEMA,
   CONFIG_KEYS,
   DEFAULT_CONFIG,
+  LOCAL_SERVER,
   REPO_CONFIG_KEYS,
   parseConfigValue,
   parseRepoConfigValue,
@@ -10,6 +11,7 @@ import {
   resolvePrompt,
   resolveRepoConfig,
   unknownConfigKey,
+  validateServerName,
 } from "./config.ts";
 import { DEFAULT_FEATURE_PROMPT, PROMPT_KINDS } from "./prompts.ts";
 
@@ -246,13 +248,77 @@ describe("config", () => {
     expect(unknownConfigKey("rex_worktree_setup")).toMatch(/--repo/);
   });
 
+  it("validates server profile names", () => {
+    expect(validateServerName("prod")).toEqual({ ok: true, value: "prod" });
+    expect(validateServerName("mac-studio_01")).toEqual({ ok: true, value: "mac-studio_01" });
+    expect(validateServerName(" 0_dev ")).toEqual({ ok: true, value: "0_dev" });
+
+    for (const invalid of [
+      "",
+      "   ",
+      LOCAL_SERVER,
+      "Prod",
+      "my server",
+      "a.b",
+      "-flag",
+      "_dev",
+      "__proto__",
+      "a/b",
+    ]) {
+      expect(validateServerName(invalid).ok).toBe(false);
+    }
+
+    const withProto = resolveConfig(JSON.parse('{"servers":{"__proto__":{"ssh":"a@b"}}}'));
+
+    expect(withProto.servers).toEqual({});
+    expect(Object.getPrototypeOf(withProto.servers)).toBe(Object.prototype);
+  });
+
+  it("parses workerName, activeServer, and servers and drops invalid entries", () => {
+    const config = resolveConfig({
+      workerName: " mac-studio ",
+      activeServer: "prod",
+      servers: {
+        prod: { ssh: " dev@prod.example.com " },
+        local: { ssh: "ignored@host" },
+        BadName: { ssh: "ignored@host" },
+        blank: { ssh: "   " },
+        broken: "nope",
+      },
+    });
+
+    expect(config.workerName).toBe("mac-studio");
+    expect(config.activeServer).toBe("prod");
+    expect(config.servers).toEqual({ prod: { ssh: "dev@prod.example.com" } });
+
+    expect(resolveConfig({ workerName: "   ", activeServer: "missing" })).toMatchObject({
+      activeServer: LOCAL_SERVER,
+      servers: {},
+    });
+    expect(resolveConfig({ workerName: 123 })).not.toHaveProperty("workerName");
+    expect(parseConfigValue("workerName", " laptop ")).toEqual({ ok: true, value: "laptop" });
+    expect(parseConfigValue("workerName", " ").ok).toBe(false);
+    expect(parseConfigValue("workerName", null).ok).toBe(false);
+    expect(unknownConfigKey("activeServer")).toMatch(/openmill server/);
+    expect(unknownConfigKey("servers")).toMatch(/openmill server/);
+  });
+
   it("documents every key in the JSON schema", () => {
     const { properties } = CONFIG_JSON_SCHEMA;
     const repoProperties = properties.repos.additionalProperties.properties;
 
     expect(CONFIG_JSON_SCHEMA.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
     expect(Object.keys(properties)).toEqual(
-      expect.arrayContaining([...CONFIG_KEYS, "setupComplete", "runner", "prompts", "repos"]),
+      expect.arrayContaining([
+        ...CONFIG_KEYS,
+        "setupComplete",
+        "workerName",
+        "activeServer",
+        "servers",
+        "runner",
+        "prompts",
+        "repos",
+      ]),
     );
     expect(Object.keys(repoProperties)).toEqual(
       expect.arrayContaining([...REPO_CONFIG_KEYS, "prompts"]),

@@ -20,6 +20,7 @@ import {
 import { insertJob, listJobs, setDependencies, type Job } from "@openmill/db";
 import type { ViewedPr } from "../github/client.ts";
 import { ApiError } from "../http/validate.ts";
+import { resolveWorkerName } from "../sys/config-store.ts";
 import { errorDetail } from "../sys/exec.ts";
 import {
   branchExists,
@@ -28,6 +29,7 @@ import {
   gitRoot,
   remoteBranchExists,
   remoteOriginUrl,
+  resolveRepoId,
   withRepoLock,
 } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
@@ -43,6 +45,7 @@ export async function adoptJob(
   const { db, paths } = ctx;
   const requestedId = validateOptionalId(request.id);
   const repoPath = await resolveMainRepo(request.repo);
+  const repoId = await resolveRepoId(repoPath);
   const repoConfig = resolveRepoConfig(config, repoPath);
   const settings = resolveRunnerSettings(ctx.runners, repoConfig, [request]);
 
@@ -56,47 +59,62 @@ export async function adoptJob(
   const target = await resolveTarget(request.repo, request.target);
   const resolved = await resolveBranchOrPr(ctx, repoPath, target);
   const { branch, pr, defaultBranch } = resolved;
-  const existing = listJobs(db).filter((job) => job.repoPath === repoPath);
+  const workerName = resolveWorkerName(config);
+  const created = db.transaction((tx) => {
+    const allJobs = listJobs(tx);
+    const existing = allJobs.filter((job) => job.repoId === repoId);
+    const sameCheckout = allJobs.filter(
+      (job) => job.repoId === repoId || job.repoPath === repoPath,
+    );
 
-  assertNotAlreadyTracked(existing, branch, pr);
+    assertNotAlreadyTracked(sameCheckout, branch, pr);
 
-  const byId = new Map(existing.map((job) => [job.id, job]));
-  const id = resolveAdoptedId(requestedId, branch, pr, byId);
-  const dependsOn = resolveDependencies(request.dependsOn, existing, pr);
-  const graph = repoGraph(ctx.db, repoPath);
+    const byId = new Map(existing.map((job) => [job.id, job]));
+    const id = resolveAdoptedId(requestedId, branch, pr, sameCheckout);
+    const candidateWorktree = worktreePath(paths, repoPath, id);
+    const worktreeOwner = allJobs.find((job) => job.worktreePath === candidateWorktree);
 
-  graph.set(id, dependsOn);
-
-  const check = checkGraph(graph, graph.keys());
-
-  if (!check.ok) {
-    throw new ApiError(400, check.error);
-  }
-
-  const dependsOnKeys = dependsOn.map((depId) => {
-    const depKey = byId.get(depId)?.key;
-
-    if (depKey === undefined) {
-      throw new ApiError(400, `${id} depends on unknown job ${depId}`);
+    if (worktreeOwner) {
+      throw new ApiError(
+        409,
+        `worktree ${candidateWorktree} is already used by job ${worktreeOwner.id} (${worktreeOwner.state})`,
+      );
     }
 
-    return depKey;
-  });
-  const parent = liveStackParent(graph, id, (depId) => byId.get(depId));
-  const { baseBranch, prBaseBranch } = resolveBases({
-    config,
-    repoPath,
-    pr,
-    parent,
-    requestedBase: request.base,
-    defaultBranch,
-  });
-  const state: JobState = pr ? "done" : "needs_input";
-  const blockedReason = pr ? null : `waiting for an open PR on ${branch}`;
+    const dependsOn = resolveDependencies(request.dependsOn, existing, pr);
+    const graph = repoGraph(tx, repoId);
 
-  db.transaction((tx) => {
+    graph.set(id, dependsOn);
+
+    const check = checkGraph(graph, graph.keys());
+
+    if (!check.ok) {
+      throw new ApiError(400, check.error);
+    }
+
+    const dependsOnKeys = dependsOn.map((depId) => {
+      const depKey = byId.get(depId)?.key;
+
+      if (depKey === undefined) {
+        throw new ApiError(400, `${id} depends on unknown job ${depId}`);
+      }
+
+      return depKey;
+    });
+    const parent = liveStackParent(graph, id, (depId) => byId.get(depId));
+    const { baseBranch, prBaseBranch } = resolveBases({
+      config,
+      repoPath,
+      pr,
+      parent,
+      requestedBase: request.base,
+      defaultBranch,
+    });
+    const state: JobState = pr ? "done" : "needs_input";
+    const blockedReason = pr ? null : `waiting for an open PR on ${branch}`;
     const row = insertJob(tx, {
       id,
+      repoId,
       repoPath,
       targetKind: pr ? "pr" : "branch",
       targetRef: pr ? pr.url : branch,
@@ -105,7 +123,9 @@ export async function adoptJob(
       prBaseBranch,
       requestedBase: request.base ?? null,
       branchName: branch,
-      worktreePath: worktreePath(paths, repoPath, id),
+      worktreePath: candidateWorktree,
+      workerId: ctx.workerId,
+      workerName,
       ...settings.value,
       rexSessionId,
       state,
@@ -115,19 +135,21 @@ export async function adoptJob(
     });
 
     setDependencies(tx, row.key, dependsOnKeys);
+
+    return { id, state, prBaseBranch, dependsOn };
   });
 
   ctx.onSchedule();
 
   return {
-    id,
-    state,
+    id: created.id,
+    state: created.state,
     runner: settings.value.runner,
     agent: settings.value.agent,
     branch,
-    prBaseBranch,
+    prBaseBranch: created.prBaseBranch,
     prUrl: pr?.url ?? null,
-    dependsOn,
+    dependsOn: created.dependsOn,
   };
 }
 
@@ -287,10 +309,10 @@ function resolveAdoptedId(
   requestedId: string | undefined,
   branch: string,
   pr: ViewedPr | undefined,
-  byId: ReadonlyMap<string, Job>,
+  sameCheckout: readonly Job[],
 ): string {
   if (requestedId !== undefined) {
-    const clash = byId.get(requestedId);
+    const clash = sameCheckout.find((job) => job.id === requestedId);
 
     if (clash) {
       throw new ApiError(409, `job ${requestedId} already exists (${clash.state})`);
@@ -299,7 +321,7 @@ function resolveAdoptedId(
     return requestedId;
   }
 
-  const taken = new Set(byId.keys());
+  const taken = new Set(sameCheckout.map((job) => job.id));
   const base = deriveBranchId(branch, pr?.number);
 
   if (base !== undefined) {

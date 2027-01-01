@@ -20,6 +20,8 @@ export type TargetKindRecord =
 // Jobs written by older versions can hold "t3", which no longer has a runner.
 export type RunnerRecord = "t3" | "rex";
 
+export type PendingActionRecord = "cancel" | "prune";
+
 // Databases written by older versions can also hold "open", which counts as no gate.
 export type GateRecord = "closed";
 
@@ -56,9 +58,17 @@ export interface RunResultRecord {
   reason?: string;
 }
 
+export interface TakeoverRecord {
+  // Where the agent that did the work left its conversation, or null if openmill couldn't find it.
+  transcript: string | null;
+  // Why the job stopped, such as a usage limit or the question the agent asked.
+  reason: string | null;
+}
+
 export interface Job {
   key: number;
   id: string;
+  repoId: string;
   repoPath: string;
   targetKind: TargetKindRecord;
   targetRef: string | null;
@@ -88,15 +98,21 @@ export interface Job {
   threadLink: string | null;
   agentSessionId: string | null;
   rexSessionId: string | null;
+  // Set when the job switches agents, until the new agent starts a turn. An agent can exit as soon
+  // as its tab opens, and the next launch must still know the worktree holds another agent's work.
+  takeover: TakeoverRecord | null;
   nextRun: NextRunRecord | null;
   restack: RestackRecord | null;
+  workerId: string | null;
+  workerName: string | null;
+  pendingAction: PendingActionRecord | null;
   createdAt: Date;
   updatedAt: Date;
 }
 
-// The runner is required because the column still defaults to "t3".
+// repoId and runner are required because their columns still carry migration defaults.
 export type NewJob = Partial<Job> &
-  Pick<Job, "id" | "repoPath" | "targetKind" | "branchName" | "worktreePath" | "runner">;
+  Pick<Job, "id" | "repoId" | "repoPath" | "targetKind" | "branchName" | "worktreePath" | "runner">;
 
 export interface Run {
   id: number;

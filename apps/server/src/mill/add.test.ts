@@ -2,7 +2,13 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_CONFIG, type AddRequest, type AgentName, type Config } from "@openmill/core";
+import {
+  DEFAULT_CONFIG,
+  worktreePath,
+  type AddRequest,
+  type AgentName,
+  type Config,
+} from "@openmill/core";
 import {
   insertJob,
   insertRun,
@@ -16,6 +22,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ApiError } from "../http/validate.ts";
 import { addBatch, addJob } from "./add.ts";
+import { suggestJobId } from "./job-id.ts";
 import { makeMillDeps, makeRunner } from "./test-helpers.ts";
 
 const CONFIG: Config = { ...DEFAULT_CONFIG, agent: "claude" };
@@ -284,6 +291,7 @@ describe("addBatch", () => {
     const ctx = makeMillDeps({ db });
     const running = insertJob(db, {
       id: "running-1",
+      repoId: repo,
       repoPath: repo,
       targetKind: "prompt",
       targetRef: "already running",
@@ -302,6 +310,7 @@ describe("addBatch", () => {
     // Job 0 wants force re-queue of running-1, but Job 1 fails conflict check -> running-1's run stays open.
     const started2 = insertJob(db, {
       id: "running-2",
+      repoId: repo,
       repoPath: repo,
       targetKind: "prompt",
       targetRef: "also running",
@@ -562,6 +571,7 @@ describe("addBatch", () => {
 
     insertJob(db, {
       id: "job",
+      repoId: repo,
       repoPath: repo,
       targetKind: "prompt",
       targetRef: "Do the work",
@@ -642,5 +652,144 @@ describe("addBatch", () => {
     await add({ runner: "rex", agent: "claude", model: "opus", effort: "high" });
     await add({ agent: "codex" });
     expect(stored()).toMatchObject({ runner: "rex", agent: "codex", model: null, effort: null });
+  });
+
+  it("stamps canonical repoId and worker identity on inserted jobs", async () => {
+    const repo = createRepo();
+
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/Acme/App.git"], {
+      cwd: repo,
+    });
+
+    const ctx = makeMillDeps({ db, workerId: "worker-uuid-1" });
+
+    await addJob(ctx, promptReq(repo, { id: "auth" }), { ...CONFIG, workerName: "studio" });
+
+    expect(listJobs(db)[0]).toMatchObject({
+      id: "auth",
+      repoId: "github.com/acme/app",
+      repoPath: repo,
+      workerId: "worker-uuid-1",
+      workerName: "studio",
+    });
+  });
+
+  it("retains the stored repoPath and worktreePath when force-requeuing from another clone", async () => {
+    const cloneA = createRepo();
+    const cloneB = createRepo();
+
+    for (const repo of [cloneA, cloneB]) {
+      execFileSync("git", ["remote", "add", "origin", "https://github.com/Acme/App.git"], {
+        cwd: repo,
+      });
+    }
+
+    const ctx = makeMillDeps({ db });
+
+    await addJob(ctx, promptReq(cloneA, { id: "auth" }), CONFIG);
+
+    const before = listJobs(db)[0]!;
+
+    updateJob(db, before.key, { state: "failed" });
+    await addJob(ctx, promptReq(cloneB, { id: "auth", force: true }), CONFIG);
+
+    expect(listJobs(db)[0]).toMatchObject({
+      repoId: "github.com/acme/app",
+      repoPath: cloneA,
+      worktreePath: before.worktreePath,
+      state: "queued",
+    });
+  });
+
+  it("avoids worktree and ID collisions with un-upgraded legacy rows on the same checkout", async () => {
+    const repo = createRepo();
+
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/Acme/App.git"], {
+      cwd: repo,
+    });
+
+    const ctx = makeMillDeps({ db });
+    const legacyWorktree = worktreePath(ctx.paths, repo, "auth");
+
+    insertJob(db, {
+      id: "auth",
+      repoId: repo,
+      repoPath: repo,
+      targetKind: "prompt",
+      targetRef: "legacy auth",
+      branchName: "openmill/auth",
+      worktreePath: legacyWorktree,
+      runner: "rex",
+      state: "running",
+    });
+
+    expect(await suggestJobId(db, repo, { kind: "prompt", text: "auth" })).toBe("auth-2");
+
+    const derived = await addJob(
+      ctx,
+      promptReq(repo, {
+        id: undefined,
+        idSource: "derived",
+        target: { kind: "prompt", text: "auth" },
+      }),
+      CONFIG,
+    );
+
+    expect(derived.id).toBe("auth-2");
+
+    await expect(addJob(ctx, promptReq(repo, { id: "auth" }), CONFIG)).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(
+      addJob(ctx, promptReq(repo, { id: "auth", force: true }), CONFIG),
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("refuses to requeue or depend on another clone's canonical row when this clone has a competing legacy row", async () => {
+    const cloneA = createRepo();
+    const cloneB = createRepo();
+
+    for (const repo of [cloneA, cloneB]) {
+      execFileSync("git", ["remote", "add", "origin", "https://github.com/Acme/App.git"], {
+        cwd: repo,
+      });
+    }
+
+    const ctx = makeMillDeps({ db });
+    const legacyA = insertJob(db, {
+      id: "parent",
+      repoId: cloneA,
+      repoPath: cloneA,
+      targetKind: "prompt",
+      targetRef: "legacy on A",
+      branchName: "openmill/parent",
+      worktreePath: worktreePath(ctx.paths, cloneA, "parent"),
+      runner: "rex",
+      state: "closed",
+    });
+    const canonicalB = insertJob(db, {
+      id: "parent",
+      repoId: "github.com/acme/app",
+      repoPath: cloneB,
+      targetKind: "prompt",
+      targetRef: "active on B",
+      branchName: "openmill/parent",
+      worktreePath: worktreePath(ctx.paths, cloneB, "parent"),
+      runner: "rex",
+      state: "done",
+    });
+
+    await expect(
+      addJob(ctx, promptReq(cloneA, { id: "parent", force: true }), CONFIG),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      addJob(ctx, promptReq(cloneA, { id: "child", dependsOn: ["parent"] }), CONFIG),
+    ).rejects.toMatchObject({ status: 409 });
+
+    expect(listJobs(db).find((job) => job.key === canonicalB.key)).toMatchObject({
+      targetRef: "active on B",
+      state: "done",
+    });
+    expect(listJobs(db).find((job) => job.key === legacyA.key)?.state).toBe("closed");
   });
 });

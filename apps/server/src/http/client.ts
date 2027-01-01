@@ -4,12 +4,13 @@ import type {
   AddBatchRequest,
   AddRequest,
   AdoptRequest,
+  HandoffRequest,
   JobListQuery,
+  JobQuery,
+  JobSelector,
   JobsEvent,
   NeedsInputRequest,
-  PromptKind,
   PruneRequest,
-  RunnerSetRequest,
 } from "@openmill/core";
 import type { AppType } from "./app.ts";
 import { createSseParser } from "./sse.ts";
@@ -132,8 +133,10 @@ function streamEvents(
   });
 }
 
-function jobRequest(id: string, repo?: string) {
-  return { param: { id }, query: { repo } };
+function jobRequest(id: string, selector?: JobSelector) {
+  const query: JobQuery = typeof selector === "string" ? { repo: selector } : (selector ?? {});
+
+  return { param: { id }, query };
 }
 
 export function createClient(socketPath: string) {
@@ -150,30 +153,15 @@ export function createClient(socketPath: string) {
       suggestId: (json: Pick<AddRequest, "repo" | "target">) =>
         unwrap(api.jobs["suggest-id"].$post({ json })),
       needsInput: (json: NeedsInputRequest) => unwrap(api.jobs["needs-input"].$post({ json })),
-      get: (id: string, repo?: string) => unwrap(api.jobs[":id"].$get(jobRequest(id, repo))),
-      cancel: (id: string, repo?: string) =>
-        unwrap(api.jobs[":id"].cancel.$post(jobRequest(id, repo))),
-      requeue: (id: string, repo?: string) =>
-        unwrap(api.jobs[":id"].requeue.$post(jobRequest(id, repo))),
+      get: (id: string, selector?: JobSelector) =>
+        unwrap(api.jobs[":id"].$get(jobRequest(id, selector))),
+      cancel: (id: string, selector?: JobSelector) =>
+        unwrap(api.jobs[":id"].cancel.$post(jobRequest(id, selector))),
+      requeue: (id: string, selector?: JobSelector) =>
+        unwrap(api.jobs[":id"].requeue.$post(jobRequest(id, selector))),
+      handoff: (id: string, selector: JobSelector | undefined, json: HandoffRequest) =>
+        unwrap(api.jobs[":id"].handoff.$post({ ...jobRequest(id, selector), json })),
       prune: (json: PruneRequest) => unwrap(api.jobs.prune.$post({ json })),
-    },
-    config: {
-      get: (repo?: string) => unwrap(api.config.$get({ query: { repo } })),
-      set: (key: string, value: string | null, repo?: string) =>
-        unwrap(api.config[":key"].$put({ param: { key }, query: { repo }, json: { value } })),
-      unset: (key: string, repo?: string) =>
-        unwrap(api.config[":key"].$delete({ param: { key }, query: { repo } })),
-    },
-    runner: {
-      set: (json: RunnerSetRequest) => unwrap(api.runner.$put({ json })),
-    },
-    prompts: {
-      get: (kind: PromptKind, repo?: string) =>
-        unwrap(api.prompts[":kind"].$get({ param: { kind }, query: { repo } })),
-      set: (kind: PromptKind, value: string, repo?: string) =>
-        unwrap(api.prompts[":kind"].$put({ param: { kind }, query: { repo }, json: { value } })),
-      unset: (kind: PromptKind, repo?: string) =>
-        unwrap(api.prompts[":kind"].$delete({ param: { kind }, query: { repo } })),
     },
     events: {
       stream: (query: JobListQuery, options: StreamOptions) =>

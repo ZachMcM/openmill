@@ -274,7 +274,7 @@ describe("adoptJob", () => {
     });
 
     const jobs = listJobs(db);
-    const graph = graphFor(jobs, new Map(jobs.map((job) => [job.key, job])), listDependencies(db));
+    const graph = graphFor(jobs, listDependencies(db));
     const states = new Map(
       jobs.map((job) => [
         job.id,
@@ -322,6 +322,7 @@ describe("adoptJob", () => {
 
     insertJob(db, {
       id: "parent",
+      repoId: repo,
       repoPath: repo,
       targetKind: "prompt",
       targetRef: "parent",
@@ -549,5 +550,46 @@ describe("adoptJob", () => {
     await applySession(ctx, job.key, makeSession({ status: "running" }));
     await applySession(ctx, job.key, makeSession({ status: "error", error: "boom" }));
     expect(getJob(db, job.key)?.state).toBe("failed");
+  });
+
+  it("prevents collisions with un-upgraded legacy rows on the same checkout", async () => {
+    const { repo } = createRepo("https://github.com/org/repo.git");
+    const prs: Record<string, ViewedPr> = {
+      "42": makePr({
+        number: 42,
+        url: "https://github.com/org/repo/pull/42",
+        headRefName: "feat/auth",
+      }),
+      "43": makePr({
+        number: 43,
+        url: "https://github.com/org/repo/pull/43",
+        headRefName: "auth",
+      }),
+    };
+    const ctx = makeDeps({ viewPr: async (_repo, ref) => prs[ref]! });
+
+    insertJob(db, {
+      id: "auth",
+      repoId: repo,
+      repoPath: repo,
+      targetKind: "prompt",
+      targetRef: "legacy auth",
+      branchName: "feat/auth",
+      worktreePath: worktreePath(ctx.paths, repo, "auth"),
+      runner: "rex",
+      state: "running",
+    });
+
+    await expect(
+      adoptJob(ctx, { repo, target: "#42", dependsOn: [] }, CONFIG),
+    ).rejects.toMatchObject({ status: 409 });
+
+    await expect(
+      adoptJob(ctx, { repo, target: "#43", id: "auth", dependsOn: [] }, CONFIG),
+    ).rejects.toMatchObject({ status: 409 });
+
+    const adopted = await adoptJob(ctx, { repo, target: "#43", dependsOn: [] }, CONFIG);
+
+    expect(adopted.id).toBe("auth-2");
   });
 });

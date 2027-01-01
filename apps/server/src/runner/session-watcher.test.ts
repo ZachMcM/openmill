@@ -7,6 +7,7 @@ import type { Runner, SessionLookup, SessionState, WatchListener } from "./types
 function addJob(db: Db, overrides: Partial<NewJob> = {}): void {
   insertJob(db, {
     id: "job-1",
+    repoId: "/repo",
     repoPath: "/repo",
     targetKind: "prompt",
     targetRef: "fix the bug",

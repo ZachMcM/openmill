@@ -76,6 +76,7 @@ beforeEach(() => {
   ctx = makeMillDeps({ db, log, runners: { rex: { ...rex, ready: async () => ({ ok: true }) } } });
   job = insertJob(db, {
     id: "job-1",
+    repoId: repo,
     repoPath: repo,
     targetKind: "prompt",
     targetRef: "fix the bug",

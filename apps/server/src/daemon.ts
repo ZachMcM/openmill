@@ -5,7 +5,7 @@ import { createAdaptorServer } from "@hono/node-server";
 import { resolvePaths } from "@openmill/core";
 import { openDb } from "@openmill/db";
 import { createApp } from "./http/app.ts";
-import { createConfigStore, type ConfigStore } from "./sys/config-store.ts";
+import { createConfigStore, readOrCreateWorkerId, type ConfigStore } from "./sys/config-store.ts";
 import { createEventBus } from "./sys/events.ts";
 import { ghCli } from "./github/client.ts";
 import { Mill } from "./mill/index.ts";
@@ -29,42 +29,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   acquireLock(paths.pid);
 
   const events = createEventBus(options.log);
-  let db: ReturnType<typeof openDb>;
-  let config: ConfigStore;
-  let runners: Runners;
-  let mill: Mill;
+  let db: ReturnType<typeof openDb> | undefined;
+  let mill: Mill | undefined;
+  let server: Server | undefined;
   const shutdown = new AbortController();
-
-  try {
-    db = openDb(paths.db);
-    config = await createConfigStore(paths.config, { onChange: () => mill.schedule() });
-    runners = {
-      rex: createRexRunner(paths.rexSession, options.log, shutdown.signal),
-    };
-    mill = new Mill({
-      db,
-      paths,
-      config,
-      runners,
-      github: ghCli,
-      events,
-      log: options.log,
-      debug: process.env.OPENMILL_DEBUG ? options.log : undefined,
-    });
-  } catch (error) {
-    rmSync(paths.pid, { force: true });
-    throw error;
-  }
-
   let closing: Promise<void> | undefined;
   const closed = Promise.withResolvers<void>();
 
   function close(): Promise<void> {
     closing ??= (async () => {
       shutdown.abort();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-      await mill.close();
-      db.$client.close();
+
+      if (server?.listening) {
+        await new Promise<void>((resolve) => server?.close(() => resolve()));
+      }
+
+      await mill?.close();
+      db?.$client.close();
       rmSync(paths.pid, { force: true });
       closed.resolve();
     })();
@@ -72,19 +53,52 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return closing;
   }
 
-  const server = createAdaptorServer({
-    fetch: createApp(mill, {
-      config,
-      runners,
-      events,
-      version: options.version,
-      shutdown: shutdown.signal,
-      onShutdown: () => void close(),
-    }).fetch,
-  }) as Server;
+  try {
+    db = openDb(paths.db);
 
-  await listen(server, paths.socket);
-  mill.reconcile();
+    let started = false;
+    const config: ConfigStore = await createConfigStore(paths.config, {
+      onChange: () => {
+        if (started) {
+          mill?.schedule();
+        }
+      },
+      signal: shutdown.signal,
+      log: options.log,
+    });
+    const workerId = await readOrCreateWorkerId(paths.workerId);
+    const runners: Runners = {
+      rex: createRexRunner(paths.rexSession, options.log, shutdown.signal),
+    };
+
+    mill = new Mill({
+      db,
+      paths,
+      config,
+      workerId,
+      runners,
+      github: ghCli,
+      events,
+      log: options.log,
+      debug: process.env.OPENMILL_DEBUG ? options.log : undefined,
+    });
+    server = createAdaptorServer({
+      fetch: createApp(mill, {
+        events,
+        version: options.version,
+        shutdown: shutdown.signal,
+        onShutdown: () => void close(),
+      }).fetch,
+    }) as Server;
+
+    await mill.prepare();
+    await listen(server, paths.socket);
+    started = true;
+    mill.start();
+  } catch (error) {
+    await close();
+    throw error;
+  }
 
   return { closed: closed.promise, close };
 }

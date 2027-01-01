@@ -78,8 +78,12 @@ export function isUnstarted(job: {
   state: string;
   threadId: string | null;
   prUrl: string | null;
+  takeover?: object | null;
 }): boolean {
   return (
-    UPDATABLE_STATES.includes(job.state as JobState) && job.threadId === null && job.prUrl === null
+    UPDATABLE_STATES.includes(job.state as JobState) &&
+    job.threadId === null &&
+    job.prUrl === null &&
+    !job.takeover
   );
 }

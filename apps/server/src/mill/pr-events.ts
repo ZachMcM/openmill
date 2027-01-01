@@ -103,9 +103,7 @@ const RESTACK_RUN_STATES: readonly JobState[] = [
 function parentRestacking(ctx: MillDeps, job: Job): boolean {
   const parent = listJobs(ctx.db).find(
     (other) =>
-      other.repoPath === job.repoPath &&
-      other.key !== job.key &&
-      other.branchName === job.prBaseBranch,
+      other.repoId === job.repoId && other.key !== job.key && other.branchName === job.prBaseBranch,
   );
 
   return (

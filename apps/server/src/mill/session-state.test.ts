@@ -70,6 +70,7 @@ function makeSession(overrides: Partial<SessionState> = {}): SessionState {
 function addFailedJob(run: Partial<NewRun> = {}) {
   const job = insertJob(db, {
     id: "job-1",
+    repoId: "/repo",
     repoPath: "/repo",
     targetKind: "prompt",
     targetRef: "fix the bug",
@@ -100,6 +101,7 @@ describe("failed session recovery", () => {
     const withThread = addFailedJob();
     const withoutThread = insertJob(db, {
       id: "job-2",
+      repoId: "/repo",
       repoPath: "/repo",
       targetKind: "prompt",
       targetRef: "fix",
@@ -229,6 +231,7 @@ describe("failed session recovery", () => {
 function addSessionJob(state: "running" | "needs_input") {
   const job = insertJob(db, {
     id: "job-1",
+    repoId: "/repo",
     repoPath: "/repo",
     targetKind: "prompt",
     targetRef: "fix the bug",
@@ -374,6 +377,7 @@ function createRepoWithUnpushedCommit(): { worktreePath: string; startSha: strin
 function addAwaitingPushJob(worktreePath: string, startSha: string) {
   const job = insertJob(db, {
     id: "job-1",
+    repoId: "/repo",
     repoPath: "/repo",
     targetKind: "prompt",
     targetRef: "fix the bug",
@@ -410,6 +414,7 @@ describe("a turn the user starts on a done job", () => {
   function addDoneJob(worktreePath: string, run?: Partial<NewRun>) {
     const job = insertJob(db, {
       id: "job-1",
+      repoId: "/repo",
       repoPath: "/repo",
       targetKind: "prompt",
       targetRef: "fix the bug",

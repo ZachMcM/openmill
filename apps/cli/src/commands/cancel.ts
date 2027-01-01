@@ -33,7 +33,7 @@ export function cancelCommand(): Command {
         }
       }
 
-      const result = await client.jobs.cancel(job.id, job.repo);
+      const result = await client.jobs.cancel(job.id, job.selector);
 
       console.log(`${pc.bold(job.id)} is ${state(result.state)}`);
 

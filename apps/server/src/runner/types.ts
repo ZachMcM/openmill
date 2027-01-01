@@ -33,6 +33,8 @@ export interface StartSessionInput extends WorktreeSetup {
   worktreePath: string;
   interactive: boolean;
   existingBranch: boolean;
+  // Whether the worktree may hold another agent's unfinished work, which must be left as it is.
+  takeover: boolean;
   isCurrent: () => boolean;
   // Called before the session opens. Null means the agent picks its own conversation ID.
   onAgentSession: (agentSessionId: string | null) => void;
@@ -65,6 +67,8 @@ export interface SessionRef {
   agentSessionId: string | null;
   callerSessionId: string | null;
 }
+
+export type TranscriptQuery = Pick<SessionRef, "agent" | "agentSessionId" | "worktreePath">;
 
 export interface ReopenInput extends SessionRef, WorktreeSetup {
   // Turns false when the job no longer wants its session, which a slow reopen must respect.
@@ -124,6 +128,8 @@ export interface Runner {
   reopen?(input: ReopenInput): Promise<SessionReplacement | undefined>;
   // Returns a human-readable location label for an existing session, or null if unavailable.
   describeSession?(threadId: string): Promise<string | null>;
+  // Finds the file an agent saved a job's conversation in, for another agent to read.
+  findTranscript?(session: TranscriptQuery): Promise<string | undefined>;
   show(threadId: string): Promise<SessionLookup>;
   rename?(threadId: string, name: string): Promise<string | null | void>;
   interrupt?(target: { threadId: string; agent: string | null }): Promise<void>;

@@ -1,13 +1,16 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+  LOCAL_SERVER,
   isJobRow,
   jobTree,
+  resolvePaths,
   type JobDetail,
   type JobList,
   type JobSummary,
   type TreeRow,
 } from "@openmill/core";
 import type { Client } from "@openmill/server/client";
+import { readConfig } from "@openmill/server/config";
 import { Command } from "commander";
 import pc from "picocolors";
 import { connect } from "../../lib/connect.ts";
@@ -82,6 +85,7 @@ function paintTty(frame: string, fullClear: boolean): string {
 
 async function watch(options: ListOptions): Promise<void> {
   const query = listQuery(options);
+  const showWorker = (await readConfig(resolvePaths().config)).activeServer !== LOCAL_SERVER;
   const controller = new AbortController();
   const { signal } = controller;
   const stop = () => controller.abort();
@@ -108,7 +112,7 @@ async function watch(options: ListOptions): Promise<void> {
     }
 
     if (!tty) {
-      process.stdout.write(`${formatJobs(latest)}\n\n`);
+      process.stdout.write(`${formatJobs(latest, { showWorker })}\n\n`);
 
       return;
     }
@@ -118,7 +122,7 @@ async function watch(options: ListOptions): Promise<void> {
         disconnected ? "server unavailable, reconnecting…" : "watching for changes, ctrl-c to exit",
       );
 
-      process.stdout.write(paintTty(`${formatJobs(latest)}\n${footer}`, fullClear));
+      process.stdout.write(paintTty(`${formatJobs(latest, { showWorker })}\n${footer}`, fullClear));
       fullClear = false;
 
       return;
@@ -152,7 +156,7 @@ async function watch(options: ListOptions): Promise<void> {
       window = nextWindow;
     }
 
-    const body = formatJobs(latest, { selected, window });
+    const body = formatJobs(latest, { selected, window, showWorker });
     const below = panel === undefined ? footer : `${panel}\n${footer}`;
 
     // Each table row has to stay on one line for the frame to fit.
@@ -175,7 +179,7 @@ async function watch(options: ListOptions): Promise<void> {
     }
 
     void client.jobs
-      .get(job.id, job.repo)
+      .get(job.id, { repoId: job.repoId })
       .then((loaded) => {
         if (request === detailRequest) {
           detail = loaded;
@@ -214,7 +218,7 @@ async function watch(options: ListOptions): Promise<void> {
 
   const executeCancel = (activeClient: Client, job: JobSummary) => {
     runAction(`cancelling ${job.id}…`, async () => {
-      const result = await activeClient.jobs.cancel(job.id, job.repo);
+      const result = await activeClient.jobs.cancel(job.id, { repoId: job.repoId });
 
       const note = cancelNote(job.id, result);
 
@@ -268,7 +272,7 @@ async function watch(options: ListOptions): Promise<void> {
     }
 
     runAction(`requeueing ${job.id}…`, async () => {
-      const result = await activeClient.jobs.requeue(job.id, job.repo);
+      const result = await activeClient.jobs.requeue(job.id, { repoId: job.repoId });
 
       if (result.reopened) {
         return {

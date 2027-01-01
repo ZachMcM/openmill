@@ -4,22 +4,24 @@ export interface JobFilter {
   since?: Date;
   states?: readonly JobState[];
   repo?: string;
+  repoPath?: string;
   all?: boolean;
 }
 
 interface FilterableJob {
   state: string;
-  repoPath: string;
+  repoId: string;
   updatedAt: Date;
 }
 
 export function filterJobs<T extends FilterableJob>(
   jobs: readonly T[],
-  { since, states, repo, all }: JobFilter,
+  { since, states, repo, repoPath, all }: JobFilter,
 ): { jobs: T[]; hidden: number } {
   const matching = jobs.filter(
     (job) =>
-      (!since || job.updatedAt.getTime() >= since.getTime()) && (!repo || job.repoPath === repo),
+      (!since || job.updatedAt.getTime() >= since.getTime()) &&
+      (!repo || job.repoId === repo || (repoPath !== undefined && job.repoId === repoPath)),
   );
 
   if (states) {

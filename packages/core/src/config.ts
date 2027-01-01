@@ -3,6 +3,11 @@ import { DEFAULT_PROMPTS, PROMPT_KINDS, type PromptKind } from "./prompts.ts";
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const PUSH_MODES = ["wait", "auto"] as const;
+export const LOCAL_SERVER = "local";
+
+export interface ServerProfile {
+  ssh: string;
+}
 
 // The runners new jobs can use.
 export const RUNNERS = ["rex"] as const;
@@ -45,6 +50,9 @@ export interface RepoConfig {
 
 export interface Config {
   setupComplete?: boolean;
+  workerName?: string;
+  activeServer: string;
+  servers: Record<string, ServerProfile>;
   runner: RunnerName;
   agent?: AgentName | null;
   model?: string | null;
@@ -60,6 +68,7 @@ export interface Config {
 }
 
 export const CONFIG_KEYS = [
+  "workerName",
   "agent",
   "model",
   "effort",
@@ -107,9 +116,34 @@ export const DEFAULT_CONFIG: Config = {
   review_push: "wait",
   ci_push: "auto",
   followup_attempts: 3,
+  activeServer: LOCAL_SERVER,
+  servers: {},
 };
 
+const SERVER_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
+
 export type ParsedValue<T> = { ok: true; value: T } | { ok: false; error: string };
+
+export function validateServerName(name: string): ParsedValue<string> {
+  const trimmed = name.trim();
+
+  if (trimmed === "") {
+    return { ok: false, error: "server name must not be empty" };
+  }
+
+  if (trimmed === LOCAL_SERVER) {
+    return { ok: false, error: `server name cannot be "${LOCAL_SERVER}"` };
+  }
+
+  if (!SERVER_NAME_PATTERN.test(trimmed)) {
+    return {
+      ok: false,
+      error: `invalid server name ${JSON.stringify(name)}: use lowercase letters, digits, "-", or "_" starting with a letter or digit`,
+    };
+  }
+
+  return { ok: true, value: trimmed };
+}
 
 export function isRunner(name: unknown): name is RunnerName {
   return (RUNNERS as readonly unknown[]).includes(name);
@@ -138,6 +172,10 @@ export function isClearableKey(key: string): key is ClearableKey {
 export function unknownConfigKey(key: string): string {
   if (isRepoOnlyKey(key)) {
     return `${key} can only be set per repo; pass --repo <path>`;
+  }
+
+  if (key === "activeServer" || key === "servers") {
+    return `${key} isn't a config key; use openmill server`;
   }
 
   return key === "runner"
@@ -193,6 +231,8 @@ export function parseConfigValue(
   }
 
   switch (key) {
+    case "workerName":
+      return parseNonEmpty("workerName")(value);
     case "agent":
       return parseAgent(value);
     case "model":
@@ -351,8 +391,32 @@ export function dropRetiredSettings(
   return { ...config, repos: Object.fromEntries(kept) };
 }
 
+function parseServers(stored: unknown): Record<string, ServerProfile> {
+  if (!isRecord(stored)) {
+    return {};
+  }
+
+  const entries: Array<[string, ServerProfile]> = [];
+
+  for (const [name, raw] of Object.entries(stored)) {
+    const valid = validateServerName(name);
+
+    if (!valid.ok || valid.value !== name || !isRecord(raw) || typeof raw.ssh !== "string") {
+      continue;
+    }
+
+    const ssh = raw.ssh.trim();
+
+    if (ssh !== "") {
+      entries.push([name, { ssh }]);
+    }
+  }
+
+  return Object.fromEntries(entries);
+}
+
 export function resolveConfig(raw: unknown): Config {
-  const config: Config = { ...DEFAULT_CONFIG };
+  const config: Config = { ...DEFAULT_CONFIG, servers: {} };
 
   if (!isRecord(raw)) {
     return config;
@@ -362,6 +426,17 @@ export function resolveConfig(raw: unknown): Config {
 
   Object.assign(config, parseFields(stored, CONFIG_KEYS, parseConfigValue));
 
+  if (typeof stored.workerName !== "string") {
+    delete config.workerName;
+  }
+
+  const servers = parseServers(stored.servers);
+
+  config.servers = servers;
+  config.activeServer =
+    typeof stored.activeServer === "string" && Object.hasOwn(servers, stored.activeServer)
+      ? stored.activeServer
+      : LOCAL_SERVER;
   config.setupComplete =
     typeof stored.setupComplete === "boolean" ? stored.setupComplete : undefined;
   config.runner = stored.runner;
@@ -407,87 +482,3 @@ export function resolvePrompt(
 
   return { text: DEFAULT_PROMPTS[kind], source: "default" };
 }
-
-const positiveInteger = { type: "integer", minimum: 1 } as const;
-const nonEmptyString = { type: "string", minLength: 1 } as const;
-const clearableString = { type: ["string", "null"], minLength: 1 } as const;
-const pushMode = { enum: PUSH_MODES } as const;
-
-const promptsSchema = {
-  type: "object",
-  description: "Workflow instructions that replace the default prompts.",
-  properties: {
-    feature: { ...nonEmptyString, description: "Instructions for feature runs." },
-    followup: { ...nonEmptyString, description: "Instructions for review and CI follow-ups." },
-  },
-  additionalProperties: false,
-} as const;
-
-const overridableProperties = {
-  runner: {
-    enum: RUNNERS,
-    description:
-      "Where new jobs run. The global agent, model, and effort are ignored when the global runner is missing.",
-  },
-  agent: {
-    enum: [...AGENTS, null],
-    description:
-      "Default agent for new jobs. Without one, each job has to name its agent. Null clears an inherited one. A repo that changes it doesn't inherit the global model or effort.",
-  },
-  model: {
-    ...clearableString,
-    description:
-      "Default model for new jobs, passed as is to the agent. Null clears an inherited one. A repo that changes only this keeps the global effort.",
-  },
-  effort: {
-    ...clearableString,
-    description: "Default effort for new jobs. Null clears an inherited one.",
-  },
-  concurrency: { ...positiveInteger, description: "Jobs that can run at once." },
-  trusted_bots: {
-    type: "array",
-    items: { type: "string" },
-    description: "Bot logins whose reviews count.",
-  },
-  review_push: {
-    ...pushMode,
-    description: "Push mode for review follow-ups and conflict runs.",
-  },
-  ci_push: { ...pushMode, description: "Push mode for CI follow-ups." },
-  followup_attempts: {
-    ...positiveInteger,
-    description: "Follow-up runs on the same problem before the job needs you.",
-  },
-  prompts: promptsSchema,
-} as const;
-
-export const CONFIG_JSON_SCHEMA = {
-  $schema: "https://json-schema.org/draft/2020-12/schema",
-  title: "openmill config",
-  type: "object",
-  properties: {
-    $schema: { type: "string" },
-    setupComplete: { type: "boolean", description: "Whether openmill install finished." },
-    ...overridableProperties,
-    notify_desktop: { type: "boolean", description: "Send desktop notifications." },
-    repos: {
-      type: "object",
-      description: "Overrides keyed by absolute repo path.",
-      propertyNames: { pattern: "^/" },
-      additionalProperties: {
-        type: "object",
-        properties: {
-          base: { ...nonEmptyString, description: "Base branch for jobs with no dependency." },
-          rex_worktree_setup: {
-            ...nonEmptyString,
-            description:
-              "Shell command that sets up each new Rex worktree before the agent starts.",
-          },
-          ...overridableProperties,
-        },
-        additionalProperties: false,
-      },
-    },
-  },
-  additionalProperties: false,
-} as const;

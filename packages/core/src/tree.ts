@@ -28,13 +28,13 @@ export function treeParent(
 }
 
 export function jobTree(jobs: readonly JobSummary[]): TreeRow[] {
-  const repos = Map.groupBy(jobs, (job) => job.repo);
+  const repos = Map.groupBy(jobs, (job) => job.repoId);
 
-  return [...repos].flatMap(([repo, repoJobs]) => {
+  return [...repos].flatMap(([repoId, repoJobs]) => {
     const rows = repoTree(repoJobs);
 
     return repos.size > 1
-      ? [{ kind: "repo" as const, label: repoLabel(repo, [...repos.keys()]) }, ...rows]
+      ? [{ kind: "repo" as const, label: repoLabel(repoId, [...repos.keys()]) }, ...rows]
       : rows;
   });
 }

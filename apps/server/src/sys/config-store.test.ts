@@ -3,9 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
+  createConfigStore,
   readConfig,
+  readOrCreateWorkerId,
+  resolveWorkerName,
+  setActiveServer,
+  unsetConfigValue,
   writeConfigValue,
   writeRepoConfigValue,
+  writeRunnerSettings,
+  writeServerProfiles,
   writeSetupFields,
 } from "./config-store.ts";
 
@@ -98,4 +105,68 @@ it("removes old T3 Code settings on the first write and keeps the ones saved aft
     prompts: { feature: "Mine." },
     repos: { "/work/app": { base: "dev" } },
   });
+});
+
+it("manages server profiles, activeServer, runner settings, and unset helpers", async () => {
+  const afterProfiles = await writeServerProfiles(path, {
+    prod: { ssh: " dev@prod.example.com " },
+  });
+
+  expect(afterProfiles.servers).toEqual({ prod: { ssh: "dev@prod.example.com" } });
+  expect(afterProfiles.activeServer).toBe("local");
+
+  const active = await setActiveServer(path, "prod");
+
+  expect(active.activeServer).toBe("prod");
+  await expect(setActiveServer(path, "missing")).rejects.toThrow(/unknown server/);
+  expect(() =>
+    writeServerProfiles(path, Object.fromEntries([["__proto__", { ssh: "user@host" }]])),
+  ).toThrow(/invalid server name/);
+
+  const cleared = await writeServerProfiles(path, {});
+
+  expect(cleared.servers).toEqual({});
+  expect(cleared.activeServer).toBe("local");
+
+  await writeRunnerSettings(path, { runner: "rex", agent: "codex" });
+  await writeConfigValue(path, "workerName", "mac-studio");
+  expect((await readConfig(path)).workerName).toBe("mac-studio");
+
+  await unsetConfigValue(path, "workerName");
+  expect((await readConfig(path)).workerName).toBeUndefined();
+});
+
+it("persists workerId and cleans fallback hostnames for workerName", async () => {
+  const idPath = join(dir, "worker-id");
+  const first = await readOrCreateWorkerId(idPath);
+  const second = await readOrCreateWorkerId(idPath);
+
+  expect(first).toBe(second);
+  expect(first).toMatch(/^[0-9a-f-]{36}$/);
+
+  expect(resolveWorkerName({ workerName: "studio" }, "ignored.local")).toBe("studio");
+  expect(resolveWorkerName({}, "Zachs-MacBook-Pro.local")).toBe("Zachs-MacBook-Pro");
+  expect(resolveWorkerName({}, "dev-box.tail123.ts.net")).toBe("dev-box");
+  expect(resolveWorkerName({}, "   ")).toBe("worker");
+});
+
+it("reloads config and fires onChange when config.json is modified on disk", async () => {
+  let changed = Promise.withResolvers<void>();
+  const store = await createConfigStore(path, {
+    onChange: () => changed.resolve(),
+  });
+
+  try {
+    expect(store.get().concurrency).toBe(2);
+
+    await writeConfigValue(path, "concurrency", 5);
+    await changed.promise;
+    expect(store.get().concurrency).toBe(5);
+
+    await writeConfigValue(path, "agent", "codex");
+    expect((await store.refresh()).agent).toBe("codex");
+    expect(store.get().agent).toBe("codex");
+  } finally {
+    store.close();
+  }
 });

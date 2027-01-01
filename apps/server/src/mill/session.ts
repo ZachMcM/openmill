@@ -1,9 +1,11 @@
 import {
   RUNNER_LABELS,
+  buildContinuePrompt,
   buildFeaturePrompt,
   buildFollowupPrompt,
   buildInteractivePrompt,
   buildRestackPrompt,
+  buildTakeoverPrompt,
   prLabel,
   resolvePrompt,
   resolveRepoConfig,
@@ -28,7 +30,8 @@ import {
 import { fetchDefaultBranch, git, remoteBranchExists, withRepoLock } from "../sys/git.ts";
 import { runnerFor, type SessionReplacement, type StartedSession } from "../runner/types.ts";
 import { sessionRef, type MillDeps } from "./context.ts";
-import { fail, send, transition } from "./lifecycle.ts";
+import { continuesTurn } from "./handoff.ts";
+import { closeSession, fail, send, transition } from "./lifecycle.ts";
 import { interactiveReadyReason } from "./finish-run.ts";
 
 export const RESUMED_MESSAGE =
@@ -63,7 +66,7 @@ export function launch(
     restack: next?.restack ?? null,
     threadId: job.threadId,
   });
-  const resumed = job.threadId !== null && (next === null || next.resume);
+  const resumed = job.threadId !== null && !job.takeover && (next === null || next.resume);
   const message = resumed ? RESUMED_MESSAGE : undefined;
 
   void ctx.launches.track(key, async () => {
@@ -127,7 +130,18 @@ async function startRun(
     return;
   }
 
-  const prompt = buildPrompt(ctx, job, run, branches.prBaseBranch, config);
+  const runPrompt = buildPrompt(ctx, job, run, branches.prBaseBranch, config);
+  const prompt =
+    runPrompt !== null && job.takeover
+      ? buildTakeoverPrompt({
+          prompt: runPrompt,
+          kind: run.kind,
+          branch: job.branchName,
+          base: run.restack ? `origin/${run.restack.base}` : branches.baseBranch,
+          prUrl: job.prUrl,
+          ...job.takeover,
+        })
+      : runPrompt;
   const text = message ?? prompt;
 
   if (text === null) {
@@ -143,7 +157,7 @@ async function startRun(
 
   markDelivered();
 
-  if (job.threadId) {
+  if (job.threadId && !job.takeover) {
     const sent = await runner.send({
       ...sessionRef(job, job.threadId, run),
       ...setup,
@@ -162,6 +176,13 @@ async function startRun(
       return;
     }
   } else {
+    // The agent taking over never started a turn in this session, so there is nothing to resume.
+    // Sending to it could make the runner reopen an older conversation from this worktree.
+    if (job.threadId) {
+      await closeSession(ctx, job);
+      updateJob(ctx.db, job.key, { threadId: null, sessionLabel: null, agentSessionId: null });
+    }
+
     const existingBranch = run.kind !== "feature";
     const started = await runner.start({
       ...setup,
@@ -175,6 +196,7 @@ async function startRun(
       worktreePath: job.worktreePath,
       interactive: job.interactive,
       existingBranch,
+      takeover: job.takeover !== null,
       isCurrent: isCurrentRun,
       onAgentSession: (agentSessionId) => updateJob(ctx.db, job.key, { agentSessionId }),
       agent: run.agent ?? undefined,
@@ -303,6 +325,10 @@ function buildPrompt(
     });
   }
 
+  if (continuesTurn(run) && job.prUrl) {
+    return buildContinuePrompt({ target, prUrl: job.prUrl, branch });
+  }
+
   if (run.kind === "restack" && restack) {
     return buildRestackPrompt({
       branch,
@@ -354,8 +380,8 @@ async function branchBase(
   job: Job,
   config: Config,
 ): Promise<{ baseBranch: string; prBaseBranch: string }> {
-  const parent = liveStackParent(repoGraph(ctx.db, job.repoPath), job.id, (id) =>
-    findJob(ctx.db, job.repoPath, id),
+  const parent = liveStackParent(repoGraph(ctx.db, job.repoId), job.id, (id) =>
+    findJob(ctx.db, job.repoId, id),
   );
 
   if (parent) {
@@ -379,18 +405,15 @@ async function branchBase(
   return { baseBranch: `origin/${branch}`, prBaseBranch: branch };
 }
 
-export function graphFor(
-  repoJobs: Job[],
-  byKey: ReadonlyMap<number, Job>,
-  edges: Array<[number, number]>,
-): Map<string, string[]> {
+export function graphFor(repoJobs: Job[], edges: Array<[number, number]>): Map<string, string[]> {
+  const byKey = new Map(repoJobs.map((job) => [job.key, job]));
   const graph = new Map<string, string[]>(repoJobs.map((job) => [job.id, []]));
 
   for (const [jobKey, dependsOnKey] of edges) {
     const job = byKey.get(jobKey);
     const dep = byKey.get(dependsOnKey);
 
-    if (job && dep && graph.has(job.id)) {
+    if (job && dep) {
       graph.get(job.id)?.push(dep.id);
     }
   }
@@ -398,12 +421,33 @@ export function graphFor(
   return graph;
 }
 
-export function repoGraph(db: Queryable, repoPath: string): Map<string, string[]> {
-  const jobs = listJobs(db);
+// Returns block reasons for jobs whose persisted dependencies point outside their repoId group.
+export function crossGroupBlocks(
+  repoByKey: ReadonlyMap<number, Job>,
+  allByKey: ReadonlyMap<number, Job>,
+  edges: ReadonlyArray<readonly [number, number]>,
+): Map<string, string> {
+  const reasons = new Map<string, string>();
 
+  for (const [jobKey, depKey] of edges) {
+    const job = repoByKey.get(jobKey);
+
+    if (!job || repoByKey.has(depKey) || reasons.has(job.id)) {
+      continue;
+    }
+
+    const dep = allByKey.get(depKey);
+    const label = dep ? `${dep.id} (${dep.repoId})` : `#${depKey}`;
+
+    reasons.set(job.id, `dependency ${label} is in another repo group`);
+  }
+
+  return reasons;
+}
+
+export function repoGraph(db: Queryable, repoId: string): Map<string, string[]> {
   return graphFor(
-    jobs.filter((job) => job.repoPath === repoPath),
-    new Map(jobs.map((job) => [job.key, job])),
+    listJobs(db).filter((job) => job.repoId === repoId),
     listDependencies(db),
   );
 }

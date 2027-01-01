@@ -142,8 +142,8 @@ export function findJobsById(db: Queryable, id: string): Job[] {
   return selectAll(db, jobs, `WHERE id = ? ORDER BY "key"`, id);
 }
 
-export function findJob(db: Queryable, repoPath: string, id: string): Job | undefined {
-  return selectOne(db, jobs, "WHERE repoPath = ? AND id = ?", repoPath, id);
+export function findJob(db: Queryable, repoId: string, id: string): Job | undefined {
+  return selectOne(db, jobs, "WHERE repoId = ? AND id = ?", repoId, id);
 }
 
 export function insertJob(db: Queryable, job: NewJob): Job {
@@ -162,6 +162,15 @@ export function setPrTitle(db: Queryable, key: number, prTitle: string): void {
 // Leaves updatedAt alone, because renaming a tab isn't progress on the job.
 export function setSessionLabel(db: Queryable, key: number, sessionLabel: string | null): void {
   update(db, jobs, { sessionLabel }, `"key" = ?`, key);
+}
+
+// Leaves updatedAt alone, because backfilling metadata isn't progress on the job.
+export function backfillJobMetadata(
+  db: Queryable,
+  key: number,
+  patch: Partial<Pick<Job, "repoId" | "workerId" | "workerName">>,
+): void {
+  update(db, jobs, patch, `"key" = ?`, key);
 }
 
 export function deleteJobs(db: Queryable, keys: number[]): void {

@@ -8,6 +8,7 @@ import {
   findBranchWorktree,
   openNewBranch,
   openPublishedBranch,
+  openStartedWorktree,
   removalRisk,
   restoreWorktree,
 } from "./git.ts";
@@ -151,6 +152,35 @@ describe("removalRisk", () => {
 
     await restoreWorktree(repo, worktree, branch);
     expect(existsSync(join(worktree, "published"))).toBe(true);
+  });
+
+  it("leaves started work alone when it's dirty and behind origin, or in the middle of a rebase", async () => {
+    commit(worktree, "published");
+    run(worktree, "push", "-q", "origin", branch);
+    run(worktree, "reset", "-q", "--hard", "HEAD~1");
+    writeFileSync(join(worktree, "draft"), "draft");
+
+    await openStartedWorktree(repo, worktree, branch);
+    expect(run(worktree, "status", "--porcelain")).toBe("?? draft");
+    expect(existsSync(join(worktree, "published"))).toBe(false);
+
+    commit(worktree, "conflict");
+    writeFileSync(join(repo, "conflict"), "other");
+    run(repo, "add", "conflict");
+    run(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "other");
+    expect(() => run(worktree, "rebase", "main")).toThrow(/could not apply/);
+
+    const status = run(worktree, "status", "--porcelain");
+
+    await openStartedWorktree(repo, worktree, branch);
+    expect(run(worktree, "status", "--porcelain")).toBe(status);
+    expect(status).toContain("AA conflict");
+  });
+
+  it("refuses started work on another branch", async () => {
+    run(worktree, "checkout", "-q", "-b", "other");
+
+    await expect(openStartedWorktree(repo, worktree, branch)).rejects.toThrow(/isn't on/);
   });
 
   it("refuses to reuse a worktree that left the job's branch", async () => {

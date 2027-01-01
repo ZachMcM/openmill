@@ -12,6 +12,11 @@ export interface Paths {
   socket: string;
   pid: string;
   log: string;
+  workerId: string;
+  workerSocket: string;
+  workerPid: string;
+  workerLog: string;
+  tunnelsDir: string;
   worktreesDir: string;
   rexSession: string;
   installedSkills: string;
@@ -30,6 +35,11 @@ export function resolvePaths(home?: string): Paths {
     socket: join(root, "server.sock"),
     pid: join(root, "server.pid"),
     log: join(root, "server.log"),
+    workerId: join(root, "worker-id"),
+    workerSocket: join(root, "worker.sock"),
+    workerPid: join(root, "worker.pid"),
+    workerLog: join(root, "worker.log"),
+    tunnelsDir: join(root, "tunnels"),
     worktreesDir: join(root, "worktrees"),
     rexSession: join(root, "rex-session"),
     installedSkills: join(root, "installed-skills.json"),

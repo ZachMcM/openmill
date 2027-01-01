@@ -9,7 +9,7 @@ export function fastLaneInterval(requestsPerTick: number): number {
 
 export interface StackedJob {
   key: number;
-  repoPath: string;
+  repoId: string;
   branchName: string;
   prBaseBranch: string | null;
   state: string;
@@ -17,7 +17,7 @@ export interface StackedJob {
 
 export function stackedOn(job: StackedJob, parent: StackedJob): boolean {
   return (
-    job.repoPath === parent.repoPath &&
+    job.repoId === parent.repoId &&
     job.key !== parent.key &&
     job.prBaseBranch === parent.branchName &&
     job.state !== "merged" &&
@@ -46,6 +46,7 @@ function waitingState(
   graph: DependencyGraph,
   jobs: ReadonlyMap<string, SchedulableJob>,
   id: string,
+  externalBlocks?: ReadonlyMap<string, string>,
 ): WaitingState {
   if (jobs.get(id)?.prUrl) {
     return { state: "queued", blockedReason: null };
@@ -68,12 +69,19 @@ function waitingState(
     }
   }
 
+  const externalReason = externalBlocks?.get(id);
+
+  if (externalReason !== undefined) {
+    return { state: "blocked", blockedReason: externalReason };
+  }
+
   return { state: "queued", blockedReason: null };
 }
 
 export function waitingUpdates(
   graph: DependencyGraph,
   jobs: ReadonlyMap<string, SchedulableJob>,
+  externalBlocks?: ReadonlyMap<string, string>,
 ): Map<string, WaitingState> {
   const current = new Map(jobs);
   const updates = new Map<string, WaitingState>();
@@ -87,7 +95,7 @@ export function waitingUpdates(
         continue;
       }
 
-      const next = waitingState(graph, current, job.id);
+      const next = waitingState(graph, current, job.id, externalBlocks);
 
       if (next.state !== job.state || next.blockedReason !== job.blockedReason) {
         current.set(job.id, { ...job, ...next });

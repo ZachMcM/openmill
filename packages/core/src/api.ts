@@ -1,9 +1,14 @@
 import { z } from "zod";
 import { AGENTS, RUNNERS, type RecordedRunner, type RunnerName } from "./config.ts";
 import type { FollowupTrigger } from "./followups.ts";
-import { PROMPT_KINDS } from "./prompts.ts";
 import { FINISHED_STATES, JOB_STATES, type JobState } from "./states.ts";
 import { ID_SOURCES, type TargetKind } from "./targets.ts";
+
+export const PROTOCOL_VERSION = 1;
+
+export const PENDING_ACTIONS = ["cancel", "prune"] as const;
+
+export type PendingAction = (typeof PENDING_ACTIONS)[number];
 
 export const jobTargetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("file"), path: z.string().min(1) }),
@@ -23,6 +28,14 @@ export const executionOverridesSchema = z.object({
   model: clearableSetting,
   effort: clearableSetting,
 });
+
+export const handoffRequestSchema = z.object({
+  agent: z.enum(AGENTS),
+  model: clearableSetting,
+  effort: clearableSetting,
+});
+
+export type HandoffRequest = z.infer<typeof handoffRequestSchema>;
 
 export const suggestIdSchema = z.object({
   repo: z.string().min(1),
@@ -107,9 +120,13 @@ export interface NeedsInputResult {
 export interface JobSummary {
   id: string;
   repo: string;
+  repoId: string;
   state: string;
   reason: string | null;
   runner: RecordedRunner;
+  workerId: string | null;
+  workerName: string | null;
+  pendingAction: PendingAction | null;
   threadId: string | null;
   sessionLabel: string | null;
   threadLink: string | null;
@@ -172,6 +189,12 @@ export interface RequeueResult {
   sessionLabel?: string | null;
 }
 
+export interface HandoffResult {
+  state: JobState;
+  // Whether the new agent takes over work whose transcript couldn't be found.
+  transcriptMissing: boolean;
+}
+
 export const pruneRequestSchema = z.object({
   states: z
     .array(
@@ -200,7 +223,14 @@ export interface PruneResult {
   keptWorktrees: Array<{ id: string; worktree: string; reason: string }>;
 }
 
-export const jobQuerySchema = z.object({ repo: z.string().optional() });
+export const jobQuerySchema = z.object({
+  repo: z.string().optional(),
+  repoId: z.string().min(1).optional(),
+});
+
+export type JobQuery = z.infer<typeof jobQuerySchema>;
+
+export type JobSelector = string | JobQuery;
 
 export const jobListQuerySchema = z.object({
   since: z.iso.datetime({ offset: true }).optional(),
@@ -210,21 +240,3 @@ export const jobListQuerySchema = z.object({
 });
 
 export type JobListQuery = z.infer<typeof jobListQuerySchema>;
-
-export const runnerSetSchema = z.object({
-  runner: z.enum(RUNNERS),
-  agent: z.enum(AGENTS).optional(),
-  allowMissing: z.boolean().optional(),
-});
-
-export type RunnerSetRequest = z.infer<typeof runnerSetSchema>;
-
-export const configSetSchema = z.object({ value: z.string().nullable() });
-
-export const configQuerySchema = z.object({ repo: z.string().min(1).optional() });
-
-export const promptParamSchema = z.object({ kind: z.enum(PROMPT_KINDS) });
-
-export const promptSetSchema = z.object({
-  value: z.string().refine((value) => value.trim() !== "", "prompt must not be empty"),
-});

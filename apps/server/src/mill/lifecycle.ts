@@ -142,6 +142,14 @@ export function awaitPush(ctx: MillDeps, key: number): void {
   }
 }
 
+// Why a job is waiting or failed, if openmill knows.
+export function stopReason(job: Job, run: Run | undefined): string | null {
+  const runReason =
+    job.state === "needs_input" || job.state === "failed" ? (run?.result?.reason ?? null) : null;
+
+  return job.blockedReason ?? job.waitReason ?? runReason;
+}
+
 export function endRun(ctx: MillDeps, run: Run, result: RunResultRecord): void {
   updateRun(ctx.db, run.id, { endedAt: run.endedAt ?? new Date(), result });
 }
