@@ -1,28 +1,50 @@
 # How it works
 
-How the openmill server runs jobs in Rex, watches GitHub PRs, restacks dependent branches, and
-tracks job state.
+How openmill runs jobs in Rex, watches GitHub PRs, restacks dependent branches, and tracks job
+state.
 
-## Server and storage
+## Worker, server, and storage
 
-The first CLI command that needs the daemon starts it in the background. State lives under
-`~/.openmill` (or `OPENMILL_HOME` when set):
+openmill has two parts:
 
-- **Unix socket.** The Hono HTTP server listens on `~/.openmill/server.sock` with mode `0600`.
-  It never binds a TCP port. `openmill watch` subscribes to `GET /events` over Server-Sent Events
-  (SSE) on the same socket.
-- **SQLite.** Job records and watcher state live in `~/.openmill/openmill.db`, opened only by the
-  server through Node's built-in `node:sqlite` (`DatabaseSync`) with `PRAGMA user_version`
-  migrations.
+- **The worker** is a background process on each machine that runs jobs. It owns the git worktrees,
+  Rex tabs, agents, concurrency, notifications, GitHub polling, and `config.json`. The first CLI
+  command that needs it starts it.
+- **The server** stores jobs, runs, dependencies, and what workers last saw of each PR. It decides
+  which jobs are blocked. It never runs `git`, `gh`, or an agent.
+
+By default, the server is `local` and runs inside the worker process. It can also run on another
+machine and serve several workers:
+
+```text
+openmill CLI
+   │  ~/.openmill/worker.sock
+worker ──── local server, in the same process ──── ~/.openmill/openmill.db
+   │
+   └─ or ── SSH tunnel ──── server on another host ──── its ~/.openmill/openmill.db
+```
+
+- **Unix sockets.** The CLI talks HTTP to the worker on `~/.openmill/worker.sock`, and a shared
+  server listens on `~/.openmill/server.sock` on its host. Both have mode `0600`, and neither binds
+  a TCP port. `openmill watch` subscribes to `GET /events` over Server-Sent Events (SSE).
+- **SSH.** For a remote server, the worker keeps one `ssh -N -L` process that forwards a local
+  socket to the server's. Commands reuse it, so they don't each open an SSH connection.
+- **SQLite.** Jobs live in `openmill.db`, opened only by the server through Node's built-in
+  `node:sqlite` (`DatabaseSync`) with `PRAGMA user_version` migrations.
+
+State lives under `~/.openmill`, or `OPENMILL_HOME` when set.
+
+Each job belongs to the worker that queued it. Only that worker starts it, sends follow-ups, and
+restacks it. See [Servers and workers](./servers.md) to share a server between machines.
 
 ## Running jobs
 
 Each job stores its runner when you add it and keeps it, unless you re-add it with `--force`, or
 with `--runner` before it starts. Every job gets its own git worktree and branch. openmill doesn't
-keep the agent as its own child process, so running jobs survive an openmill server restart. When
-the server comes back up, it reads their status from the runner and picks up where it left off.
+keep the agent as its own child process, so running jobs survive a worker or server restart. When
+the worker comes back up, it reads their status from the runner and picks up where it left off.
 
-If the server is killed while a job is starting, the runner may have created a session that openmill
+If the worker is killed while a job is starting, the runner may have created a session that openmill
 never saved. On the next start, openmill looks for it: a Rex tab with the job's name and worktree.
 If it finds one, the job keeps running in it. Otherwise the job fails, and you can requeue it.
 
@@ -31,10 +53,9 @@ though a repo with two or more free slots keeps one for a new job that's ready t
 
 ### Rex
 
-For `add` and `adopt`, the CLI sends the calling pane's `REX_BLOCK` to the background server.
-The Rex runner looks up the pane on its configured server and saves the session ID on the job.
-All jobs in a batch share one lookup. Renaming the session or moving the pane later doesn't
-change the saved ID.
+For `add` and `adopt`, the CLI sends the calling pane's `REX_BLOCK` to the worker. The Rex runner
+looks up the pane on its configured server and saves the session ID on the job. All jobs in a batch
+share one lookup. Renaming the session or moving the pane later doesn't change the saved ID.
 
 openmill creates the worktree and runs the repo's
 [`rex_worktree_setup`](./configuration.md#rex-worktree-setup) command in it, if you set one. The
@@ -61,9 +82,9 @@ The agent reports its status to the terminal, and Rex passes it on:
   the job moves to `needs_input`.
 
 If you close a job's tab while its agent is working, the job fails with "the agent exited", unless
-its branch already has a PR. The next time openmill needs the agent, for a follow-up, a restack,
-`openmill requeue`, or `openmill open`, it opens a new tab and resumes the same conversation. It
-doesn't reopen tabs on its own.
+its branch already has a PR. The next time openmill needs the agent, for a follow-up, a restack, or
+a retry with `openmill requeue`, it opens a new tab and resumes the same conversation. It doesn't
+reopen tabs on its own.
 
 A Rex restart brings tabs back as plain shells. Rex may restart the agent itself, so openmill waits
 30 seconds before it treats the agent as gone. It never types into a tab that isn't running the
@@ -112,9 +133,10 @@ A job is `done` once its branch has an open draft PR, or right away when you run
 an existing open PR. If an adopted job has no agent yet, openmill waits to start one until a
 follow-up or a conflicting rebase needs it, and starts it from `origin/<branch>` instead of the base
 branch. If an agent finishes without opening a PR, the job moves to `needs_input` and openmill sends
-a desktop notification. openmill won't send it another turn on its own. Go to it with `openmill open
-<id>` and answer its question or ask it to open the PR. Once a draft PR exists on the branch,
-openmill picks it up and moves the job to `done`. A `needs_input` job doesn't count against
+a desktop notification. openmill won't send it another turn on its own. Go to its tab, which
+`openmill show <id>` names, and answer its question or ask it to open the PR. Once a draft PR exists
+on the branch, openmill picks it up and moves the job to `done`. If you closed the tab, `openmill
+requeue <id>` reopens it with the same conversation. A `needs_input` job doesn't count against
 `concurrency`.
 
 ### Questions from the agent
@@ -125,10 +147,10 @@ to `done` and hide the question, the agent explains it in the session, runs [`op
 When the turn ends, the job moves to `needs_input` and you get a notification with the reason.
 
 While the job waits, openmill still finds and watches its PR, and jobs stacked on it can start.
-Follow-ups and restacks of the job itself wait. Reply in the session with `openmill open <id>`. The
-job goes back to `running`, and when that turn ends it finishes the usual way, including any push
-gate. If no reply is needed, `openmill requeue <id>` drops the question and moves a job with an open
-PR to `done`.
+Follow-ups and restacks of the job itself wait. Reply in the job's tab. The job goes back to
+`running`, and when that turn ends it finishes the usual way, including any push gate. If no reply
+is needed, `openmill requeue <id>` drops the question and moves a job with an open PR to `done`. If
+you closed the tab, it reopens the tab instead and keeps the question.
 
 The question is also dropped if the turn ends in an error, the PR merges or closes, or you cancel
 the job, hand it off, or start it over with `--force`.
@@ -152,13 +174,17 @@ Once a job has an open draft PR, the PR watcher tracks it through three layers:
    ETags can miss, such as a resolved review thread. If GitHub rate-limits the fast lane, the
    2-minute poll keeps running.
 
+Each worker watches the PRs of its own jobs. On a shared server, it also checks whether other
+machines' PRs in the same repos have merged or closed, so a stacked job doesn't depend on the other
+machine being awake.
+
 The watcher also keeps the PR's title current. The first two layers notice an edited title, and on
 Rex the job's tab is renamed to match. If the rename fails, such as when the tab is closed, openmill
 logs it and carries on.
 
 Reviews and threads only count when they come from repository owners, members, collaborators, or
 logins listed in [`trusted_bots`](./configuration.md). Set `OPENMILL_DEBUG=1` before starting the
-server to log ignored comments.
+worker to log ignored comments.
 
 ## Follow-ups and push gates
 
@@ -218,15 +244,16 @@ branch, openmill runs a conflict reconciliation turn under the `review_push` gat
 When a job's PR merges, openmill removes its worktree and local branch. For a Rex job, it closes the
 tab too. It keeps them all if the agent is still running a turn, the worktree has uncommitted
 changes, or the branch has commits that aren't on `origin`, and logs the reason to
-`~/.openmill/server.log`.
+`~/.openmill/worker.log`.
 
 ## Notifications
 
 openmill sends native desktop notifications when a PR is opened, checks pass, committed changes are
 waiting for a push, follow-up attempts are exhausted, or a job fails or needs input. On macOS,
 notifications come from `~/.openmill/Openmill.app` and clicking a banner opens the PR, if the job
-has one. Use `openmill open <id>` to get to the tab. On Linux, notifications use `notify-send -a
-openmill -i <icon>`. See [Installation](./installation.md) for setup details.
+has one. Use `openmill show <id>` to find the tab. The machine that runs the job sends its
+notifications. On Linux, notifications use `notify-send -a openmill -i <icon>`. See
+[Installation](./installation.md) for setup details.
 
 ## Job states
 
@@ -237,7 +264,7 @@ openmill -i <icon>`. See [Installation](./installation.md) for setup details.
 | `running`       | The agent is running a turn                                                                           |
 | `needs_input`   | The agent needs an answer, stopped without finishing, never started, or ran out of follow-up attempts |
 | `awaiting_push` | The agent committed changes and they are waiting to be pushed                                         |
-| `done`          | The draft PR is open and the server is watching it                                                    |
+| `done`          | The draft PR is open and the worker is watching it                                                    |
 | `failed`        | The run hit an error; run `openmill requeue <id>` to retry                                            |
 | `merged`        | The PR merged; openmill removes the worktree unless it holds unpushed work                            |
 | `closed`        | The PR closed without merging; reopening it moves the job back to `done`                              |
@@ -249,12 +276,11 @@ openmill -i <icon>`. See [Installation](./installation.md) for setup details.
 - After Rex restarts, a `needs_input` job can switch to `running` and back, which can repeat its
   notification.
 - openmill counts any new work by the agent as your reply to its question, including work the agent
-  starts on its own. If openmill misses a reply entirely, such as while its server is stopped, and the
-  agent then only reports that it's idle, the job keeps waiting until the next reply.
+  starts on its own. If openmill misses a reply entirely, such as while the worker is stopped, and
+  the agent then only reports that it's idle, the job keeps waiting until the next reply.
 - After Rex restarts, a job whose agent didn't come back can take about a minute to fail.
 - If a resumed agent exits before it reports a status, openmill treats the conversation as lost. A
-  follow-up then starts a new conversation with the original prompt, and `openmill open` returns an
-  error.
+  follow-up then starts a new conversation with the original prompt.
 - openmill finds a Codex conversation through `codex app-server`, which Codex marks as experimental.
   If that lookup fails, the job fails instead of starting over. It finds an Antigravity conversation
   in `~/.gemini/antigravity-cli/cache/last_conversations.json`, which Antigravity doesn't document.
@@ -269,4 +295,5 @@ openmill -i <icon>`. See [Installation](./installation.md) for setup details.
 - If closing a tab fails partway through `openmill add --batch --force`, the tabs already closed stay
   closed and openmill doesn't re-queue any of the jobs.
 
-See [Usage](./usage.md), [CLI reference](./cli.md), and [Configuration](./configuration.md).
+See [Usage](./usage.md), [CLI reference](./cli.md), [Servers and workers](./servers.md), and
+[Configuration](./configuration.md).

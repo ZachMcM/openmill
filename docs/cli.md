@@ -7,7 +7,8 @@ Every `openmill` command, flag, and environment variable.
 ### `openmill add [target]`
 
 Queue a GitHub issue URL, Linear URL, Jira URL, Notion URL, local markdown file, inline prompt, or
-interactive session.
+interactive session. The job runs on this machine, and `--deps` can name jobs from [any machine on
+the same server](./servers.md).
 
 Rex jobs open in the session where you run `add`, including interactive prompts and every job in
 `--batch`. Changing `--repo` only changes the target repository. Updating an unstarted job or
@@ -93,8 +94,11 @@ fix-typo             needs_input  #39 Fix a config typo     1h       agent asked
 - When the list covers several repos, each repo gets its own labeled tree.
 - When a filter leaves out the job another one is stacked on, the child shows it as `← <parent>`.
   Hidden finished jobs aren't marked. Their children move up to the next job in the stack.
+- A `WORKER` column names each job's machine when you use a remote server, or when the listed jobs
+  belong to more than one machine.
 
-Use [`openmill show`](#openmill-show-id) for a job's thread ID, full PR title and URL, and worktree.
+Use [`openmill show`](#openmill-show-id) for a job's Rex session and tab, full PR title and URL, and
+worktree.
 
 | Flag               | Description                                                                                      |
 | ------------------ | ------------------------------------------------------------------------------------------------ |
@@ -106,24 +110,24 @@ Use [`openmill show`](#openmill-show-id) for a job's thread ID, full PR title an
 
 ### `openmill watch`
 
-Stream jobs over SSE (`GET /events`) from the local server's Unix socket and update the table in
+Stream jobs over SSE (`GET /events`) from the local worker's Unix socket and update the table in
 place. Accepts the same filter flags as [`openmill ls`](#openmill-ls) (`-a, --all`, `--since`,
 `--state`, `--repo`).
 
 In an interactive terminal, select a job and run single-key actions without leaving watch:
 
-| Key                | Action                                                         |
-| ------------------ | -------------------------------------------------------------- |
-| `↑` / `↓`, `j`/`k` | Move selection up or down                                      |
-| `i`, `enter`       | Show or hide the selected job's details                        |
-| `o`                | Open the selected job's Rex tab                                |
-| `p`                | Open the selected job's pull request in your browser           |
-| `r`                | Requeue a `failed` job, or a `needs_input` job with an open PR |
-| `c`                | Cancel the selected job (prompts `[y/N]` to confirm)           |
-| `q`, `Ctrl-C`      | Exit                                                           |
+| Key                | Action                                               |
+| ------------------ | ---------------------------------------------------- |
+| `↑` / `↓`, `j`/`k` | Move selection up or down                            |
+| `i`, `enter`       | Show or hide the selected job's details              |
+| `p`                | Open the selected job's pull request in your browser |
+| `r`                | Requeue a `failed` or `needs_input` job              |
+| `c`                | Cancel the selected job (prompts `[y/N]` to confirm) |
+| `q`, `Ctrl-C`      | Exit                                                 |
 
-The details panel shows the branch, base branch, PR URL and title, runner, agent, model, effort,
-dependencies, thread, and worktree. It follows the selection as you move, and `esc` also closes it.
+The details panel shows the branch, base branch, PR URL and title, worker, runner, agent, model,
+effort, dependencies, Rex session and tab, thread, and worktree. It follows the selection as you
+move, and `esc` also closes it.
 
 When stdout or stdin is not a terminal, `openmill watch` prints updates without selection or key
 actions.
@@ -133,6 +137,9 @@ actions.
 Print full details for a job, including its state, target, worktree path, branch, base branch,
 dependencies, PR URL and title, runner, agent, model, and effort. A setting the job doesn't have
 shows whose default it uses.
+
+To find the job's agent, look at `worker`, the machine it runs on, and `session`, its Rex session
+and tab, such as `openmill / app/eng-142`.
 
 | Flag     | Description                                                                              |
 | -------- | ---------------------------------------------------------------------------------------- |
@@ -154,24 +161,22 @@ RUN  KIND      TIME     GATE    RESULT
 
 If the latest run hasn't ended, `TIME` shows the job's state, such as `running` or `awaiting_push`.
 
-### `openmill open <id>`
-
-Focus the job's Rex tab, and print the session and tab name. If the Rex tab is closed, openmill
-reopens the same conversation in a new tab without starting a turn. It uses the job's saved session
-if available, otherwise the shared `openmill` session. That can take up to 30 seconds right after
-Rex restarts.
-
 ### `openmill cancel <id>`
 
 Cancel the job in openmill. This also interrupts the agent's turn and leaves its tab open, except
 that it closes a Pi tab that is waiting for an answer. The job picker asks for confirmation when a
 job is running. `openmill cancel <id>` doesn't.
 
+You can cancel a job that runs on another machine. If that machine is offline, its agent keeps
+running until its worker reconnects.
+
 ### `openmill requeue <id>`
 
 Requeue a `failed` job, or return a `needs_input` job with an open PR to `done`. It returns an error
 for an `awaiting_push` job. Push the branch yourself or ask the agent to push it, and openmill
-detects the push. Requeueing a job that is waiting for an answer drops its question. A failed job
+detects the push. Requeueing a job that is waiting for an answer drops its question. If the tab of a
+`needs_input` job is closed and it has no PR or is waiting for an answer, requeue reopens the tab
+with the same conversation instead. Run that on the job's own machine. A failed job
 from [T3 Code](./configuration.md#coming-from-t3-code) can't be requeued. See [Follow-ups and push
 gates](./how-it-works.md#follow-ups-and-push-gates).
 
@@ -207,8 +212,8 @@ openmill needs-input "Should sessions expire after 1 or 24 hours?"
 It finds the job from the current directory, which can be anywhere in the job's worktree, and never
 prompts. Running it again in the same turn replaces the reason. It exits with code 1 and records
 nothing if the reason is blank, the directory isn't in the worktree of exactly one active job, the
-worktree is on another branch, the job's agent isn't running a turn, or the server can't be reached.
-Unlike other commands, it never starts or restarts the server. See [Questions from the
+worktree is on another branch, the job's agent isn't running a turn, or the worker or server can't
+be reached. Unlike other commands, it never starts or restarts the worker. See [Questions from the
 agent](./how-it-works.md#questions-from-the-agent).
 
 ### `openmill prune`
@@ -219,8 +224,9 @@ worktree when it has uncommitted changes, when the branch has commits not on `or
 job's agent is still running a turn, and prints the reason. Prune leaves merged jobs' worktrees
 alone, since openmill cleans those up when the PR merges.
 
-A finished job stays when an unfinished job still depends on it, and prune prints which jobs hold
-it back.
+A finished job stays when an unfinished job still depends on it, and prune prints which jobs hold it
+back. A closed or cancelled job from another machine stays until that machine's worker has cleaned
+up its worktree.
 
 | Flag                  | Description                                                                                           |
 | --------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -233,8 +239,9 @@ it back.
 
 ### `openmill config [action]`
 
-Read and update `~/.openmill/config.json` while jobs are running. Pass `--repo <path>` to target
-per-repo overrides under `repos[<absolute-path>]`.
+Read and update this machine's `~/.openmill/config.json` while jobs are running. The worker doesn't
+need to be running, and other machines on the same server aren't affected. Pass `--repo <path>` to
+target per-repo overrides under `repos[<absolute-path>]`.
 
 ```sh
 openmill config list [--repo <path>]
@@ -249,7 +256,7 @@ clears the inherited value, and `config unset <key>` goes back to inheriting it.
 
 Changing `agent` also removes the `model` and `effort` saved for the old one. `config set` warns if
 new jobs would have no agent. The global `runner` is read-only here. Change it with [`openmill
-runner`](#openmill-runner-rex).
+runner`](#openmill-runner-rex). Change servers with [`openmill server`](#server-commands).
 
 On a terminal, `openmill config` (or `openmill config set` with no arguments) opens an editor that
 lists every key with its current value. Pick a key, change it, and pick another or choose `Done`.
@@ -329,23 +336,76 @@ print a warning and exit with code 1.
 | `--copy`       | Copy the skill instead of linking it (`install` only)                         |
 | `--force`      | Delete whatever is at `<dir>/openmill` and install the skill (`install` only) |
 
-## Server and lifecycle commands
+## Server commands
+
+The server stores jobs and their dependencies. It's `local` unless you add another one. See [Servers
+and workers](./servers.md).
+
+### `openmill server add [name] [ssh]`
+
+Install and start a server on another machine over SSH, save it under `name`, and offer to switch to
+it. If it's already running there, this only connects to it. `ssh` is anything `ssh` accepts as a
+target, such as `user@host`. Names use lowercase letters, digits, `-`, and `_`.
+
+In a terminal, it asks for whatever you leave out. Without one, both arguments are required, and it
+doesn't switch unless you pass `--yes`.
+
+| Flag        | Description                                                       |
+| ----------- | ----------------------------------------------------------------- |
+| `-y, --yes` | Switch to it without asking, even with active jobs on the old one |
+
+### `openmill server ls`
+
+List `local` and the servers you added, and mark the active one.
+
+### `openmill server use <name>`
+
+Switch this machine to `local` or a server you added, and restart the worker on it. If this machine
+has active jobs on the current server, or openmill can't check, it asks first. Without a terminal,
+pass `--force`.
 
 ### `openmill server status`
 
-Show whether the background server is running, its PID, version, and Unix socket path.
+Show the active server, whether the worker is connected to it, its version, how many jobs are
+running and queued, and which workers are online. It doesn't start the worker, so a remote server
+isn't checked while the worker is stopped.
 
 ### `openmill server stop`
 
-Stop the background server cleanly. Running agents keep going in Rex, and openmill picks them back
-up when the server starts again.
+Stop the active server and this machine's worker. If other machines are connected to the server, it
+names them and asks first. Without a terminal, pass `--force`. Running agents keep going in Rex, and
+openmill picks them back up when it starts again. To leave a shared server running, use [`openmill
+worker stop`](#openmill-worker-stop).
+
+### `openmill server remove <name>`
+
+Forget a server you added. The server keeps its jobs and data and may still be running. If it's the
+active one, openmill switches to `local` first, with the same check as `server use`. Pass `--force`
+to skip the question.
+
+## Worker commands
+
+The worker runs the jobs you queue on this machine. Most commands start it if it isn't running.
+
+### `openmill worker status`
+
+Show the worker's version, PID, name, ID, server, socket, and log path. With a remote server, it
+also shows the state of the SSH tunnel.
+
+### `openmill worker stop`
+
+Stop the worker. A remote server keeps running, and so do agents in Rex. Use it when the worker
+should pick up a new `PATH` or environment variable.
+
+## Setup commands
 
 ### `openmill install`
 
 Run the setup wizard to configure the default agent, concurrency, workflow prompts, the optional
-[agent skill](#openmill-skill-action), and the macOS `Openmill.app` helper. It requires Node, `git`,
-and `gh`. If Rex or the agent isn't usable, the wizard asks what to do. With `--yes`, without a
-terminal, or when setup is already complete, it warns and finishes with exit code 0.
+[agent skill](#openmill-skill-action), which [server](./servers.md) to use, and the macOS
+`Openmill.app` helper. It requires Node, `git`, and `gh`. If Rex or the agent isn't usable, the
+wizard asks what to do. With `--yes`, without a terminal, or when setup is already complete, it
+warns and finishes with exit code 0.
 
 | Flag            | Description                                              |
 | --------------- | -------------------------------------------------------- |
@@ -354,9 +414,10 @@ terminal, or when setup is already complete, it warns and finishes with exit cod
 
 ### `openmill doctor`
 
-Check prerequisites and setup: Node version, `git`, the current repo's `origin` remote,
-`gh auth status`, the runner, `config.json`, `Openmill.app` on macOS, and whether the server is
-running. Prints the socket and log paths. Exits with code 1 if any check fails.
+Check prerequisites and setup: Node version, `git`, the current repo's `origin` remote, `gh auth
+status`, the runner, `config.json`, `Openmill.app` on macOS, the worker, and its connection to the
+server. If you've added a server, it also checks for `ssh`. Prints the worker's socket and log
+paths. Exits with code 1 if any check fails.
 
 The runner check covers Rex, the global default agent, and the agent's version, not per-repo
 overrides. It warns if no agent is configured.
@@ -373,8 +434,8 @@ Download and install a release through `install.sh`.
 
 ### `openmill uninstall`
 
-Stop the server and remove installed versions, CLI symlinks, installed agent skills, and
-`Openmill.app`. It keeps a copied skill you edited.
+Stop the worker and remove installed versions, CLI symlinks, installed agent skills, and
+`Openmill.app`. It keeps a copied skill you edited, and leaves remote servers alone.
 
 | Flag        | Description                                                    |
 | ----------- | -------------------------------------------------------------- |
@@ -383,12 +444,12 @@ Stop the server and remove installed versions, CLI symlinks, installed agent ski
 
 ## Environment variables
 
-| Variable              | Description                                                                                            |
-| --------------------- | ------------------------------------------------------------------------------------------------------ |
-| `OPENMILL_HOME`       | Override the state directory (defaults to `~/.openmill`)                                               |
-| `OPENMILL_DEBUG`      | Set to `1` before starting the server to log ignored reviews and debug detail                          |
-| `OPENMILL_REX_SERVER` | Address of the Rex server to use instead of your default one. Set it before the openmill server starts |
-| `GITHUB_TOKEN`        | Optional GitHub token used by `install.sh` and `openmill update`                                       |
+| Variable              | Description                                                                                   |
+| --------------------- | --------------------------------------------------------------------------------------------- |
+| `OPENMILL_HOME`       | Override the state directory (defaults to `~/.openmill`)                                      |
+| `OPENMILL_DEBUG`      | Set to `1` before starting the worker to log ignored reviews and debug detail                 |
+| `OPENMILL_REX_SERVER` | Address of the Rex server to use instead of your default one. Set it before the worker starts |
+| `GITHUB_TOKEN`        | Optional GitHub token used by `install.sh` and `openmill update`                              |
 
 See [Usage](./usage.md), [Configuration](./configuration.md), [Installation](./installation.md),
-and [How it works](./how-it-works.md).
+[Servers and workers](./servers.md), and [How it works](./how-it-works.md).

@@ -9,8 +9,9 @@ prompt. Chain related tasks with `--deps`. openmill spins up stacked git worktre
 for each job, watches GitHub PRs, runs CI and review follow-ups, and sends native desktop
 notifications when a PR needs your attention.
 
-Everything runs on your machine. There's no hosted service, no repo-level config file, and no
-`.gitignore` churn.
+Jobs run on your machine. There's no hosted service, no repo-level config file, and no `.gitignore`
+churn. If you work on several machines, they can [share one dependency graph](#several-machines)
+over SSH.
 
 ## Runner and agent
 
@@ -93,7 +94,7 @@ Watch jobs from the terminal:
 ```sh
 openmill ls
 openmill watch
-openmill show eng-142
+openmill show eng-142                # where it runs, its Rex tab, branch, and PR
 openmill prune --dry-run
 ```
 
@@ -108,15 +109,27 @@ stacked children.
 Run `openmill prune` to clean up finished jobs. It also removes the worktrees and branches of
 closed and cancelled jobs as long as nothing would be lost.
 
+## Several machines
+
+By default, each machine keeps its own jobs. To stack jobs across machines, pick one you can reach
+over SSH to be the server. It only needs Node 24. Then run this on each machine that runs jobs:
+
+```sh
+openmill server add homelab you@homelab.example.com
+```
+
+Each job still runs on the machine where you queued it, with that machine's agents and config, but
+`--deps`, `ls`, and `cancel` work across all of them. See [Servers and workers](docs/servers.md).
+
 ## Troubleshooting
 
 - Run `openmill doctor` to check prerequisites and setup. See
   [CLI reference](docs/cli.md#openmill-doctor).
-- Read the server log at `~/.openmill/server.log`.
-- For more detail, stop the server and start it again with debug logging:
+- Read the worker log at `~/.openmill/worker.log`.
+- For more detail, stop the worker and start it again with debug logging:
 
   ```sh
-  openmill server stop
+  openmill worker stop
   OPENMILL_DEBUG=1 openmill ls
   ```
 
@@ -125,7 +138,7 @@ closed and cancelled jobs as long as nothing would be lost.
   - The repo has no `origin` remote: openmill pushes branches to `origin`, so add one with
     `git remote add origin <url>`.
   - A job fails because its runner isn't installed: install it, then run `openmill requeue <id>`. If
-    the job fails the same way again, run `openmill server stop` first so the server picks up your
+    the job fails the same way again, run `openmill worker stop` first so the worker picks up your
     new `PATH`.
   - A Linear, Jira, or Notion job stalls in `needs_input`: configure that MCP server in the agent
     itself.
@@ -137,6 +150,7 @@ closed and cancelled jobs as long as nothing would be lost.
 - [Usage](docs/usage.md): choosing an agent, queueing targets, stacked `--deps`, interactive mode,
   watching jobs, and customizing prompts
 - [CLI reference](docs/cli.md): every command, flag, and environment variable
+- [Servers and workers](docs/servers.md): sharing a dependency graph between machines over SSH
 - [How it works](docs/how-it-works.md): how jobs are tracked, ETag and GraphQL PR watching,
   restacking, job states, and known limits
 - [Configuration](docs/configuration.md): `~/.openmill/config.json`, JSON Schema autocomplete,

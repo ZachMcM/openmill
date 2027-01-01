@@ -64,7 +64,9 @@ On first install, `openmill install` runs an interactive wizard that configures:
 3. Workflow prompts: keep the built-in `feature` and `followup` prompts or customize them in your
    editor.
 4. The [agent skill](./usage.md#agent-skill): which skill directories to install it in, if any.
-5. On macOS, compilation and local ad-hoc signing of `~/.openmill/Openmill.app` for native desktop
+5. Which server keeps track of your jobs: `local`, or [one you share between machines](./servers.md)
+   over SSH.
+6. On macOS, compilation and local ad-hoc signing of `~/.openmill/Openmill.app` for native desktop
    notifications.
 
 The wizard writes `setupComplete: true` to `~/.openmill/config.json` alongside
@@ -98,9 +100,9 @@ Without questions to answer, the commands behave differently:
 `git`, `gh`, and Node 24 are always required.
 
 `openmill add` still accepts jobs while Rex is missing, but each job moves to `failed` when it
-starts, with a reason that says what to install. After you install it, run `openmill requeue
-<id>`. You don't need to run `openmill runner` again. If the job fails the same way, the background
-server is still using your old `PATH`. Run `openmill server stop`, then requeue the job.
+starts, with a reason that says what to install. After you install it, run `openmill requeue <id>`.
+You don't need to run `openmill runner` again. If the job fails the same way, the background worker
+is still using your old `PATH`. Run `openmill worker stop`, then requeue the job.
 
 Rex starts agents through a login shell, so the agent must also be on the `PATH` your login shell
 sets up. If a job says Rex couldn't find the agent, check that first.
@@ -117,8 +119,8 @@ custom shell commands.
   icon (`LSUIElement`), sends notifications through `UNUserNotificationCenter`, and opens the PR
   when you click a banner. If `swiftc` is missing, install skips building `Openmill.app` and prints
   an `xcode-select --install` reminder. There's no `osascript` fallback.
-- **Linux.** The server runs `notify-send -a openmill -i <icon>`. If `notify-send` isn't
-  installed, the server disables desktop notifications for that run and logs once.
+- **Linux.** The worker runs `notify-send -a openmill -i <icon>`. If `notify-send` isn't installed,
+  the worker disables desktop notifications for that run and logs once.
 
 Turn notifications off at any time with `openmill config set notify_desktop false`. See
 [Configuration](./configuration.md) for all config keys.
@@ -135,7 +137,8 @@ openmill update --force
 `openmill update` fetches `install.sh` from GitHub Releases and runs it with the flags you passed.
 It keeps your `config.json`, skips the setup wizard when `setupComplete` is `true`, refreshes
 installed copies of the agent skill and `Openmill.app` when their sources change, and stops a
-running server from an older version so the next command starts the new one.
+running worker from an older version so the next command starts the new one. The new worker also
+upgrades a [shared server](./servers.md#updates) that is older.
 
 With `--prerelease`, openmill picks the highest semver tag across both stable releases and
 `-rc.<n>` prereleases.
@@ -151,10 +154,11 @@ openmill uninstall --purge
 openmill uninstall --purge --yes
 ```
 
-`openmill uninstall` stops the background server and removes installed versions, CLI symlinks,
+`openmill uninstall` stops the background worker and removes installed versions, CLI symlinks,
 installed agent skills, and `~/.openmill/Openmill.app`. It leaves your config and database under
 `~/.openmill` alone unless you pass `--purge`. `--purge` asks before deleting `~/.openmill`. Add
-`--yes` to skip the prompt (required when stdin isn't a terminal).
+`--yes` to skip the prompt (required when stdin isn't a terminal). It doesn't touch servers on other
+machines.
 
-Next: [Usage](./usage.md), [CLI reference](./cli.md), [How it works](./how-it-works.md), or
-[Configuration](./configuration.md).
+Next: [Usage](./usage.md), [CLI reference](./cli.md), [Servers and workers](./servers.md), [How it
+works](./how-it-works.md), or [Configuration](./configuration.md).

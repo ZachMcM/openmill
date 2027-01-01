@@ -4,6 +4,9 @@ All configuration lives in a single root file at `~/.openmill/config.json` (or
 `$OPENMILL_HOME/config.json`). openmill never writes config files inside your repos, so there's
 no `.gitignore` churn in company repos.
 
+The file belongs to this machine. If you [share a server](./servers.md) with other machines, each
+one keeps its own config, and a job uses the config of the machine that queued it.
+
 Whenever openmill writes `config.json`, it writes `~/.openmill/config.schema.json` beside it and
 sets `"$schema": "./config.schema.json"` at the top of `config.json`. Editors that support JSON
 Schema give autocomplete and inline validation automatically.
@@ -60,21 +63,24 @@ ignores its `agent`, `model`, and `effort`.
 
 ## Global keys
 
-| Key                 | Default | Meaning                                                                                 |
-| ------------------- | ------- | --------------------------------------------------------------------------------------- |
-| `setupComplete`     | `false` | Set to `true` after `openmill install` completes so future updates skip the wizard      |
-| `runner`            | `rex`   | Where new jobs run. `rex` is the only runner                                            |
-| `agent`             | unset   | Default agent for new jobs. Without one, each job needs `--agent`                       |
-| `model`             | unset   | Default model for new jobs                                                              |
-| `effort`            | unset   | Default effort for new jobs                                                             |
-| `concurrency`       | `2`     | Maximum jobs running at once. `needs_input` jobs don't count                            |
-| `notify_desktop`    | `true`  | Enable native desktop notifications (`Openmill.app` on macOS, `notify-send` on Linux)   |
-| `trusted_bots`      | `[]`    | Bot GitHub logins whose reviews and comments trigger follow-ups                         |
-| `review_push`       | `wait`  | `wait` or `auto` for pushes from review follow-ups and conflict reconciliation runs     |
-| `ci_push`           | `auto`  | `wait` or `auto` for pushes from CI follow-ups                                          |
-| `followup_attempts` | `3`     | Consecutive follow-up or conflict runs on the same issue before moving to `needs_input` |
-| `prompts`           | `{}`    | Global instruction overrides for `feature` and `followup` runs                          |
-| `repos`             | `{}`    | Per-repo overrides keyed by absolute git repository root path                           |
+| Key                 | Default  | Meaning                                                                                      |
+| ------------------- | -------- | -------------------------------------------------------------------------------------------- |
+| `setupComplete`     | `false`  | Set to `true` after `openmill install` completes so future updates skip the wizard           |
+| `workerName`        | hostname | What other machines on the same server call this one                                         |
+| `activeServer`      | `local`  | The server to use. Change it with [`openmill server use`](./cli.md#openmill-server-use-name) |
+| `servers`           | `{}`     | Servers you added with `openmill server add`, as `{ "<name>": { "ssh": "user@host" } }`      |
+| `runner`            | `rex`    | Where new jobs run. `rex` is the only runner                                                 |
+| `agent`             | unset    | Default agent for new jobs. Without one, each job needs `--agent`                            |
+| `model`             | unset    | Default model for new jobs                                                                   |
+| `effort`            | unset    | Default effort for new jobs                                                                  |
+| `concurrency`       | `2`      | Maximum jobs running at once. `needs_input` jobs don't count                                 |
+| `notify_desktop`    | `true`   | Enable native desktop notifications (`Openmill.app` on macOS, `notify-send` on Linux)        |
+| `trusted_bots`      | `[]`     | Bot GitHub logins whose reviews and comments trigger follow-ups                              |
+| `review_push`       | `wait`   | `wait` or `auto` for pushes from review follow-ups and conflict reconciliation runs          |
+| `ci_push`           | `auto`   | `wait` or `auto` for pushes from CI follow-ups                                               |
+| `followup_attempts` | `3`      | Consecutive follow-up or conflict runs on the same issue before moving to `needs_input`      |
+| `prompts`           | `{}`     | Global instruction overrides for `feature` and `followup` runs                               |
+| `repos`             | `{}`     | Per-repo overrides keyed by absolute git repository root path                                |
 
 ## Runner, agent, model, and effort
 
@@ -170,7 +176,7 @@ openmill config unset rex_worktree_setup --repo .
 Use single quotes when the command has variables, so your shell doesn't expand them first.
 
 openmill runs the command with `sh -c` in the new worktree, before it opens the agent's tab. The
-command gets the server's environment plus:
+command gets the worker's environment plus:
 
 | Variable                 | Value                                   |
 | ------------------------ | --------------------------------------- |
@@ -183,11 +189,11 @@ command gets the server's environment plus:
   worktree was deleted and openmill had to recreate it. Worktrees that existed before you set the
   command don't run it.
 - **Failures.** If the command exits with an error or takes longer than 5 minutes, the job moves to
-  `failed` with the end of the output as the reason, and no agent starts. `~/.openmill/server.log`
+  `failed` with the end of the output as the reason, and no agent starts. `~/.openmill/worker.log`
   has more of the output. After you fix the problem, `openmill requeue <id>` runs the command again.
 - **Background processes.** openmill waits until everything holding the command's output has exited,
   so redirect the output of anything you leave running, such as `my-daemon >/dev/null 2>&1 &`.
-- **Stopping the server.** `openmill server stop` also stops a running setup and fails its job.
+- **Stopping the worker.** `openmill worker stop` also stops a running setup and fails its job.
   Requeue the job to run setup again.
 - **Generated files.** Make sure git ignores whatever the command creates. Otherwise openmill treats
   the worktree as having uncommitted changes, which blocks follow-ups and cleanup.
@@ -272,5 +278,5 @@ and a link to the thread if one was saved. openmill can't open their threads or 
 restacks for them any more, and it keeps their worktrees. You can't requeue a failed one. Add its
 target again with the same `--id` and `--force` to start it over in Rex.
 
-See [CLI reference](./cli.md), [Usage](./usage.md), [Installation](./installation.md), and
-[How it works](./how-it-works.md).
+See [CLI reference](./cli.md), [Usage](./usage.md), [Installation](./installation.md), [Servers and
+workers](./servers.md), and [How it works](./how-it-works.md).
