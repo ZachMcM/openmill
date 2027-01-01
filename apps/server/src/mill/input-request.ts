@@ -74,7 +74,7 @@ async function jobAt(ctx: MillDeps, worktree: string): Promise<StateJob> {
   const found: StateJob[] = [];
 
   for (const job of ctx.state.ownedJobs()) {
-    if (samePath(job.worktreePath, worktree) && (await ownsWorktree(job, worktree))) {
+    if (samePath(job.worktreePath, worktree) && (await isOnJobBranch(job, worktree))) {
       found.push(job);
     }
   }
@@ -101,7 +101,7 @@ async function jobAt(ctx: MillDeps, worktree: string): Promise<StateJob> {
 }
 
 // Another clone or branch can replace a worktree that was removed.
-async function ownsWorktree(job: StateJob, worktree: string): Promise<boolean> {
+async function isOnJobBranch(job: StateJob, worktree: string): Promise<boolean> {
   try {
     const [repo, current, branch] = await Promise.all([
       gitDirs(job.repoPath),

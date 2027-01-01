@@ -284,6 +284,7 @@ export class Mill {
       running: serverStatus?.running ?? countRunning(owned),
       queued: serverStatus?.queued ?? owned.filter((job) => job.state === "queued").length,
       serverVersion: serverStatus?.version ?? null,
+      serverProtocolVersion: serverStatus?.protocolVersion ?? null,
       workers: serverStatus?.workers ?? [],
     };
   }

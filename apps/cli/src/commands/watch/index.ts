@@ -221,10 +221,11 @@ async function watch(options: ListOptions): Promise<void> {
       const result = await activeClient.jobs.cancel(job.id, { repoId: job.repoId });
 
       const note = cancelNote(job.id, result);
+      const outcome = result.offlineWorker === undefined ? `is ${result.state}; ` : "";
 
       return {
         tone: result.stillRunning ? "warn" : "success",
-        text: `${job.id} is ${result.state}${note ? `; ${note}` : ""}`,
+        text: note ? `${job.id} ${outcome}${note}` : `${job.id} is ${result.state}`,
       };
     });
   };
@@ -295,6 +296,11 @@ async function watch(options: ListOptions): Promise<void> {
     }
 
     if (!interactive || !latest || !client) {
+      return;
+    }
+
+    // The worker may come back on another server, where the same ID is a different job.
+    if (disconnected && key.kind === "action") {
       return;
     }
 
@@ -414,6 +420,7 @@ async function watch(options: ListOptions): Promise<void> {
 
       if (tty) {
         disconnected = true;
+        view = { ...view, confirmCancelKey: null };
         render();
       }
 

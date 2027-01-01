@@ -55,16 +55,25 @@ function olderThan(value: string): string {
   }
 }
 
-function formatPrune({ pruned, held, keptWorktrees }: PruneResult, dryRun: boolean): string {
+function formatPrune(
+  { pruned, pending, held, keptWorktrees }: PruneResult,
+  dryRun: boolean,
+): string {
   const count = `${pruned.length} ${pruned.length === 1 ? "job" : "jobs"}`;
   const lines = [
     pruned.length === 0
-      ? pc.dim("no jobs to prune")
+      ? pc.dim(pending.length === 0 ? "no jobs to prune" : "no jobs pruned yet")
       : dryRun
         ? `would prune ${count}:`
         : `pruned ${count}:`,
     ...pruned.map((job) => `  ${pc.bold(job.id)} ${state(job.state)}`),
   ];
+
+  for (const [worker, jobs] of Map.groupBy(pending, (job) => job.worker)) {
+    const ids = jobs.map((job) => job.id).join(", ");
+
+    lines.push(`queued for ${worker}, which removes their worktrees when it's online: ${ids}`);
+  }
 
   for (const job of held) {
     const verb = job.dependents.length === 1 ? "depends" : "depend";

@@ -70,6 +70,7 @@ export function cancelStateJob(
     return {
       state: "cancelled" as const,
       workerId: current.workerId,
+      workerName: current.workerName,
       workerOnline: current.workerId !== null && presence.isOnline(current.workerId),
       pendingInterrupt,
     };

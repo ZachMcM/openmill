@@ -50,6 +50,8 @@ async function addStackedJob(id: string, base: string): Promise<StateJob> {
     baseBranch: `origin/${base}`,
     prBaseBranch: base,
     prUrl: `https://github.com/org/repo/pull/${id}`,
+    // These worktrees are made before the job, which openmill never does.
+    createdAt: new Date(0),
     state: "done",
   });
 

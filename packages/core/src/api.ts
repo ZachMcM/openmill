@@ -25,6 +25,7 @@ export interface WorkerStatus {
   running: number;
   queued: number;
   serverVersion: string | null;
+  serverProtocolVersion: number | null;
   workers: WorkerPresence[];
 }
 
@@ -203,6 +204,8 @@ export interface CancelResult {
   state: JobState;
   stillRunning: boolean;
   interrupted: boolean;
+  // The offline worker that still has to stop the job's agent.
+  offlineWorker?: string;
 }
 
 export interface RequeueResult {
@@ -241,6 +244,8 @@ export interface PrunedJob {
 
 export interface PruneResult {
   pruned: PrunedJob[];
+  // Jobs on other machines, deleted once their worker has cleaned up their worktrees.
+  pending: Array<PrunedJob & { worker: string }>;
   held: Array<PrunedJob & { dependents: string[] }>;
   keptWorktrees: Array<{ id: string; worktree: string; reason: string }>;
 }

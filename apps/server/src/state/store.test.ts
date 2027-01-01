@@ -322,6 +322,7 @@ describe("StateStore atomic launch, cancel, requeue, prune, and worker ops", () 
     expect(cancelled).toEqual({
       state: "cancelled",
       workerId: WORKER_A.workerId,
+      workerName: WORKER_A.workerName,
       workerOnline: true,
       pendingInterrupt: true,
     });

@@ -159,6 +159,7 @@ async function runClientSuite(client: StateClient): Promise<void> {
   expect(cancelRes).toEqual({
     state: "cancelled",
     workerId: "worker-a",
+    workerName: "macbook",
     workerOnline: true,
     pendingInterrupt: true,
   });

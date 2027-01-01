@@ -17,13 +17,14 @@ import { createRexRunner } from "../runner/rex/index.ts";
 import { setUpWorktree } from "../runner/rex/worktree.ts";
 import { gitDirs, openNewBranch } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
+import { removeWorktreeIfSafe } from "./lifecycle.ts";
 import { launch } from "./session.ts";
 import { TEST_WORKER_ID, makeMillDeps } from "./test-helpers.ts";
 
 const BRANCH = "openmill/job-1";
 
 // Stands in for the rex CLI. It records whether setup had finished when a tab opened, and reports
-// every block as closed so that a second launch reopens the job's tab.
+// every block as closed so that a second launch reopens the job's tab, unless TEST_LIVE is set.
 const FAKE_REX = `#!/bin/sh
 case "$*" in
   version) echo "rex 1.0.0" ;;
@@ -31,6 +32,13 @@ case "$*" in
   *" new openmill "*)
     if [ -f "$TEST_WORKTREE/setup" ]; then echo ready; else echo bare; fi >> "$TEST_TABS"
     echo '{"session_id":"session-1","initial_windows":[{"block_ids":["block-1"]}]}' ;;
+  *" process")
+    [ -n "$TEST_LIVE" ] || { echo "not found" >&2; exit 3; }
+    echo '{"foreground":{"pid":1,"name":"claude"}}' ;;
+  *" program_status")
+    echo '{"records":[{"state":"idle","updated_at":"2026-01-01T00:00:00Z","owner":{"pid":1,"name":"claude"}}]}' ;;
+  *"send -b "*) cat >> "$TEST_SENT" ;;
+  *"send-key "*) ;;
   *) echo "not found" >&2; exit 3 ;;
 esac
 `;
@@ -69,6 +77,7 @@ beforeEach(() => {
   vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH}`);
   vi.stubEnv("TEST_WORKTREE", worktree);
   vi.stubEnv("TEST_TABS", join(dir, "tabs"));
+  vi.stubEnv("TEST_SENT", join(dir, "sent"));
 
   const log = (message: string) => void logged.push(message);
   const rex = createRexRunner(join(dir, "rex-session"), log);
@@ -162,8 +171,38 @@ describe("rex_worktree_setup", () => {
     expect(runs()).toEqual(["ran"]);
   });
 
+  it("leaves a worktree alone that a job on another server created", async () => {
+    await openNewBranch(repo, worktree, BRANCH, "main", { key: job.key, createdAt: 0 });
+
+    expect(await run("touch setup")).toMatchObject({ state: "failed", threadId: null });
+    expect(latestRun(db, job.key)?.result?.reason).toMatch(/belongs to another job/);
+    expect(tabs()).toEqual([]);
+
+    const refused = ctx.state.getJob(job.key);
+
+    expect(refused && (await removeWorktreeIfSafe(ctx, refused))).toBeUndefined();
+    expect(existsSync(worktree)).toBe(true);
+    expect(git(repo, "branch", "--list", BRANCH)).toContain(BRANCH);
+  });
+
+  it("doesn't resume a live session once another job has the worktree", async () => {
+    await run("touch setup");
+    vi.stubEnv("TEST_LIVE", "1");
+
+    expect(await run("touch setup")).toMatchObject({ state: "running" });
+
+    const sent = readFileSync(join(dir, "sent"), "utf8");
+
+    git(repo, "worktree", "remove", "--force", worktree);
+    await openNewBranch(repo, worktree, BRANCH, "main", { key: job.key, createdAt: 0 });
+
+    expect(await run("touch setup")).toMatchObject({ state: "failed" });
+    expect(latestRun(db, job.key)?.result?.reason).toMatch(/belongs to another job/);
+    expect(readFileSync(join(dir, "sent"), "utf8")).toBe(sent);
+  });
+
   it("stops everything the command started when it times out", async () => {
-    await openNewBranch(repo, worktree, BRANCH, "main");
+    await openNewBranch(repo, worktree, BRANCH, "main", { key: 1, createdAt: 0 });
 
     const { gitDir } = await gitDirs(worktree);
     const input = {

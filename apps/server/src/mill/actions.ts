@@ -122,10 +122,17 @@ export async function cancelJobById(
 
   ctx.onSchedule();
 
+  const stillRunning = result.pendingInterrupt && !result.workerOnline;
+  const offlineWorker =
+    stillRunning && result.workerId !== null && result.workerId !== ctx.workerId
+      ? (result.workerName ?? result.workerId)
+      : undefined;
+
   return {
     state: result.state,
     interrupted: false,
-    stillRunning: result.pendingInterrupt && !result.workerOnline,
+    stillRunning,
+    offlineWorker,
   };
 }
 
@@ -333,6 +340,7 @@ export async function pruneJobsAction(
   if (dryRun) {
     return {
       pruned: response.pruned.map(({ id, repo: jobRepo, state }) => ({ id, repo: jobRepo, state })),
+      pending: [],
       held: response.held.map(({ id, repo: jobRepo, state, dependents }) => ({
         id,
         repo: jobRepo,
@@ -350,10 +358,17 @@ export async function pruneJobsAction(
     repo: jobRepo,
     state,
   }));
+  const pending: PruneResult["pending"] = [];
   const keptWorktrees = [...response.keptWorktrees];
 
   for (const job of response.pendingCleanup) {
     if (job.workerId !== ctx.workerId) {
+      pending.push({
+        id: job.id,
+        repo: job.repo,
+        state: job.state,
+        worker: job.workerName ?? job.workerId ?? "another worker",
+      });
       continue;
     }
 
@@ -372,6 +387,7 @@ export async function pruneJobsAction(
 
   return {
     pruned,
+    pending,
     held: response.held.map(({ id, repo: jobRepo, state, dependents }) => ({
       id,
       repo: jobRepo,

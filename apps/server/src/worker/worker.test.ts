@@ -401,6 +401,33 @@ describe("Worker over StateClient", () => {
       return list.jobs.some((job) => job.id === "victim") ? undefined : true;
     });
 
+    const startOnA = async (id: string) => {
+      await cliA.jobs.add({
+        repo: repoA,
+        id,
+        idSource: "explicit",
+        target: { kind: "prompt", text: "keep running while offline" },
+        dependsOn: [],
+        base: "main",
+        interactive: false,
+        force: false,
+      });
+      await waitFor(() => {
+        const job = workerA.mill.state.findJob(REPO_ID, id);
+
+        return job?.threadId === `block-a-${id}` ? job : undefined;
+      }, `${id} to start`);
+    };
+
+    await startOnA("stopped");
+    await cliB.jobs.cancel("stopped", repoB);
+    await waitFor(async () => {
+      const detail = await cliB.jobs.get("stopped", repoB);
+
+      return detail.pendingAction === null ? detail : undefined;
+    }, "stopped to be cancelled");
+    await startOnA("abandoned");
+
     // 4. Worker A goes offline; Worker B's PrWatcher detects parent merged -> parent moves to
     //    merged and child receives restack.
     await workerA.close();
@@ -410,6 +437,19 @@ describe("Worker over StateClient", () => {
       return status.workers.find((w) => w.name === "mac-studio")?.online === false
         ? status
         : undefined;
+    });
+
+    // Cancelling and pruning its jobs says that Worker A still has to act on them. Prune leaves out
+    // a job whose agent Worker A hasn't stopped yet.
+    expect(await cliB.jobs.cancel("abandoned", repoB)).toEqual({
+      state: "cancelled",
+      interrupted: false,
+      stillRunning: true,
+      offlineWorker: "mac-studio",
+    });
+    expect(await cliB.jobs.prune({ states: ["cancelled"], dryRun: false })).toMatchObject({
+      pruned: [],
+      pending: [{ id: "stopped", state: "cancelled", worker: "mac-studio" }],
     });
 
     parentMerged = true;

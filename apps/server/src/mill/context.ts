@@ -23,6 +23,7 @@ export function sessionRef(job: StateJob, threadId: string, run: StateRun | unde
     repoPath: job.repoPath,
     worktreePath: job.worktreePath,
     branchName: job.branchName,
+    owner: job,
     jobId: job.id,
     prLabel: prLabel(job),
     agent: run?.agent ?? job.agent,

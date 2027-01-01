@@ -1,13 +1,17 @@
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { canonicalRepoId, type BranchState } from "@openmill/core";
+import { canonicalRepoId, type BranchState, type StateJob } from "@openmill/core";
 import { exec } from "./exec.ts";
 
 interface WorktreeInfo {
   path: string;
   branch: string | null;
 }
+
+// Two servers can each have a job with the same ID, and so the same worktree path. Keys can match
+// across servers too, so the creation time tells those jobs apart.
+export type WorktreeOwner = Pick<StateJob, "key" | "createdAt">;
 
 const repoLocks = new Map<string, Promise<unknown>>();
 
@@ -192,7 +196,10 @@ export async function ensureWorktree(
   path: string,
   branch: string,
   start: string,
+  owner: WorktreeOwner,
 ): Promise<void> {
+  await assertOwnsWorktree(path, owner);
+
   if (existsSync(path)) {
     return;
   }
@@ -214,7 +221,46 @@ export async function ensureWorktree(
     await exec("git", ["worktree", "add", "--no-track", path, "-b", branch, start], repo);
   }
 
-  await writeFile(setupMarker((await gitDirs(path)).gitDir), "");
+  const { gitDir } = await gitDirs(path);
+
+  await writeFile(ownerMarker(gitDir), ownerId(owner));
+  await writeFile(setupMarker(gitDir), "");
+}
+
+function ownerMarker(gitDir: string): string {
+  return join(gitDir, "openmill-owner");
+}
+
+function ownerId({ key, createdAt }: WorktreeOwner): string {
+  return `${key} ${createdAt}`;
+}
+
+// A worktree that doesn't exist is free for the job to create.
+export async function ownsWorktree(path: string, owner: WorktreeOwner): Promise<boolean> {
+  if (!existsSync(path)) {
+    return true;
+  }
+
+  const { gitDir } = await gitDirs(path);
+  const marker = ownerMarker(gitDir);
+
+  if (existsSync(marker)) {
+    return (await readFile(marker, "utf8")) === ownerId(owner);
+  }
+
+  // Older versions didn't record an owner. Git writes commondir only when it adds a worktree, which
+  // openmill does after the job is created. A main repository doesn't have the file.
+  const commonDir = join(gitDir, "commondir");
+
+  return !existsSync(commonDir) || (await stat(commonDir)).mtimeMs >= owner.createdAt;
+}
+
+export async function assertOwnsWorktree(path: string, owner: WorktreeOwner): Promise<void> {
+  if (!(await ownsWorktree(path, owner))) {
+    throw new Error(
+      `the worktree at ${path} belongs to another job, which may be on another server (see openmill server ls). Queue this one again with a different --id, or remove that worktree once nothing needs it`,
+    );
+  }
 }
 
 // Exists from when openmill creates a worktree until its setup finishes, so a setup that failed or
@@ -224,16 +270,17 @@ export function setupMarker(gitDir: string): string {
 }
 
 // Leaves an existing worktree alone, since it can hold work that was never committed.
-export async function restoreWorktree(repo: string, path: string, branch: string): Promise<void> {
-  if (existsSync(path)) {
-    return;
-  }
-
-  if (!(await branchExists(repo, branch))) {
+export async function restoreWorktree(
+  repo: string,
+  path: string,
+  branch: string,
+  owner: WorktreeOwner,
+): Promise<void> {
+  if (!existsSync(path) && !(await branchExists(repo, branch))) {
     await git(repo, ["fetch", "origin"]);
   }
 
-  await ensureWorktree(repo, path, branch, `origin/${branch}`);
+  await ensureWorktree(repo, path, branch, `origin/${branch}`, owner);
 }
 
 export function samePath(a: string, b: string): boolean {
@@ -315,14 +362,18 @@ export async function fetchOriginHead(repoPath: string, branchName: string): Pro
   return git(repoPath, ["rev-parse", `origin/${branchName}`]);
 }
 
-export async function fetchBranch(job: {
-  repoPath: string;
-  worktreePath: string;
-  branchName: string;
-}): Promise<string> {
+export async function fetchBranch(
+  job: WorktreeOwner & Pick<StateJob, "repoPath" | "worktreePath" | "branchName">,
+): Promise<string> {
   const head = await fetchOriginHead(job.repoPath, job.branchName);
 
-  await ensureWorktree(job.repoPath, job.worktreePath, job.branchName, `origin/${job.branchName}`);
+  await ensureWorktree(
+    job.repoPath,
+    job.worktreePath,
+    job.branchName,
+    `origin/${job.branchName}`,
+    job,
+  );
 
   return head;
 }
@@ -344,8 +395,9 @@ export async function openNewBranch(
   path: string,
   branch: string,
   start: string,
+  owner: WorktreeOwner,
 ): Promise<void> {
-  await ensureWorktree(repo, path, branch, start);
+  await ensureWorktree(repo, path, branch, start, owner);
   await assertHasBranch(repo, path, branch);
 }
 
@@ -354,8 +406,9 @@ export async function openPublishedBranch(
   repo: string,
   path: string,
   branch: string,
+  owner: WorktreeOwner,
 ): Promise<void> {
-  await fetchBranch({ repoPath: repo, worktreePath: path, branchName: branch });
+  await fetchBranch({ ...owner, repoPath: repo, worktreePath: path, branchName: branch });
   await assertHasBranch(repo, path, branch);
 
   if ((await git(path, ["rev-list", "--count", `HEAD..origin/${branch}`])) === "0") {
@@ -375,7 +428,10 @@ export async function openStartedWorktree(
   repo: string,
   path: string,
   branch: string,
+  owner: WorktreeOwner,
 ): Promise<void> {
+  await assertOwnsWorktree(path, owner);
+
   if ((await checkedOutBranch(path)) !== branch) {
     throw new Error(notOnBranch(path, branch));
   }

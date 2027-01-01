@@ -110,7 +110,7 @@ async function startRun(
 
   if (!readiness.ok) {
     throw new Error(
-      `${readiness.reason}. Once that's fixed, run openmill requeue ${job.id}. If it already is, run openmill server stop first.`,
+      `${readiness.reason}. Once that's fixed, run openmill requeue ${job.id}. If it already is, run openmill worker stop first.`,
     );
   }
 
@@ -210,6 +210,7 @@ async function startRun(
       baseBranch: existingBranch ? `origin/${job.branchName}` : branches.baseBranch,
       branchName: job.branchName,
       worktreePath: job.worktreePath,
+      owner: job,
       interactive: job.interactive,
       existingBranch,
       takeover: job.takeover !== null,

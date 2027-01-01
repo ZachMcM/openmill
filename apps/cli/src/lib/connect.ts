@@ -1,14 +1,19 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
-import { resolvePaths } from "@openmill/core";
-import { probeLegacyDaemon, stopLegacyDaemon, type LegacyProbe } from "@openmill/server";
-import { createClient, type Client, type ServerStatus } from "@openmill/server/client";
+import { resolvePaths, type WorkerStatus } from "@openmill/core";
+import {
+  findLiveDaemonOwner,
+  probeLegacyDaemon,
+  stopLegacyDaemon,
+  type LegacyProbe,
+} from "@openmill/server";
+import { createClient, type Client } from "@openmill/server/client";
 import pkg from "../../package.json" with { type: "json" };
 import { spin } from "./ui.ts";
 
 const TIMEOUT_MS = 10_000;
 
-export async function serverStatus(client: Client): Promise<Partial<ServerStatus> | undefined> {
+export async function workerStatus(client: Client): Promise<WorkerStatus | undefined> {
   try {
     return await client.status();
   } catch {
@@ -17,7 +22,7 @@ export async function serverStatus(client: Client): Promise<Partial<ServerStatus
 }
 
 export async function isRunning(client: Client): Promise<boolean> {
-  return (await serverStatus(client)) !== undefined;
+  return (await workerStatus(client)) !== undefined;
 }
 
 export function legacyDaemonStatus(): Promise<LegacyProbe> {
@@ -28,7 +33,10 @@ export function stopLegacyServer(): Promise<boolean> {
   return stopLegacyDaemon(resolvePaths());
 }
 
-async function waitFor(condition: () => Promise<boolean>, isDone = () => false): Promise<boolean> {
+export async function waitFor(
+  condition: () => Promise<boolean>,
+  isDone = () => false,
+): Promise<boolean> {
   const deadline = Date.now() + TIMEOUT_MS;
 
   while (Date.now() < deadline && !isDone()) {
@@ -42,10 +50,19 @@ async function waitFor(condition: () => Promise<boolean>, isDone = () => false):
   return false;
 }
 
-export async function stopServer(client: Client): Promise<void> {
+// A daemon closes its socket before it releases its lock, and another can't start until then.
+export function isUnlocked(pidPath: string): boolean {
+  return findLiveDaemonOwner({ pid: pidPath, workerPid: pidPath }) === undefined;
+}
+
+export async function stopWorker(client: Client): Promise<void> {
+  const paths = resolvePaths();
+
   await client.shutdown();
 
-  if (!(await waitFor(async () => !(await isRunning(client))))) {
+  const stopped = async () => !(await isRunning(client)) && isUnlocked(paths.workerPid);
+
+  if (!(await waitFor(stopped))) {
     throw new Error("the openmill worker didn't stop");
   }
 }
@@ -56,14 +73,14 @@ export function localClient(): Client {
 
 export async function connect(): Promise<Client> {
   const client = localClient();
-  const status = await serverStatus(client);
+  const status = await workerStatus(client);
 
   if (status) {
     if (status.version === pkg.version) {
       return client;
     }
 
-    await spin("restarting the openmill worker", () => stopServer(client));
+    await spin("restarting the openmill worker", () => stopWorker(client));
   }
 
   return spin("starting the openmill worker", () => start(client));
