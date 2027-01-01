@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AgentName } from "@openmill/core";
 import { ApiError } from "../../http/validate.ts";
-import { gitDirs, restoreWorktree, samePath, withRepoLock } from "../../sys/git.ts";
+import {
+  assertOwnsWorktree,
+  gitDirs,
+  restoreWorktree,
+  samePath,
+  withRepoLock,
+} from "../../sys/git.ts";
 import type {
   ReopenInput,
   Runner,
@@ -237,7 +243,7 @@ export function createRexRunner(
       }
 
       await closeTab(threadId);
-      await restoreWorktree(repoPath, worktreePath, branchName);
+      await restoreWorktree(repoPath, worktreePath, branchName, session.owner);
 
       return gitDirs(worktreePath);
     });
@@ -384,6 +390,9 @@ export function createRexRunner(
 
     async send(session) {
       const { threadId, message, agent, isCurrent } = session;
+
+      // The job's tab can outlive its worktree, and another job can have the path by now.
+      await assertOwnsWorktree(session.worktreePath, session.owner);
 
       if (await isGone(session)) {
         return reopen(session);

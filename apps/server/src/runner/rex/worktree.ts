@@ -36,14 +36,15 @@ export function prepareWorktree({
   baseBranch,
   existingBranch,
   takeover,
+  owner,
 }: StartSessionInput): Promise<void> {
   if (takeover && existsSync(worktreePath)) {
-    return openStartedWorktree(repoPath, worktreePath, branchName);
+    return openStartedWorktree(repoPath, worktreePath, branchName, owner);
   }
 
   return existingBranch
-    ? openPublishedBranch(repoPath, worktreePath, branchName)
-    : openNewBranch(repoPath, worktreePath, branchName, baseBranch);
+    ? openPublishedBranch(repoPath, worktreePath, branchName, owner)
+    : openNewBranch(repoPath, worktreePath, branchName, baseBranch, owner);
 }
 
 // Runs the setup command unless it already finished in this worktree. Run it without the repo lock,

@@ -97,6 +97,8 @@ function addStarted(job: Partial<NewJob> = {}, run: Partial<NewRun> = {}): Job {
     workerId: TEST_WORKER_ID,
     state: "running",
     threadId: "block-1",
+    // These worktrees are made before the job, which openmill never does.
+    createdAt: new Date(0),
     ...job,
   });
 

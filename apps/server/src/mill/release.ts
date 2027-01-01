@@ -1,7 +1,14 @@
 import type { RunnerName, StateJob } from "@openmill/core";
 import type { ApiError } from "../http/validate.ts";
 import { errorDetail } from "../sys/exec.ts";
-import { findBranchWorktree, git, removalRisk, removeWorktree, withRepoLock } from "../sys/git.ts";
+import {
+  findBranchWorktree,
+  git,
+  ownsWorktree,
+  removalRisk,
+  removeWorktree,
+  withRepoLock,
+} from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
 import { closeSession } from "./lifecycle.ts";
 
@@ -98,7 +105,11 @@ async function branchHold(job: StateJob): Promise<{ holder?: string; reason?: st
   await git(repoPath, ["worktree", "prune"]);
 
   const holder = await findBranchWorktree(repoPath, branchName);
-  const risk = holder && (await removalRisk(repoPath, worktreePath, branchName, undefined));
+  let risk = holder && (await removalRisk(repoPath, worktreePath, branchName, undefined));
+
+  if (holder && !risk && !(await ownsWorktree(holder, job))) {
+    risk = "it belongs to another job";
+  }
 
   return {
     holder,

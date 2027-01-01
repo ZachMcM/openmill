@@ -1,6 +1,7 @@
 import { RUNNER_LABELS, prLabel, type StateJob, type StateRun } from "@openmill/core";
 import { runnerFor } from "../runner/types.ts";
 import { errorDetail } from "../sys/exec.ts";
+import { assertOwnsWorktree } from "../sys/git.ts";
 import type { WorkerStateSync } from "../worker/state-sync.ts";
 import type { MillDeps } from "./context.ts";
 import { fail } from "./lifecycle.ts";
@@ -51,6 +52,10 @@ export function recoverLaunch(ctx: MillDeps, job: StateJob, onSessionStarted: ()
     };
 
     try {
+      // The launch may have been about to fail because another job has the worktree. That job's
+      // session would match the search.
+      await assertOwnsWorktree(current.worktreePath, current);
+
       const found = await findSession(search);
 
       if (!found) {

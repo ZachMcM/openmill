@@ -9,6 +9,7 @@ import {
   openNewBranch,
   openPublishedBranch,
   openStartedWorktree,
+  ownsWorktree,
   removalRisk,
   restoreWorktree,
 } from "./git.ts";
@@ -30,6 +31,7 @@ describe("removalRisk", () => {
   let repo: string;
   let worktree: string;
   const branch = "openmill/job";
+  const owner = { key: 1, createdAt: 1_000 };
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "openmill-git-"));
@@ -103,6 +105,7 @@ describe("removalRisk", () => {
     run(repo, "push", "-q", "origin", "main");
 
     const head = await fetchBranch({
+      ...owner,
       repoPath: repo,
       worktreePath: remoteWt,
       branchName: remoteBranch,
@@ -117,16 +120,16 @@ describe("removalRisk", () => {
     run(worktree, "push", "-q", "origin", branch);
     run(worktree, "reset", "-q", "--hard", "HEAD~1");
 
-    await openPublishedBranch(repo, worktree, branch);
+    await openPublishedBranch(repo, worktree, branch, owner);
     expect(existsSync(join(worktree, "published"))).toBe(true);
 
     commit(worktree, "unpushed");
     writeFileSync(join(worktree, "draft"), "draft");
-    await openPublishedBranch(repo, worktree, branch);
+    await openPublishedBranch(repo, worktree, branch, owner);
     expect(existsSync(join(worktree, "unpushed"))).toBe(true);
 
     run(worktree, "reset", "-q", "--hard", "HEAD~2");
-    await expect(openPublishedBranch(repo, worktree, branch)).rejects.toThrow(
+    await expect(openPublishedBranch(repo, worktree, branch, owner)).rejects.toThrow(
       /uncommitted changes/,
     );
     expect(existsSync(join(worktree, "draft"))).toBe(true);
@@ -135,11 +138,11 @@ describe("removalRisk", () => {
   it("restores a missing worktree with its unpushed commits and leaves an existing one alone", async () => {
     commit(worktree, "unpushed");
     writeFileSync(join(worktree, "draft"), "draft");
-    await restoreWorktree(repo, worktree, branch);
+    await restoreWorktree(repo, worktree, branch, owner);
     expect(existsSync(join(worktree, "draft"))).toBe(true);
 
     rmSync(worktree, { recursive: true });
-    await restoreWorktree(repo, worktree, branch);
+    await restoreWorktree(repo, worktree, branch, owner);
     expect(existsSync(join(worktree, "unpushed"))).toBe(true);
   });
 
@@ -150,7 +153,7 @@ describe("removalRisk", () => {
     run(repo, "branch", "-D", branch);
     run(repo, "update-ref", "-d", `refs/remotes/origin/${branch}`);
 
-    await restoreWorktree(repo, worktree, branch);
+    await restoreWorktree(repo, worktree, branch, owner);
     expect(existsSync(join(worktree, "published"))).toBe(true);
   });
 
@@ -160,7 +163,7 @@ describe("removalRisk", () => {
     run(worktree, "reset", "-q", "--hard", "HEAD~1");
     writeFileSync(join(worktree, "draft"), "draft");
 
-    await openStartedWorktree(repo, worktree, branch);
+    await openStartedWorktree(repo, worktree, branch, owner);
     expect(run(worktree, "status", "--porcelain")).toBe("?? draft");
     expect(existsSync(join(worktree, "published"))).toBe(false);
 
@@ -172,7 +175,7 @@ describe("removalRisk", () => {
 
     const status = run(worktree, "status", "--porcelain");
 
-    await openStartedWorktree(repo, worktree, branch);
+    await openStartedWorktree(repo, worktree, branch, owner);
     expect(run(worktree, "status", "--porcelain")).toBe(status);
     expect(status).toContain("AA conflict");
   });
@@ -180,13 +183,36 @@ describe("removalRisk", () => {
   it("refuses started work on another branch", async () => {
     run(worktree, "checkout", "-q", "-b", "other");
 
-    await expect(openStartedWorktree(repo, worktree, branch)).rejects.toThrow(/isn't on/);
+    await expect(openStartedWorktree(repo, worktree, branch, owner)).rejects.toThrow(/isn't on/);
+  });
+
+  it("only lets the job that created a worktree use it again", async () => {
+    const path = join(root, "owned");
+    const other = { ...owner, createdAt: owner.createdAt + 1 };
+
+    await openNewBranch(repo, path, "openmill/owned", "main", owner);
+    await openNewBranch(repo, path, "openmill/owned", "main", owner);
+    await expect(openNewBranch(repo, path, "openmill/owned", "main", other)).rejects.toThrow(
+      /belongs to another job/,
+    );
+    await expect(restoreWorktree(repo, path, "openmill/owned", other)).rejects.toThrow(
+      /belongs to another job/,
+    );
+    await expect(openStartedWorktree(repo, path, "openmill/owned", other)).rejects.toThrow(
+      /belongs to another job/,
+    );
+  });
+
+  it("gives a worktree without a recorded owner to a job older than it", async () => {
+    expect(await ownsWorktree(worktree, owner)).toBe(true);
+    expect(await ownsWorktree(worktree, { key: 1, createdAt: Date.now() + 60_000 })).toBe(false);
+    expect(await ownsWorktree(repo, owner)).toBe(true);
   });
 
   it("refuses to reuse a worktree that left the job's branch", async () => {
-    await openNewBranch(repo, worktree, branch, "main");
+    await openNewBranch(repo, worktree, branch, "main", owner);
     run(worktree, "checkout", "-q", "-b", "other");
 
-    await expect(openNewBranch(repo, worktree, branch, "main")).rejects.toThrow(/isn't on/);
+    await expect(openNewBranch(repo, worktree, branch, "main", owner)).rejects.toThrow(/isn't on/);
   });
 });

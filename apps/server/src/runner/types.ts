@@ -1,4 +1,5 @@
 import { RUNNER_LABELS, type ExecutionSettings, type RecordedRunner } from "@openmill/core";
+import type { WorktreeOwner } from "../sys/git.ts";
 
 export interface SessionState {
   threadId: string;
@@ -31,6 +32,7 @@ export interface StartSessionInput extends WorktreeSetup {
   baseBranch: string;
   branchName: string;
   worktreePath: string;
+  owner: WorktreeOwner;
   interactive: boolean;
   existingBranch: boolean;
   // Whether the worktree may hold another agent's unfinished work, which must be left as it is.
@@ -59,6 +61,7 @@ export interface SessionRef {
   repoPath: string;
   worktreePath: string;
   branchName: string;
+  owner: WorktreeOwner;
   jobId: string;
   prLabel: string | null;
   agent: string | null;

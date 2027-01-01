@@ -15,7 +15,7 @@ import type { DiscoveredPr } from "../github/discover.ts";
 import { ApiClientError } from "../http/transport.ts";
 import { notificationPayload } from "../notifier/index.ts";
 import { liveSession, runnerFor, type SessionState } from "../runner/types.ts";
-import { removalRisk, removeWorktree, withRepoLock } from "../sys/git.ts";
+import { ownsWorktree, removalRisk, removeWorktree, withRepoLock } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
 import { busy } from "./turns.ts";
 
@@ -271,7 +271,8 @@ async function sessionRisk(ctx: MillDeps, job: StateJob): Promise<string | undef
     : undefined;
 }
 
-// Returns why the worktree and branch were kept, or undefined once they're removed.
+// Returns why the worktree and branch were kept, or undefined once the job has none left. Another
+// job's worktree isn't a reason, because this job never had it.
 export async function removeWorktreeIfSafe(
   ctx: MillDeps,
   job: StateJob,
@@ -284,6 +285,12 @@ export async function removeWorktreeIfSafe(
   }
 
   return withRepoLock(job.repoPath, async () => {
+    if (!(await ownsWorktree(job.worktreePath, job))) {
+      await closeSession(ctx, job);
+
+      return undefined;
+    }
+
     const risk = await removalRisk(job.repoPath, job.worktreePath, job.branchName, pushedSha);
 
     if (!risk) {

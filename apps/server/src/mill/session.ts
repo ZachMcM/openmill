@@ -210,6 +210,7 @@ async function startRun(
       baseBranch: existingBranch ? `origin/${job.branchName}` : branches.baseBranch,
       branchName: job.branchName,
       worktreePath: job.worktreePath,
+      owner: job,
       interactive: job.interactive,
       existingBranch,
       takeover: job.takeover !== null,

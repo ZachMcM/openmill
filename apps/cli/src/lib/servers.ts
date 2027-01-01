@@ -178,7 +178,7 @@ async function leavingWarning(current: string, until: string): Promise<string | 
 
     return count === 0
       ? undefined
-      : `You have ${count} active ${count === 1 ? "job" : "jobs"} on ${current}; switching stops this worker from watching ${count === 1 ? "it" : "them"} until ${until}. Don't queue the same ${count === 1 ? "job" : "jobs"} on another server meanwhile, because both would use the same worktree.`;
+      : `You have ${count} active ${count === 1 ? "job" : "jobs"} on ${current}; switching stops this worker from watching ${count === 1 ? "it" : "them"} until ${until}.`;
   } catch (error) {
     // Leaving a server that is gone has to stay possible.
     return `Couldn't check for active jobs on ${current}: ${(error as Error).message}. If there are any, switching stops this worker from watching them until ${until}.`;
