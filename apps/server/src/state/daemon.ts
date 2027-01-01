@@ -45,9 +45,9 @@ export async function startStateServer(options: StateServerOptions): Promise<Run
 
   function unlock(): void {
     rmSync(paths.socket, { force: true });
-    // Released first, since others start a server as soon as server.pid is gone.
-    lock?.release();
     rmSync(paths.pid, { force: true });
+    // Released last, so the next server never finds this one's server.pid.
+    lock?.release();
   }
 
   const shutdown = new AbortController();
