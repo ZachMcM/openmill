@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 
 // SQLite takes the lock in steps, so without a wait two processes can turn each other away and
 // neither gets it.
-const CONTENTION_WAIT_MS = 1_000;
+const CONTENTION_WAIT_MS = 100;
 
 // Takes a lock that the OS drops when this process exits, however it exits. Returns undefined if
 // another process has it.

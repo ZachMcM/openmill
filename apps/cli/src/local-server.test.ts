@@ -261,6 +261,19 @@ it("keeps the worker running through a server crash and reconnects", async () =>
   expect((await a.status())?.pid).toBe(workerPid);
 });
 
+it("stays stopped when two commands had just restarted the server at once", async () => {
+  const a = machine("a");
+
+  await ok(a.run("ls"));
+  process.kill(a.serverPid(), "SIGKILL");
+  await Promise.all([ok(a.run("ls")), ok(a.run("ls"))]);
+  await ok(a.run("server", "stop"));
+
+  // The server that lost the race must not start now.
+  await sleep(1_500);
+  expect(existsSync(a.paths.pid)).toBe(false);
+});
+
 it("stops the worker when a daemon from before the split takes over the socket", async () => {
   const a = machine("a");
   let shutdowns = 0;
