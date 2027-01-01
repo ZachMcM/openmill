@@ -65,7 +65,7 @@ async function readBundle(clientVersion: string): Promise<Buffer> {
 
   if (version !== clientVersion) {
     throw new Error(
-      `${path} is now v${version}, but v${clientVersion} is still running; run \`openmill server stop\` and try again`,
+      `${path} is now v${version}, but v${clientVersion} is still running; run \`openmill worker stop\` and try again`,
     );
   }
 

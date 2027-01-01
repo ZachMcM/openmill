@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { resolvePaths } from "@openmill/core";
 import { Command } from "commander";
-import { localClient, serverStatus, stopServer } from "../lib/connect.ts";
+import { localClient, stopWorker, workerStatus } from "../lib/connect.ts";
 import { run, runInherited } from "../lib/system.ts";
 import { isInside } from "../lib/versions.ts";
 
@@ -104,8 +104,8 @@ async function update(options: UpdateOptions): Promise<void> {
       // Stop the worker before switching versions in case the target release predates worker.sock.
       const client = localClient();
 
-      if (await serverStatus(client)) {
-        await stopServer(client);
+      if (await workerStatus(client)) {
+        await stopWorker(client);
       }
 
       args.push("--version", options.version);

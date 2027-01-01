@@ -214,8 +214,13 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
 function tunnelProblem(name: string, tunnel: SshTunnel | undefined): string | undefined {
   const status = tunnel?.status();
 
-  if (!status || status.state === "connected") {
+  if (!status) {
     return undefined;
+  }
+
+  if (status.state === "connected") {
+    // ssh can outlive the server, and only a new tunnel starts the server again.
+    return `server "${name}" isn't answering; if that doesn't clear up, run openmill worker stop and try again`;
   }
 
   return status.lastError

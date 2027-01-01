@@ -4,6 +4,7 @@ import { iconPath } from "@openmill/assets";
 import {
   AGENTS,
   DEFAULT_PROMPTS,
+  LOCAL_SERVER,
   MIN_NODE_MAJOR,
   PROMPT_KINDS,
   meetsNodeVersion,
@@ -15,6 +16,7 @@ import {
 import {
   ensureConfigSchema,
   readConfig,
+  setActiveServer,
   writeConfigValue,
   writePromptOverride,
   writeSetupFields,
@@ -26,9 +28,9 @@ import { configValidator } from "../lib/config-prompts.ts";
 import {
   legacyDaemonStatus,
   localClient,
-  serverStatus,
   stopLegacyServer,
-  stopServer,
+  stopWorker,
+  workerStatus,
 } from "../lib/connect.ts";
 import { editInEditor } from "../lib/editor.ts";
 import { ensureMacosNotifierApp } from "../lib/macos-notifier.ts";
@@ -43,8 +45,9 @@ import {
 } from "../lib/runners.ts";
 import { settingsProblem } from "../lib/settings.ts";
 import { installSkill, refreshCopiedSkills, selectSkillDirs } from "../lib/skill.ts";
+import { addServer, chooseServerName, chooseSshTarget, confirmSwitch } from "../lib/servers.ts";
 import { hasCommand, run } from "../lib/system.ts";
-import { answer, handleCancel, step } from "../lib/ui.ts";
+import { Cancelled, answer, handleCancel, step } from "../lib/ui.ts";
 
 interface InstallOptions {
   yes: boolean;
@@ -206,6 +209,57 @@ async function promptConfig(path: string, current: Config): Promise<WizardResult
   return { reminder, skillDirs };
 }
 
+const NEW_SERVER = "";
+
+// stopStaleWorker runs after this, so the next command starts a worker on the chosen server.
+async function promptServer(paths: Paths): Promise<void> {
+  while (true) {
+    const { activeServer, servers } = await readConfig(paths.config);
+    let name = answer(
+      await p.select({
+        message: "Which server should keep track of your jobs?",
+        options: [
+          { value: LOCAL_SERVER, label: "Local", hint: "on this machine" },
+          ...Object.entries(servers).map(([value, { ssh }]) => ({
+            value,
+            label: value,
+            hint: ssh,
+          })),
+          {
+            value: NEW_SERVER,
+            label: "Remote over SSH",
+            hint: "share one job graph between machines",
+          },
+        ],
+        initialValue: activeServer,
+      }),
+    );
+
+    if (name === activeServer) {
+      return;
+    }
+
+    try {
+      if (name === NEW_SERVER) {
+        name = await chooseServerName(servers);
+        await addServer(name, await chooseSshTarget(), (message) => p.log.step(message));
+      }
+
+      if (await confirmSwitch(activeServer, name)) {
+        await setActiveServer(paths.config, name);
+
+        return;
+      }
+    } catch (error) {
+      if (error instanceof Cancelled) {
+        throw error;
+      }
+
+      p.log.error((error as Error).message);
+    }
+  }
+}
+
 async function setUpSkills(paths: Paths, dirs: string[]): Promise<void> {
   for (const path of await refreshCopiedSkills(paths)) {
     p.log.info(`Updated the openmill skill in ${path}`);
@@ -264,10 +318,10 @@ async function setUpMacosNotifier(paths: Paths): Promise<void> {
   }
 }
 
-async function stopStaleServer(reconfigured: boolean): Promise<void> {
-  await step("Checking the server", async () => {
+async function stopStaleWorker(reconfigured: boolean): Promise<void> {
+  await step("Checking the worker", async () => {
     const client = localClient();
-    const status = await serverStatus(client);
+    const status = await workerStatus(client);
     const legacy = await legacyDaemonStatus();
     const stoppedLegacy = legacy.kind === "legacy" ? await stopLegacyServer() : false;
 
@@ -281,11 +335,11 @@ async function stopStaleServer(reconfigured: boolean): Promise<void> {
       return stoppedLegacy ? "stopped legacy daemon" : "up to date";
     }
 
-    await stopServer(client);
+    await stopWorker(client);
 
     return status.version === pkg.version
       ? "stopped to pick up new config"
-      : `stopped ${status.version ?? "an old version"}`;
+      : `stopped ${status.version}`;
   });
 }
 
@@ -310,13 +364,14 @@ async function install(options: InstallOptions): Promise<void> {
 
     if (wizard) {
       ({ reminder, skillDirs } = await promptConfig(paths.config, config));
+      await promptServer(paths);
     } else {
       await checkConfigured(config);
     }
 
     await setUpSkills(paths, skillDirs);
     await setUpMacosNotifier(paths);
-    await stopStaleServer(wizard);
+    await stopStaleWorker(wizard);
     await writeSetupFields(paths.config, { setupComplete: true });
 
     p.note("openmill add <url-or-file>\nopenmill watch\nopenmill show <id>", "Next steps");

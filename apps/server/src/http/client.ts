@@ -21,6 +21,7 @@ import {
 } from "./transport.ts";
 
 export { ApiClientError };
+export { createStateClient, type StateClient } from "../state/client.ts";
 
 interface StreamOptions {
   signal: AbortSignal;
@@ -50,6 +51,9 @@ export function createClient(socketPath: string) {
   return {
     status: () => unwrapResponse(api.status.$get()),
     shutdown: () => unwrapResponse(api.shutdown.$post()),
+    server: {
+      shutdown: () => unwrapResponse(api.server.shutdown.$post()),
+    },
     jobs: {
       list: (query: JobListQuery = {}) => unwrapResponse(api.jobs.$get({ query })),
       add: (json: AddRequest) => unwrapResponse(api.jobs.$post({ json })),
@@ -77,4 +81,3 @@ export function createClient(socketPath: string) {
 }
 
 export type Client = ReturnType<typeof createClient>;
-export type ServerStatus = Awaited<ReturnType<Client["status"]>>;

@@ -110,7 +110,7 @@ async function startRun(
 
   if (!readiness.ok) {
     throw new Error(
-      `${readiness.reason}. Once that's fixed, run openmill requeue ${job.id}. If it already is, run openmill server stop first.`,
+      `${readiness.reason}. Once that's fixed, run openmill requeue ${job.id}. If it already is, run openmill worker stop first.`,
     );
   }
 

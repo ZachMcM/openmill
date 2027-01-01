@@ -41,7 +41,7 @@ export function createProgram(): Command {
     .addCommand(runnerCommand())
     .addCommand(skillCommand())
     .addCommand(serverCommand())
-    .addCommand(workerCommand(), { hidden: true })
+    .addCommand(workerCommand())
     .addCommand(installCommand())
     .addCommand(doctorCommand())
     .addCommand(updateCommand())

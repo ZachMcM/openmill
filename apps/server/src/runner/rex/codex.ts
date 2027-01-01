@@ -66,7 +66,7 @@ export async function findCodexSession(worktreePath: string): Promise<string | u
     const { code, message } = error as NodeJS.ErrnoException;
     const detail =
       code === "ENOENT"
-        ? "the openmill server can't find codex. If it's installed, run openmill server stop and requeue the job"
+        ? "the openmill worker can't find codex. If it's installed, run openmill worker stop and requeue the job"
         : message;
 
     throw new Error(`looking up the job's Codex session failed: ${detail}`, { cause: error });

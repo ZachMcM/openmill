@@ -6,7 +6,7 @@ import { resolvePaths, type Paths } from "@openmill/core";
 import { findLiveDaemonOwner, stopLegacyDaemon } from "@openmill/server";
 import { Command } from "commander";
 import pc from "picocolors";
-import { localClient, serverStatus, stopServer } from "../lib/connect.ts";
+import { localClient, stopWorker, workerStatus } from "../lib/connect.ts";
 import { uninstallSkills } from "../lib/skill.ts";
 import { answer, handleCancel, step } from "../lib/ui.ts";
 import { isInside } from "../lib/versions.ts";
@@ -35,12 +35,12 @@ async function uninstall(options: UninstallOptions): Promise<void> {
   p.intro(pc.inverse(" openmill uninstall "));
 
   try {
-    await step("Stopping the server", async () => {
+    await step("Stopping the worker", async () => {
       const client = localClient();
-      const running = Boolean(await serverStatus(client));
+      const running = Boolean(await workerStatus(client));
 
       if (running) {
-        await stopServer(client);
+        await stopWorker(client);
       }
 
       const stoppedLegacy = await stopLegacyDaemon(paths, () => {}, {

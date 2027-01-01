@@ -25,6 +25,7 @@ export interface WorkerStatus {
   running: number;
   queued: number;
   serverVersion: string | null;
+  serverProtocolVersion: number | null;
   workers: WorkerPresence[];
 }
 
