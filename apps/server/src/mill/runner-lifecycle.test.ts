@@ -15,6 +15,7 @@ import {
   insertRun,
   latestRun,
   openDb,
+  updateJob,
   type Db,
   type Job,
   type NewJob,
@@ -757,6 +758,47 @@ describe("handoff", () => {
     for (const job of [failed, finished, done, old]) {
       expect(getJob(db, job.key)).toEqual(job);
     }
+  });
+
+  it("refuses to close the old session if the job resumed during preflight or is busy", async () => {
+    const resumed = addStarted(
+      { ...claude, id: "job-resumed", state: "needs_input" },
+      { ...claude, endedAt: new Date() },
+    );
+    const switching = makeSwitching({
+      ready: async () => {
+        updateJob(db, resumed.key, { state: "running" });
+
+        return { ok: true };
+      },
+    });
+
+    await expect(handoffJob(switching.ctx, resumed, { agent: "codex" })).rejects.toThrow(
+      /changed while it was being handed off/,
+    );
+    expect(switching.closed).toEqual([]);
+    expect(getJob(db, resumed.key)?.state).toBe("running");
+
+    const busyJob = addStarted(
+      { ...claude, id: "job-busy", state: "needs_input" },
+      { ...claude, endedAt: new Date() },
+    );
+    const busyRunner = makeSwitching({
+      show: async () => ({
+        threadId: "block-1",
+        status: "running",
+        statusUpdatedAt: new Date(),
+        pendingRequestCount: 0,
+        pendingBackgroundTasks: 0,
+        error: null,
+      }),
+    });
+
+    await expect(handoffJob(busyRunner.ctx, busyJob, { agent: "codex" })).rejects.toThrow(
+      /running again/,
+    );
+    expect(busyRunner.closed).toEqual([]);
+    expect(getJob(db, busyJob.key)?.state).toBe("needs_input");
   });
 });
 

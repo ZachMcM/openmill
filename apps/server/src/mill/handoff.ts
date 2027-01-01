@@ -17,12 +17,13 @@ import {
   type TakeoverRecord,
 } from "@openmill/db";
 import { ApiError } from "../http/validate.ts";
-import { runnerFor } from "../runner/types.ts";
+import { liveSession, runnerFor } from "../runner/types.ts";
 import { errorDetail } from "../sys/exec.ts";
 import type { MillDeps } from "./context.ts";
 import { endRun, stopReason, transition } from "./lifecycle.ts";
 import { releaseSessions } from "./release.ts";
 import { resolveRunnerSettings } from "./runner-settings.ts";
+import { busy } from "./turns.ts";
 
 const conflict = (message: string) => new ApiError(409, message);
 
@@ -128,16 +129,37 @@ export async function rerunWith(
     );
   }
 
+  const isUnchanged = () => {
+    const current = getJob(ctx.db, job.key);
+
+    return (
+      current?.state === job.state &&
+      current.agent === job.agent &&
+      current.threadId === job.threadId &&
+      latestRun(ctx.db, job.key)?.id === run.id
+    );
+  };
+
+  if (!isUnchanged()) {
+    throw conflict(`${job.id} changed while it was being handed off; try again`);
+  }
+
+  if (job.threadId !== null) {
+    const lookup = await ctx.runners[job.runner]?.show(job.threadId).catch(() => undefined);
+    const live = liveSession(lookup);
+
+    if (live && busy(live)) {
+      throw conflict(`${job.id} is running again; wait for it to stop before handing it off`);
+    }
+
+    if (!isUnchanged()) {
+      throw conflict(`${job.id} changed while it was being handed off; try again`);
+    }
+  }
+
   await releaseSessions(ctx, [{ job, runner, conflict }]);
 
-  const current = getJob(ctx.db, job.key);
-
-  if (
-    current?.state !== job.state ||
-    current.agent !== job.agent ||
-    current.threadId !== job.threadId ||
-    latestRun(ctx.db, job.key)?.id !== run.id
-  ) {
+  if (!isUnchanged()) {
     throw conflict(`${job.id} changed while it was being handed off; try again`);
   }
 

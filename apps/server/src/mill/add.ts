@@ -338,6 +338,39 @@ function planRepoBatch(
 
     plannedIds.add(id);
 
+    const competing = allJobs.find(
+      (other) => other.repoId !== repoId && other.repoPath === item.repoPath && other.id === id,
+    );
+
+    if (competing) {
+      throw new ApiError(
+        409,
+        formatError(
+          item.index,
+          id,
+          `job ${id} already exists on ${item.repoPath} under ${competing.repoId} (${competing.state})`,
+        ),
+      );
+    }
+
+    for (const depId of item.dependsOn) {
+      const competingDep = allJobs.find(
+        (other) =>
+          other.repoId !== repoId && other.repoPath === item.repoPath && other.id === depId,
+      );
+
+      if (competingDep) {
+        throw new ApiError(
+          409,
+          formatError(
+            item.index,
+            id,
+            `dependency ${depId} also exists on ${item.repoPath} under ${competingDep.repoId} (${competingDep.state})`,
+          ),
+        );
+      }
+    }
+
     const job = existing.get(id);
     let action: AddAction;
 
@@ -432,14 +465,6 @@ function checkoutCollision(
   for (const other of allJobs) {
     if (other.key === target.existingKey) {
       continue;
-    }
-
-    if (
-      target.existingKey === undefined &&
-      other.repoPath === target.repoPath &&
-      other.id === target.id
-    ) {
-      return `job ${target.id} already exists on ${target.repoPath} under ${other.repoId} (${other.state})`;
     }
 
     if (other.worktreePath === target.worktree) {

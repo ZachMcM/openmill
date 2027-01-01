@@ -744,4 +744,52 @@ describe("addBatch", () => {
       addJob(ctx, promptReq(repo, { id: "auth", force: true }), CONFIG),
     ).rejects.toMatchObject({ status: 409 });
   });
+
+  it("refuses to requeue or depend on another clone's canonical row when this clone has a competing legacy row", async () => {
+    const cloneA = createRepo();
+    const cloneB = createRepo();
+
+    for (const repo of [cloneA, cloneB]) {
+      execFileSync("git", ["remote", "add", "origin", "https://github.com/Acme/App.git"], {
+        cwd: repo,
+      });
+    }
+
+    const ctx = makeMillDeps({ db });
+    const legacyA = insertJob(db, {
+      id: "parent",
+      repoId: cloneA,
+      repoPath: cloneA,
+      targetKind: "prompt",
+      targetRef: "legacy on A",
+      branchName: "openmill/parent",
+      worktreePath: worktreePath(ctx.paths, cloneA, "parent"),
+      runner: "rex",
+      state: "closed",
+    });
+    const canonicalB = insertJob(db, {
+      id: "parent",
+      repoId: "github.com/acme/app",
+      repoPath: cloneB,
+      targetKind: "prompt",
+      targetRef: "active on B",
+      branchName: "openmill/parent",
+      worktreePath: worktreePath(ctx.paths, cloneB, "parent"),
+      runner: "rex",
+      state: "done",
+    });
+
+    await expect(
+      addJob(ctx, promptReq(cloneA, { id: "parent", force: true }), CONFIG),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      addJob(ctx, promptReq(cloneA, { id: "child", dependsOn: ["parent"] }), CONFIG),
+    ).rejects.toMatchObject({ status: 409 });
+
+    expect(listJobs(db).find((job) => job.key === canonicalB.key)).toMatchObject({
+      targetRef: "active on B",
+      state: "done",
+    });
+    expect(listJobs(db).find((job) => job.key === legacyA.key)?.state).toBe("closed");
+  });
 });
