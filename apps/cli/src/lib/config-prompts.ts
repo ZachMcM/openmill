@@ -17,7 +17,7 @@ import {
   type RepoConfigKey,
   type ResolvedRepoConfig,
 } from "@openmill/core";
-import { readConfig } from "@openmill/server/config";
+import { readConfig } from "@openmill/worker/config";
 import { run } from "./system.ts";
 import { answer } from "./ui.ts";
 

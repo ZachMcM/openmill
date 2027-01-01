@@ -11,9 +11,9 @@ import {
   type WorkerPresence,
   type WorkerStatus,
 } from "@openmill/core";
-import { verifyRemoteServer } from "@openmill/server";
-import type { Client } from "@openmill/server/client";
-import { readConfig, setActiveServer, writeServerProfiles } from "@openmill/server/config";
+import { verifyRemoteServer } from "@openmill/worker";
+import type { Client } from "@openmill/worker/client";
+import { readConfig, setActiveServer, writeServerProfiles } from "@openmill/worker/config";
 import pkg from "../../package.json" with { type: "json" };
 import {
   connect,

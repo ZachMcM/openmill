@@ -10,7 +10,7 @@ import {
 import { Hono } from "hono";
 import { z } from "zod";
 import type { EventBus } from "../../sys/events.ts";
-import { validate } from "../errors.ts";
+import { validate } from "../../http/validate.ts";
 import type { StateStore } from "../store.ts";
 import { respondSnapshotStream } from "./sse.ts";
 

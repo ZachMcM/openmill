@@ -1,0 +1,29 @@
+{
+  "name": "@openmill/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./client": "./src/http/client.ts",
+    "./config": "./src/sys/config-store.ts"
+  },
+  "scripts": {
+    "dev": "node --watch src/main.ts",
+    "typecheck": "tsc",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.8",
+    "@openmill/assets": "workspace:*",
+    "@openmill/core": "workspace:*",
+    "@openmill/server": "workspace:*",
+    "hono": "^4.13.18",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

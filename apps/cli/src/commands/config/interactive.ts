@@ -20,7 +20,7 @@ import {
   type PushMode,
   type RepoConfigKey,
 } from "@openmill/core";
-import { unsetConfigValue, writeConfigValue, writeRepoConfigValue } from "@openmill/server/config";
+import { unsetConfigValue, writeConfigValue, writeRepoConfigValue } from "@openmill/worker/config";
 import pc from "picocolors";
 import {
   AGENT_OPTIONS,

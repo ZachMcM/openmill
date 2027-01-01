@@ -1,0 +1,598 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  DEFAULT_CONFIG,
+  jobsToStart,
+  resolvePaths,
+  worktreePath,
+  type Config,
+  type JobState,
+} from "@openmill/core";
+import {
+  getJob,
+  insertJob,
+  listJobs,
+  openDb,
+  saveObservation,
+  updateJob,
+  type Db,
+} from "@openmill/server/testing";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { GitHub, ViewedPr } from "../github/client.ts";
+import { validateRexSettings } from "../runner/rex/agents.ts";
+import type { StartSessionInput, SessionState } from "../runner/types.ts";
+import { listJobsView } from "./actions.ts";
+import { addJob } from "./add.ts";
+import { adoptJob } from "./adopt.ts";
+import type { MillDeps } from "./context.ts";
+import { createFollowupRunner } from "./followups.ts";
+import { adoptPr, applyPrEvents } from "./pr-events.ts";
+import { graphFor } from "./scheduling.ts";
+import { launch } from "./session.ts";
+import { TEST_WORKER_ID, makeMillDeps, makeRunner } from "./test-helpers.ts";
+import { applySession } from "./session-state.ts";
+
+const CONFIG: Config = { ...DEFAULT_CONFIG, agent: "claude" };
+
+let db: Db;
+const tempDirs: string[] = [];
+
+function run(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+}
+
+function commit(cwd: string, name: string): string {
+  writeFileSync(join(cwd, name), `${name}\n`);
+  run(cwd, "add", name);
+  run(cwd, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", name);
+
+  return run(cwd, "rev-parse", "HEAD");
+}
+
+function createRepo(originUrl?: string): { root: string; repo: string; origin: string } {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "openmill-adopt-")));
+  const origin = join(root, "origin.git");
+  const repo = join(root, "repo");
+
+  tempDirs.push(root);
+  run(root, "init", "-q", "--bare", origin);
+  run(root, "init", "-q", "-b", "main", repo);
+  run(repo, "remote", "add", "origin", originUrl ?? origin);
+  commit(repo, "init");
+
+  if (!originUrl) {
+    run(repo, "push", "-q", "origin", "main");
+    run(origin, "symbolic-ref", "HEAD", "refs/heads/main");
+  }
+
+  return { root, repo, origin };
+}
+
+function makePr(overrides: Partial<ViewedPr> = {}): ViewedPr {
+  return {
+    url: "https://github.com/org/repo/pull/42",
+    title: "Add OAuth",
+    number: 42,
+    state: "OPEN",
+    isDraft: false,
+    headRefName: "feat/oauth",
+    baseRefName: "main",
+    headRefOid: "abc1234",
+    isCrossRepository: false,
+    ...overrides,
+  };
+}
+
+function makeSession(overrides: Partial<SessionState> = {}): SessionState {
+  return {
+    threadId: "t-42",
+    status: "done",
+    statusUpdatedAt: new Date(),
+    pendingRequestCount: 0,
+    pendingBackgroundTasks: 0,
+    error: null,
+    ...overrides,
+  };
+}
+
+function makeDeps(
+  options: {
+    viewPr?: GitHub["viewPr"];
+    findOpenPr?: GitHub["findOpenPr"];
+    started?: StartSessionInput[];
+    scheduled?: () => void;
+  } = {},
+): MillDeps {
+  const worktreesRoot = mkdtempSync(join(tmpdir(), "openmill-home-"));
+
+  tempDirs.push(worktreesRoot);
+
+  return makeMillDeps({
+    db,
+    paths: resolvePaths(worktreesRoot),
+    runners: {
+      rex: makeRunner({
+        validateSettings: validateRexSettings,
+        start: async (input) => {
+          options.started?.push(input);
+
+          return { threadId: "t-new", sessionLabel: `openmill / ${input.jobId}` };
+        },
+      }),
+    },
+    github: {
+      findOpenPr: options.findOpenPr ?? (async () => undefined),
+      ...(options.viewPr ? { viewPr: options.viewPr } : {}),
+    },
+    onSchedule: options.scheduled ?? (() => {}),
+  });
+}
+
+beforeEach(() => {
+  db = openDb(":memory:");
+});
+
+afterEach(() => {
+  db.close();
+
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop() as string, { recursive: true, force: true });
+  }
+});
+
+describe("adoptJob", () => {
+  it("adopts an open PR by URL without a session, and schedules immediately", async () => {
+    const { repo } = createRepo("https://github.com/org/repo.git");
+    const pr = makePr();
+    let scheduled = 0;
+    const ctx = makeDeps({
+      viewPr: async () => pr,
+      scheduled: () => {
+        scheduled += 1;
+      },
+    });
+
+    const result = await adoptJob(
+      ctx,
+      {
+        repo,
+        target: "https://github.com/org/repo/pull/42/files",
+        dependsOn: [],
+      },
+      CONFIG,
+    );
+
+    expect(result).toEqual({
+      id: "feat-oauth",
+      state: "done",
+      runner: "rex",
+      agent: "claude",
+      branch: "feat/oauth",
+      prBaseBranch: "main",
+      prUrl: pr.url,
+      dependsOn: [],
+    });
+    expect(scheduled).toBe(1);
+
+    const job = listJobs(db)[0];
+
+    expect(job).toMatchObject({
+      id: "feat-oauth",
+      targetKind: "pr",
+      targetRef: pr.url,
+      state: "done",
+      branchName: "feat/oauth",
+      baseBranch: "origin/main",
+      prBaseBranch: "main",
+      prUrl: pr.url,
+      prTitle: "Add OAuth",
+      worktreePath: worktreePath(ctx.paths, repo, "feat-oauth"),
+      threadId: null,
+    });
+  });
+
+  it("uses the request's settings, then the repo's, and requires an agent", async () => {
+    const { repo } = createRepo("https://github.com/org/repo.git");
+    const ctx = makeDeps({
+      viewPr: async (_repo, ref) =>
+        makePr({
+          number: Number(ref),
+          url: `https://github.com/org/repo/pull/${ref}`,
+          headRefName: `feat/${ref}`,
+        }),
+    });
+
+    ctx.runners.rex!.callerSessionId = async (block) => `session of ${block}`;
+
+    const request = { repo, dependsOn: [], rexBlock: "block-1" };
+    const config: Config = {
+      ...DEFAULT_CONFIG,
+      repos: { [repo]: { agent: "codex", model: "gpt" } },
+    };
+
+    await expect(
+      adoptJob(ctx, { ...request, target: "1", effort: "high" }, DEFAULT_CONFIG),
+    ).rejects.toMatchObject({ status: 400 });
+
+    await adoptJob(ctx, { ...request, target: "1", agent: "claude", effort: "high" }, config);
+    await adoptJob(ctx, { ...request, target: "2" }, config);
+
+    const rex = { runner: "rex", rexSessionId: "session of block-1" };
+
+    expect(listJobs(db).toSorted((a, b) => a.id.localeCompare(b.id))).toMatchObject([
+      { ...rex, id: "feat-1", agent: "claude", model: null, effort: "high" },
+      { ...rex, id: "feat-2", agent: "codex", model: "gpt", effort: null },
+    ]);
+  });
+
+  it("auto-infers dependency edges from the PR base branch and lets children stack and restack", async () => {
+    const { repo } = createRepo();
+    const ctx = makeDeps({
+      viewPr: async (_repo, ref) =>
+        ref === "10"
+          ? makePr({
+              url: "https://github.com/org/repo/pull/10",
+              number: 10,
+              headRefName: "feat/parent",
+              baseRefName: "main",
+            })
+          : makePr({
+              url: "https://github.com/org/repo/pull/11",
+              number: 11,
+              headRefName: "feat/child",
+              baseRefName: "feat/parent",
+            }),
+    });
+
+    const parent = await adoptJob(ctx, { repo, target: "#10", dependsOn: [] }, CONFIG);
+    const child = await adoptJob(ctx, { repo, target: "#11", dependsOn: [] }, CONFIG);
+
+    expect(child.dependsOn).toEqual([parent.id]);
+
+    // Queue a brand-new job stacked on top of the adopted child PR.
+    const grandchild = await addJob(
+      ctx,
+      {
+        repo,
+        id: "grandchild",
+        idSource: "explicit",
+        target: { kind: "prompt", text: "Add docs" },
+        dependsOn: [child.id],
+        interactive: false,
+        force: false,
+      },
+      CONFIG,
+    );
+
+    expect(grandchild).toEqual({
+      id: "grandchild",
+      action: "added",
+      runner: "rex",
+      agent: "claude",
+    });
+
+    const jobs = ctx.state.jobs();
+    const graph = graphFor(jobs, ctx.state.dependencies());
+    const states = new Map(
+      jobs.map((job) => [
+        job.id,
+        {
+          id: job.id,
+          state: job.state as JobState,
+          blockedReason: job.blockedReason,
+          prUrl: job.prUrl,
+        },
+      ]),
+    );
+
+    // Adopted PR satisfies dependency immediately so grandchild is ready to start.
+    expect(jobsToStart(graph, states, 4)).toEqual(["grandchild"]);
+
+    // Merging the adopted parent marks the adopted child for restack onto main.
+    const parentRow = jobs.find((job) => job.id === parent.id);
+    const childRow = jobs.find((job) => job.id === child.id);
+
+    await applyPrEvents(ctx, parentRow!.key, ["merged"], {
+      state: "MERGED",
+      headSha: "deadbeef",
+      checks: { state: "SUCCESS", checks: [] },
+      unresolvedThreads: [],
+      heldThreads: [],
+      latestReviewId: null,
+      threadComments: {},
+      changesRequestedReviewId: null,
+    });
+
+    expect(getJob(db, childRow!.key)?.restack).toEqual({ base: "main", cut: "deadbeef" });
+  });
+
+  it("rejects --deps when an open PR targets a different branch than its live stack parent", async () => {
+    const { repo } = createRepo();
+    const ctx = makeDeps({
+      viewPr: async () =>
+        makePr({
+          url: "https://github.com/org/repo/pull/20",
+          number: 20,
+          headRefName: "feat/child",
+          baseRefName: "main",
+        }),
+    });
+
+    insertJob(db, {
+      id: "parent",
+      repoId: repo,
+      repoPath: repo,
+      targetKind: "prompt",
+      targetRef: "parent",
+      branchName: "openmill/parent",
+      worktreePath: join(repo, "..", "wt-parent"),
+      runner: "rex",
+      workerId: TEST_WORKER_ID,
+      state: "done",
+      prUrl: "https://github.com/org/repo/pull/19",
+      prBaseBranch: "main",
+    });
+
+    await expect(
+      adoptJob(ctx, { repo, target: "#20", dependsOn: ["parent"] }, CONFIG),
+    ).rejects.toThrow(/targets "main", not dependency parent's branch "openmill\/parent"/);
+  });
+
+  it("adopts a branch with no open PR yet into needs_input and promotes it when a PR opens", async () => {
+    const { repo } = createRepo();
+
+    run(repo, "branch", "feat/wip", "main");
+
+    const ctx = makeDeps({ findOpenPr: async () => undefined });
+    const adopted = await adoptJob(ctx, { repo, target: "feat/wip", dependsOn: [] }, CONFIG);
+
+    expect(adopted).toEqual({
+      id: "feat-wip",
+      state: "needs_input",
+      runner: "rex",
+      agent: "claude",
+      branch: "feat/wip",
+      prBaseBranch: "main",
+      prUrl: null,
+      dependsOn: [],
+    });
+
+    const row = ctx.state.jobs()[0]!;
+
+    expect(row.repoPath).toBe(repo);
+    expect(row.worktreePath).toBe(worktreePath(ctx.paths, repo, "feat-wip"));
+    expect(row.targetKind).toBe("branch");
+    expect(row.blockedReason).toMatch(/waiting for an open PR/);
+
+    const stacked = await addJob(
+      ctx,
+      {
+        repo,
+        id: "child",
+        idSource: "explicit",
+        target: { kind: "prompt", text: "Stack on adopted branch" },
+        dependsOn: [adopted.id],
+        interactive: false,
+        force: false,
+      },
+      CONFIG,
+    );
+
+    expect(stacked).toEqual({ id: "child", action: "added", runner: "rex", agent: "claude" });
+    expect((await listJobsView(ctx, { repo })).jobs.map((job) => job.id)).toEqual([
+      "feat-wip",
+      "child",
+    ]);
+
+    const promoted = await adoptPr(ctx, row, {
+      url: "https://github.com/org/repo/pull/99",
+      title: "Add OAuth",
+      state: "OPEN",
+      baseRefName: "release",
+    });
+
+    expect(promoted).toBe(true);
+    expect(getJob(db, row.key)).toMatchObject({
+      state: "done",
+      prUrl: "https://github.com/org/repo/pull/99",
+      prBaseBranch: "release",
+      baseBranch: "origin/release",
+      blockedReason: null,
+    });
+  });
+
+  it("rejects closed/merged PRs, fork PRs, wrong-repo PRs, default branch, and duplicates", async () => {
+    const { repo } = createRepo("https://github.com/org/repo.git");
+
+    await expect(
+      adoptJob(
+        makeDeps({ viewPr: async () => makePr({ state: "MERGED" }) }),
+        {
+          repo,
+          target: "#42",
+          dependsOn: [],
+        },
+        CONFIG,
+      ),
+    ).rejects.toThrow(/only open PRs/);
+
+    await expect(
+      adoptJob(
+        makeDeps({ viewPr: async () => makePr({ isCrossRepository: true }) }),
+        {
+          repo,
+          target: "#42",
+          dependsOn: [],
+        },
+        CONFIG,
+      ),
+    ).rejects.toThrow(/from a fork/);
+
+    await expect(
+      adoptJob(
+        makeDeps({ viewPr: async () => makePr() }),
+        {
+          repo,
+          target: "https://github.com/other/repo/pull/42",
+          dependsOn: [],
+        },
+        CONFIG,
+      ),
+    ).rejects.toThrow(/belongs to other\/repo/);
+
+    const { repo: localRepo } = createRepo();
+
+    await expect(
+      adoptJob(makeDeps(), { repo: localRepo, target: "main", dependsOn: [] }, CONFIG),
+    ).rejects.toThrow(/default branch/);
+
+    await expect(
+      adoptJob(makeDeps(), { repo: localRepo, target: "does-not-exist", dependsOn: [] }, CONFIG),
+    ).rejects.toThrow(/not found locally or on origin/);
+
+    const pr = makePr();
+    const ctx = makeDeps({ viewPr: async () => pr });
+
+    await adoptJob(ctx, { repo: localRepo, target: "#42", dependsOn: [] }, CONFIG);
+    await expect(
+      adoptJob(ctx, { repo: localRepo, target: "#42", dependsOn: [] }, CONFIG),
+    ).rejects.toThrow(/already tracked/);
+  });
+
+  it("starts a follow-up session on origin/<branch> for an adopted PR without one", async () => {
+    const { repo } = createRepo();
+    const branch = "feat/adopted-followup";
+
+    run(repo, "checkout", "-q", "-b", branch);
+
+    const headSha = commit(repo, "feature");
+
+    run(repo, "push", "-q", "origin", branch);
+    run(repo, "checkout", "-q", "main");
+
+    const pr = makePr({ headRefName: branch, headRefOid: headSha });
+    const started: StartSessionInput[] = [];
+    const ctx = makeDeps({ viewPr: async () => pr, started });
+
+    await adoptJob(ctx, { repo, target: "#42", dependsOn: [] }, CONFIG);
+
+    const job = listJobs(db)[0]!;
+
+    saveObservation(db, {
+      jobKey: job.key,
+      prUrl: pr.url,
+      polledAt: new Date(),
+      state: "OPEN",
+      headSha,
+      checks: {
+        state: "FAILURE",
+        checks: [{ name: "test", status: "COMPLETED", conclusion: "FAILURE" }],
+      },
+      unresolvedThreads: [],
+      heldThreads: [],
+      latestReviewId: null,
+      threadComments: {},
+      changesRequestedReviewId: null,
+    });
+    await ctx.state.refresh();
+
+    const followups = createFollowupRunner(ctx, { get: () => CONFIG });
+
+    followups.run();
+    await followups.close();
+
+    const queued = getJob(db, job.key)!;
+
+    expect(queued.state).toBe("queued");
+    expect(queued.nextRun).toMatchObject({ kind: "followup", startSha: headSha });
+
+    launch(ctx, job.key, CONFIG);
+    await ctx.launches.drain();
+
+    expect(started).toHaveLength(1);
+    expect(started[0]).toMatchObject({
+      repoPath: repo,
+      branchName: branch,
+      baseBranch: `origin/${branch}`,
+    });
+    expect(getJob(db, job.key)).toMatchObject({
+      state: "running",
+      threadId: "t-new",
+    });
+  });
+
+  it("tracks manual edit turns on an adopted PR that has no runs", async () => {
+    const { root, repo } = createRepo();
+    const branch = "feat/attached";
+    const wt = join(root, "wt-attached");
+
+    run(repo, "worktree", "add", "-q", "-b", branch, wt, "main");
+    commit(wt, "work");
+    run(wt, "push", "-q", "origin", branch);
+
+    const pr = makePr({ headRefName: branch });
+    const ctx = makeDeps({ viewPr: async () => pr });
+
+    await adoptJob(ctx, { repo, target: "#42", dependsOn: [] }, CONFIG);
+
+    const job = listJobs(db)[0]!;
+
+    updateJob(db, job.key, { threadId: "t-42", worktreePath: wt });
+    await ctx.state.refresh();
+
+    // Manual turn starts (done -> running) and finishes cleanly (running -> done) with no prior runs.
+    await applySession(ctx, job.key, makeSession({ status: "running" }));
+    expect(getJob(db, job.key)?.state).toBe("running");
+
+    await applySession(ctx, job.key, makeSession());
+    expect(getJob(db, job.key)?.state).toBe("done");
+
+    // Manual turn that errors transitions running -> failed instead of hanging in running.
+    await applySession(ctx, job.key, makeSession({ status: "running" }));
+    await applySession(ctx, job.key, makeSession({ status: "error", error: "boom" }));
+    expect(getJob(db, job.key)?.state).toBe("failed");
+  });
+
+  it("prevents collisions with un-upgraded legacy rows on the same checkout", async () => {
+    const { repo } = createRepo("https://github.com/org/repo.git");
+    const prs: Record<string, ViewedPr> = {
+      "42": makePr({
+        number: 42,
+        url: "https://github.com/org/repo/pull/42",
+        headRefName: "feat/auth",
+      }),
+      "43": makePr({
+        number: 43,
+        url: "https://github.com/org/repo/pull/43",
+        headRefName: "auth",
+      }),
+    };
+    const ctx = makeDeps({ viewPr: async (_repo, ref) => prs[ref]! });
+
+    insertJob(db, {
+      id: "auth",
+      repoId: repo,
+      repoPath: repo,
+      targetKind: "prompt",
+      targetRef: "legacy auth",
+      branchName: "feat/auth",
+      worktreePath: worktreePath(ctx.paths, repo, "auth"),
+      runner: "rex",
+      state: "running",
+    });
+
+    await expect(
+      adoptJob(ctx, { repo, target: "#42", dependsOn: [] }, CONFIG),
+    ).rejects.toMatchObject({ status: 409 });
+
+    await expect(
+      adoptJob(ctx, { repo, target: "#43", id: "auth", dependsOn: [] }, CONFIG),
+    ).rejects.toMatchObject({ status: 409 });
+
+    const adopted = await adoptJob(ctx, { repo, target: "#43", dependsOn: [] }, CONFIG);
+
+    expect(adopted.id).toBe("auth-2");
+  });
+});

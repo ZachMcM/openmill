@@ -9,8 +9,8 @@ import {
   type JobSummary,
   type TreeRow,
 } from "@openmill/core";
-import type { Client } from "@openmill/server/client";
-import { readConfig } from "@openmill/server/config";
+import type { Client } from "@openmill/worker/client";
+import { readConfig } from "@openmill/worker/config";
 import { Command } from "commander";
 import pc from "picocolors";
 import { connect } from "../../lib/connect.ts";

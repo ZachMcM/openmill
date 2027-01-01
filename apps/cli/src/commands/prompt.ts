@@ -7,7 +7,7 @@ import {
   type PromptKind,
   type PromptSource,
 } from "@openmill/core";
-import { readConfig, writePromptOverride } from "@openmill/server/config";
+import { readConfig, writePromptOverride } from "@openmill/worker/config";
 import { Argument, Command } from "commander";
 import pc from "picocolors";
 import {

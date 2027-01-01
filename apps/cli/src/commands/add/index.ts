@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import * as p from "@clack/prompts";
 import { fallbackIdPrefix } from "@openmill/core";
-import { ApiClientError, type Client } from "@openmill/server/client";
+import { ApiClientError, type Client } from "@openmill/worker/client";
 import { Command } from "commander";
 import pc from "picocolors";
 import {

@@ -22,7 +22,8 @@ OPENMILL_HOME=$(mktemp -d) node apps/cli/src/index.ts <cmd>
 | Path              | Package            | Purpose                                                              |
 | ----------------- | ------------------ | -------------------------------------------------------------------- |
 | `apps/cli`        | `openmill`         | The standalone CLI bundle (`dist/bin/openmill.mjs`)                  |
-| `apps/server`     | `@openmill/server` | The state server and the local worker, Rex runner, and PR watcher    |
+| `apps/server`     | `@openmill/server` | The state server: jobs, the dependency graph, and SQLite             |
+| `apps/worker`     | `@openmill/worker` | The local worker, Rex runner, and PR watcher                         |
 | `packages/core`   | `@openmill/core`   | Pure logic: targets, DAG, state machine, scheduling, config, prompts |
 | `packages/db`     | `@openmill/db`     | `node:sqlite` (`DatabaseSync`) schema, migrations, and queries       |
 | `packages/assets` | `@openmill/assets` | Bundled notification icon                                            |

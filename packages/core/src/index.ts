@@ -8,6 +8,7 @@ export * from "./execution.ts";
 export * from "./followups.ts";
 export * from "./graph.ts";
 export * from "./job-filter.ts";
+export * from "./job-id.ts";
 export * from "./notifications.ts";
 export * from "./observation.ts";
 export * from "./paths.ts";

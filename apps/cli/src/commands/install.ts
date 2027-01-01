@@ -20,7 +20,7 @@ import {
   writeConfigValue,
   writePromptOverride,
   writeSetupFields,
-} from "@openmill/server/config";
+} from "@openmill/worker/config";
 import { Command } from "commander";
 import pc from "picocolors";
 import pkg from "../../package.json" with { type: "json" };

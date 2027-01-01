@@ -1,5 +1,5 @@
 import { LOCAL_SERVER, resolvePaths } from "@openmill/core";
-import { readConfig } from "@openmill/server/config";
+import { readConfig } from "@openmill/worker/config";
 import { Command } from "commander";
 import { connect } from "../lib/connect.ts";
 import { addListOptions, formatJobs, listOptions, listQuery, type ListFlags } from "../lib/jobs.ts";

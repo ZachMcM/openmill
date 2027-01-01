@@ -6,8 +6,9 @@ import {
   type WorkerPresence,
 } from "@openmill/core";
 import { runStateServerForeground } from "@openmill/server";
-import { createStateClient, type Client } from "@openmill/server/client";
-import { readConfig, writeServerProfiles } from "@openmill/server/config";
+import { createStateClient } from "@openmill/server/client";
+import type { Client } from "@openmill/worker/client";
+import { readConfig, writeServerProfiles } from "@openmill/worker/config";
 import { Command } from "commander";
 import pc from "picocolors";
 import pkg from "../../package.json" with { type: "json" };
