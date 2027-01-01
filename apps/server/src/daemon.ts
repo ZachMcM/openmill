@@ -7,6 +7,7 @@ import { LOCAL_SERVER, PROTOCOL_VERSION, resolvePaths } from "@openmill/core";
 import { openDb, type Db } from "@openmill/db";
 import { ghCli, type GitHub } from "./github/client.ts";
 import { createApp } from "./http/app.ts";
+import { probeStatus } from "./http/transport.ts";
 import { Mill } from "./mill/index.ts";
 import type { Notify } from "./notifier/index.ts";
 import { createRexRunner } from "./runner/rex/index.ts";
@@ -68,7 +69,13 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
   function close(): Promise<void> {
     closing ??= (async () => {
       shutdown.abort();
-      // The mill writes its last changes through the tunnel, so it closes first.
+
+      // The mill writes its last changes through the tunnel, so it closes first. A tunnel that stopped
+      // answering would only hold those writes up.
+      if (tunnel && !(await probeStatus(tunnel.socketPath))) {
+        await tunnel.close();
+      }
+
       await mill?.close();
 
       const runningServer = server?.listening ? server : undefined;

@@ -91,6 +91,10 @@ export function describeSshFailure(target: string, stderr: string): string {
     return `${target} refused the SSH login; openmill can't type a password, so set up an SSH key, ssh-agent, or Tailscale SSH`;
   }
 
+  if (/cannot listen to port|remote port forwarding failed/i.test(stderr)) {
+    return `a port that your SSH config forwards for ${target} is already in use; give openmill a Host entry without LocalForward or RemoteForward`;
+  }
+
   // Refused channels are normal while the server restarts, so they never explain a lost connection.
   const detail = stderr
     .split("\n")

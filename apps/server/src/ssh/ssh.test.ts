@@ -27,6 +27,9 @@ it("explains common failures and falls back to the last line of output", () => {
   expect(describeSshFailure("box", "channel 2: open failed: connect failed: open failed\n")).toBe(
     "the SSH connection to box closed",
   );
+  expect(
+    describeSshFailure("box", "channel_setup_fwd_listener_tcpip: cannot listen to port: 8080"),
+  ).toContain("LocalForward");
   expect(describeSshFailure("box", "a banner\nsomething odd\n")).toBe(
     "SSH to box failed: something odd",
   );

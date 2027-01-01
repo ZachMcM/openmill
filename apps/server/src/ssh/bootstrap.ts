@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { MIN_NODE_MAJOR, nextRemoteServerStep, type RunningServer } from "@openmill/core";
+import { exec } from "../sys/exec.ts";
 import { locateBundle } from "./bundle.ts";
 import { parseResult, probeScript, programScript, uploadCommand } from "./remote-scripts.ts";
 import { runSsh, type SshOptions } from "./ssh.ts";
@@ -35,6 +37,40 @@ type Probe =
       installedVersion: string | null;
       running: RunningServer | null;
     };
+
+type StartResult =
+  | { started: true }
+  | { started: false; reason: "unclaimed" | "local" }
+  | { started: false; reason: "failed"; log: string };
+
+function describeStartFailure(
+  target: string,
+  home: string,
+  result: Exclude<StartResult, { started: true }>,
+): string {
+  switch (result.reason) {
+    case "local":
+      return `openmill on ${target} is using its own local server; stop it with \`openmill server stop\` on that machine first`;
+    case "unclaimed":
+      return `openmill on ${target} has jobs from an older version; update it there and run \`openmill ls\` once, then stop it with \`openmill server stop\``;
+    case "failed":
+      return `the openmill server on ${target} didn't start; the end of ${home}/server.log:\n${result.log}`;
+  }
+}
+
+// The file can be replaced while this process keeps running the old version.
+async function readBundle(clientVersion: string): Promise<Buffer> {
+  const path = locateBundle();
+  const version = (await exec(process.execPath, [path, "--version"], homedir())).trim();
+
+  if (version !== clientVersion) {
+    throw new Error(
+      `${path} is now v${version}, but v${clientVersion} is still running; run \`openmill server stop\` and try again`,
+    );
+  }
+
+  return readFile(path);
+}
 
 export async function ensureRemoteServer(
   sshTarget: string,
@@ -85,6 +121,8 @@ export async function ensureRemoteServer(
           warning: step.warning,
         };
       case "install": {
+        const bundle = await readBundle(clientVersion);
+
         log(`installing openmill v${clientVersion} on ${sshTarget}`);
 
         // Keeps the .mjs extension so Node can run it for the version check.
@@ -92,7 +130,7 @@ export async function ensureRemoteServer(
 
         await runSsh(sshTarget, uploadCommand(upload), {
           ...ssh,
-          input: await readFile(locateBundle()),
+          input: bundle,
           timeoutMs: UPLOAD_TIMEOUT_MS,
         });
 
@@ -128,16 +166,10 @@ export async function ensureRemoteServer(
       case "start": {
         log(`starting the openmill server on ${sshTarget}`);
 
-        const start = await runScript<
-          { started: true } | { started: false; lockOwner: number | null; log: string }
-        >(programScript("start", { node, home }));
+        const start = await runScript<StartResult>(programScript("start", { node, home }));
 
         if (!start.started) {
-          throw new Error(
-            start.lockOwner === null
-              ? `the openmill server on ${sshTarget} didn't start; the end of ${home}/server.log:\n${start.log}`
-              : `openmill on ${sshTarget} is using its own local server (pid ${start.lockOwner}); stop it with \`openmill server stop\` on that machine first`,
-          );
+          throw new Error(describeStartFailure(sshTarget, home, start));
         }
 
         break;

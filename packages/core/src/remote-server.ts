@@ -41,7 +41,7 @@ export function nextRemoteServerStep({
 
   if (running.protocolVersion === null) {
     throw new Error(
-      `an older openmill (v${version}) is running its own jobs there; stop it with \`openmill server stop\` on that machine first`,
+      `an older openmill (v${version}) is running its own jobs there; update it on that machine, then stop it with \`openmill server stop\``,
     );
   }
 

@@ -19,12 +19,20 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
+const { DatabaseSync } = require("node:sqlite");
 const [, home, ...args] = process.argv;
 const bundle = path.join(home, "bin", "openmill.mjs");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const finish = (result) => {
   fs.writeSync(1, "${RESULT_PREFIX}" + JSON.stringify(result) + String.fromCharCode(10));
   process.exit(0);
+};
+// Keeps other machines from changing this server at the same time. The OS drops the
+// lock when we exit, and the global keeps garbage collection from dropping it sooner.
+const lockSetup = () => {
+  const lock = new DatabaseSync(path.join(home, "setup.lock"));
+  lock.exec("PRAGMA busy_timeout = 30000; BEGIN EXCLUSIVE");
+  globalThis.setupLock = lock;
 };
 const bundleVersion = (file) => {
   if (!fs.existsSync(file)) return null;
@@ -85,9 +93,10 @@ const PROBE = nodeProgram(`
   });
 `);
 
-// Another machine can install between our probe and this rename, so the version is checked again.
+// Another machine can install after our probe, so the version is checked again under the lock.
 const INSTALL = nodeProgram(`
   const [upload, expected, clientVersion] = args;
+  lockSetup();
   const uploaded = bundleVersion(upload);
   if (uploaded !== clientVersion || (bundleVersion(bundle) ?? "") !== expected) {
     fs.rmSync(upload, { force: true });
@@ -101,6 +110,7 @@ const INSTALL = nodeProgram(`
 // Only stops the version we decided to replace, in case another machine already upgraded it.
 const STOP = nodeProgram(`
   const [expected] = args;
+  lockSetup();
   if ((await runningServer())?.version === expected) {
     await request("POST", "/shutdown");
     const deadline = Date.now() + 15000;
@@ -114,7 +124,24 @@ const STOP = nodeProgram(`
   finish({ stopped: true });
 `);
 
+// Jobs from before workers existed have no owner until that machine's own worker claims them, so a
+// shared server would leave them stuck.
 const START = nodeProgram(`
+  lockSetup();
+  if (await runningServer()) finish({ started: true });
+  const dbPath = path.join(home, "openmill.db");
+  if (fs.existsSync(dbPath)) {
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    const columns = db.prepare("SELECT name FROM pragma_table_info(?)").all("jobs");
+    const owned = columns.some((column) => column.name === "workerId");
+    if (
+      columns.length > 0 &&
+      db.prepare("SELECT 1 FROM jobs" + (owned ? " WHERE workerId IS NULL" : "") + " LIMIT 1").get()
+    ) {
+      finish({ started: false, reason: "unclaimed" });
+    }
+    db.close();
+  }
   const logPath = path.join(home, "server.log");
   const log = fs.openSync(logPath, "a", 0o600);
   const logStart = fs.fstatSync(log).size;
@@ -125,22 +152,18 @@ const START = nodeProgram(`
     stdio: ["ignore", log, log],
     env: { ...process.env, OPENMILL_HOME: home },
   });
-  let deadline = Date.now() + 10000;
-  // When our server lost a race for the lock, give the winner a moment to become ready.
-  const onExit = () => {
-    exited = true;
-    deadline = Math.min(deadline, Date.now() + 3000);
-  };
-  child.on("error", onExit);
-  child.on("exit", onExit);
+  child.on("error", () => (exited = true));
+  child.on("exit", () => (exited = true));
   child.unref();
-  while (Date.now() < deadline && !(exited && lockOwner() === null)) {
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline && !exited) {
     if (await runningServer()) finish({ started: true });
     await sleep(100);
   }
+  if (exited && lockOwner() !== null) finish({ started: false, reason: "local" });
   finish({
     started: false,
-    lockOwner: exited ? lockOwner() : null,
+    reason: "failed",
     log: fs.readFileSync(logPath).subarray(logStart).toString("utf8").trim().split("\\n").slice(-20).join("\\n"),
   });
 `);
@@ -187,7 +210,7 @@ export function programScript(
 // that a dropped connection left behind are removed first.
 export function uploadCommand(path: string): string {
   const script =
-    'umask 077; dir=$(dirname "$1"); mkdir -p "$dir" && find "$dir" -name "openmill.*.tmp.mjs" -mmin +60 -exec rm -f {} + && cat > "$1"';
+    'umask 077; dir=$(dirname "$1"); mkdir -p "$dir" || exit 1; find "$dir" -name "openmill.*.tmp.mjs" -mmin +60 -exec rm -f {} + 2>/dev/null; cat > "$1"';
 
   return ["sh", "-c", script, "sh", path].map(shellQuote).join(" ");
 }
