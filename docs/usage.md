@@ -265,8 +265,8 @@ follow-ups, and unblocks any jobs that depend on `billing-migration`.
 
 ## Watching and managing jobs
 
-The first command that needs the background worker starts it automatically. State lives in
-`~/.openmill`, or in `OPENMILL_HOME` when set.
+The first command that needs the background worker starts it, and the worker starts its server.
+State lives in `~/.openmill`, or in `OPENMILL_HOME` when set.
 
 ```sh
 openmill ls                             # fast one-shot tree of active jobs

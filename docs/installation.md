@@ -137,8 +137,8 @@ openmill update --force
 `openmill update` fetches `install.sh` from GitHub Releases and runs it with the flags you passed.
 It keeps your `config.json`, skips the setup wizard when `setupComplete` is `true`, refreshes
 installed copies of the agent skill and `Openmill.app` when their sources change, and stops a
-running worker from an older version so the next command starts the new one. The new worker also
-upgrades a [shared server](./servers.md#updates) that is older.
+running worker and local server from an older version so the next command starts the new ones. A
+[server that other machines are using](./servers.md#updates) keeps running until you stop it.
 
 With `--prerelease`, openmill picks the highest semver tag across both stable releases and
 `-rc.<n>` prereleases.
@@ -154,11 +154,11 @@ openmill uninstall --purge
 openmill uninstall --purge --yes
 ```
 
-`openmill uninstall` stops the background worker and removes installed versions, CLI symlinks,
-installed agent skills, and `~/.openmill/Openmill.app`. It leaves your config and database under
-`~/.openmill` alone unless you pass `--purge`. `--purge` asks before deleting `~/.openmill`. Add
-`--yes` to skip the prompt (required when stdin isn't a terminal). It doesn't touch servers on other
-machines.
+`openmill uninstall` stops the background worker and local server, and removes installed versions,
+CLI symlinks, installed agent skills, and `~/.openmill/Openmill.app`. It leaves your config and
+database under `~/.openmill` alone unless you pass `--purge`. `--purge` asks before deleting
+`~/.openmill`. Add `--yes` to skip the prompt (required when stdin isn't a terminal). It doesn't
+touch servers on other machines.
 
 Next: [Usage](./usage.md), [CLI reference](./cli.md), [Servers and workers](./servers.md), [How it
 works](./how-it-works.md), or [Configuration](./configuration.md).

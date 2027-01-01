@@ -2,8 +2,8 @@
 
 openmill is a local job runner for coding agents. Jobs run in Rex. The CLI queues GitHub issue,
 Linear, Jira, or Notion URLs, local markdown files, or inline prompts. A background worker on each
-machine drives its jobs through Rex tabs to draft PRs, and a state server, in-process or on another
-machine over SSH, holds the jobs and their dependency graph.
+machine drives its jobs through Rex tabs to draft PRs, and a state server, in its own process here
+or on another machine over SSH, holds the jobs and their dependency graph.
 
 ## Layout
 
@@ -19,26 +19,28 @@ machine over SSH, holds the jobs and their dependency graph.
 The state server and the worker are separate packages, so their `package.json` files enforce the
 boundary between them:
 
-- **`apps/server/src`** owns SQLite. `state/` has the store, the dependency graph, the Hono routes and
-  SSE that workers use, and `client.ts`, the typed `StateClient`. `http/` and `sys/` have the socket
-  transport, request validation, event bus, and socket locks. It must not use `git`, `gh`, a runner,
-  the notifier, the config store, or `@openmill/assets`.
-- **`apps/worker/src`** runs jobs and must not depend on `@openmill/db`. `daemon.ts` wires it
-  together: `worker/` (the synced copy of server state, pending cancels and prunes, stopping daemons
-  from older versions), `http/` (the app on `worker.sock` and its typed client), `mill/` (scheduler
-  and job lifecycle), `github/` (PR watcher and GitHub API), `runner/` (the `Runner` interface in
-  `types.ts`, `rex/`, and the session watcher), `notifier/` (desktop notifications), `ssh/` (remote
-  server setup and the tunnel), and `sys/` (process exec, `git`, and the config store).
+- **`apps/server/src`** owns SQLite. `state/` has the store, the dependency graph, the Hono routes
+  and SSE that workers use, and `client.ts`, the typed `StateClient`. `http/` and `sys/` have the
+  socket transport, request validation, event bus, and socket locks. It must not use `git`, `gh`, a
+  runner, the notifier, the config store, or `@openmill/assets`.
+- **`apps/worker/src`** runs jobs. It never opens SQLite, must not depend on `@openmill/db`, and
+  imports only `@openmill/server/client` from the server, which lint enforces outside tests.
+  `daemon.ts` wires it together: `worker/` (the synced copy of server state, pending cancels and
+  prunes, and starting, checking, and stopping this machine's own server), `http/` (the app on
+  `worker.sock` and its typed client), `mill/` (scheduler and job lifecycle), `github/` (PR watcher
+  and GitHub API), `runner/` (the `Runner` interface in `types.ts`, `rex/`, and the session
+  watcher), `notifier/` (desktop notifications), `ssh/` (remote server setup and the tunnel), and
+  `sys/` (process exec, `git`, and the config store).
 
 Package exports:
 
-- `@openmill/server`: `startStateServer`, `runStateServerForeground`, and `createStateServer`, which
-  the worker uses to host the `local` server in-process.
+- `@openmill/server`: `startStateServer`, `runStateServerForeground`, and the `LocalMigration` type.
+  Only the CLI's `server run` and tests use it.
 - `@openmill/server/client`: `createStateClient`, `ApiClientError`, and the socket, SSE, lock, and
   validation helpers the worker shares. It must not load SQLite.
 - `@openmill/server/testing`: database access for the worker's tests. Lint rejects it anywhere else.
-- `@openmill/worker`: `startWorker`, `runWorkerForeground`, the SSH setup helpers, legacy daemon
-  helpers, and `requireRex`.
+- `@openmill/worker`: `startWorker`, `runWorkerForeground`, the SSH setup helpers, the local server
+  helpers, `resolveRepoId`, and `requireRex`.
 - `@openmill/worker/client`: the CLI's typed worker client (`client.<resource>.<action>`) and
   `ApiClientError`.
 - `@openmill/worker/config`: config persistence and worker identity.
@@ -67,22 +69,26 @@ Review `skills/openmill/SKILL.md` when queueing, dependency, or lifecycle comman
 - **Dependency direction.** `core`, `db`, and `assets` have no workspace dependencies. `core` stays
   pure with no disk or network I/O. `server` depends on `core` and `db`, and only it opens SQLite.
   `worker` depends on `core`, `assets`, and `server`, never on `db`, and `server` never depends on
-  `worker`. The startup migration of the local database runs in `server`, with the worker passing in
-  how to resolve a repo ID from git. `cli` talks to the worker through the typed domain client
-  (`@openmill/worker/client`), and the worker talks to the state server through `StateClient`.
-  Shared request/response Zod schemas, response and SSE payload types (`api.ts`), and path
-  resolution (`paths.ts`) live in `core`.
+  `worker`. The startup migration of the local database runs in `server` before it opens its socket.
+  The CLI's hidden `server run --migrate-local` passes in the worker's identity and how to resolve a
+  repo ID from git, and a server started over SSH runs without it. `cli` talks to the worker through
+  the typed domain client (`@openmill/worker/client`), and the worker talks to the state server
+  through `StateClient`. Shared request/response Zod schemas, response and SSE payload types
+  (`api.ts`), and path resolution (`paths.ts`) live in `core`.
 - **File size.** `oxlint` enforces a 500-line ceiling (`max-lines`) on source files; tests are
   exempt. Split a file by responsibility before it reaches the limit.
 - **Runtime and transport.** Node 24+ ESM. State lives under `~/.openmill` (overridden by
-  `OPENMILL_HOME`, resolved via `resolvePaths()`). The worker listens on `worker.sock` and a
-  standalone state server on `server.sock`, both `0600` unix sockets serving JSON routes and SSE,
-  never TCP.
+  `OPENMILL_HOME`, resolved via `resolvePaths()`). The worker holds `worker.pid` and listens on
+  `worker.sock`. The state server holds `server.pid` and listens on `server.sock`. Both are `0600`
+  unix sockets serving JSON routes and SSE, never TCP.
 - **Active server.** `activeServer` in `config.json` picks one server for the whole machine. For
-  `local`, the worker hosts the state app in-process and holds `server.pid`, so a standalone server
-  can't open the same database. Otherwise `ssh/` installs or upgrades the bundle on the host, starts
+  `local`, `worker/local-server.ts` starts or upgrades `openmill server run` and connects to
+  `server.sock`. Other machines can use that same server over SSH, so stopping the worker leaves it
+  running, and a worker that loses it reconnects but never restarts it. The next CLI command does.
+  Otherwise `ssh/` installs or upgrades the bundle on the host, starts
   the server, and keeps one `ssh -N -L` process that forwards a local socket to the remote
-  `server.sock`. Never downgrade or restart a newer remote server. Bump `PROTOCOL_VERSION` when a
+  `server.sock`. Never downgrade or restart a newer server, or replace an older one while other
+  workers are connected to it. Bump `PROTOCOL_VERSION` when a
   change to the state API would break an older worker or server.
 - **Job ownership.** A job belongs to the worker that queued it (`workerId`), and only that worker
   touches its worktree, session, or branch. Another worker can cancel or prune it, which sets

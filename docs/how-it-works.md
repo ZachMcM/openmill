@@ -13,20 +13,21 @@ openmill has two parts:
 - **The server** stores jobs, runs, dependencies, and what workers last saw of each PR. It decides
   which jobs are blocked. It never runs `git`, `gh`, or an agent.
 
-By default, the server is `local` and runs inside the worker process. It can also run on another
-machine and serve several workers:
+They are always separate processes. By default the server is `local`: the worker starts it on the
+same machine and leaves it running when the worker stops. It can also run on another machine and
+serve several workers:
 
 ```text
 openmill CLI
    │  ~/.openmill/worker.sock
-worker ──── local server, in the same process ──── ~/.openmill/openmill.db
+worker ──── ~/.openmill/server.sock ──── local server ──── ~/.openmill/openmill.db
    │
    └─ or ── SSH tunnel ──── server on another host ──── its ~/.openmill/openmill.db
 ```
 
-- **Unix sockets.** The CLI talks HTTP to the worker on `~/.openmill/worker.sock`, and a shared
-  server listens on `~/.openmill/server.sock` on its host. Both have mode `0600`, and neither binds
-  a TCP port. `openmill watch` subscribes to `GET /events` over Server-Sent Events (SSE).
+- **Unix sockets.** The CLI talks HTTP to the worker on `~/.openmill/worker.sock`, and the server
+  listens on `~/.openmill/server.sock` on its machine. Both have mode `0600`, and neither binds a
+  TCP port. `openmill watch` subscribes to `GET /events` over Server-Sent Events (SSE).
 - **SSH.** For a remote server, the worker keeps one `ssh -N -L` process that forwards a local
   socket to the server's. Commands reuse it, so they don't each open an SSH connection.
 - **SQLite.** Jobs live in `openmill.db`, opened only by the server through Node's built-in

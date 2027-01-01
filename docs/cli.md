@@ -367,14 +367,14 @@ pass `--force`.
 ### `openmill server status`
 
 Show the active server, whether the worker is connected to it, its version, how many jobs are
-running and queued, and which workers are online. It doesn't start the worker, so a remote server
-isn't checked while the worker is stopped.
+running and queued, and which workers are online. It doesn't start anything. While the worker is
+stopped, it still checks the `local` server, but not a remote one.
 
 ### `openmill server stop`
 
 Stop the active server and this machine's worker. If other machines are connected to the server, it
 names them and asks first. Without a terminal, pass `--force`. Running agents keep going in Rex, and
-openmill picks them back up when it starts again. To leave a shared server running, use [`openmill
+openmill picks them back up when it starts again. To leave the server running, use [`openmill
 worker stop`](#openmill-worker-stop).
 
 ### `openmill server remove <name>`
@@ -394,8 +394,8 @@ also shows the state of the SSH tunnel.
 
 ### `openmill worker stop`
 
-Stop the worker. A remote server keeps running, and so do agents in Rex. Use it when the worker
-should pick up a new `PATH` or environment variable.
+Stop the worker. Its server keeps running, `local` or remote, and so do agents in Rex. Use it when
+the worker should pick up a new `PATH` or environment variable.
 
 ## Setup commands
 
@@ -416,15 +416,17 @@ warns and finishes with exit code 0.
 
 Check prerequisites and setup: Node version, `git`, the current repo's `origin` remote, `gh auth
 status`, the runner, `config.json`, `Openmill.app` on macOS, the worker, and its connection to the
-server. If you've added a server, it also checks for `ssh`. Prints the worker's socket and log
-paths. Exits with code 1 if any check fails.
+server. If you've added a server, it also checks for `ssh`. Prints the socket and log paths of the
+worker and the local server. Exits with code 1 if any check fails.
 
 The runner check covers Rex, the global default agent, and the agent's version, not per-repo
 overrides. It warns if no agent is configured.
 
 ### `openmill update`
 
-Download and install a release through `install.sh`.
+Download and install a release through `install.sh`. With `--version`, it first stops the worker and
+the local server. If other machines are connected to that server, it asks first, and without a
+terminal it stops with an error.
 
 | Flag              | Description                                                     |
 | ----------------- | --------------------------------------------------------------- |
@@ -434,8 +436,10 @@ Download and install a release through `install.sh`.
 
 ### `openmill uninstall`
 
-Stop the worker and remove installed versions, CLI symlinks, installed agent skills, and
-`Openmill.app`. It keeps a copied skill you edited, and leaves remote servers alone.
+Stop the worker and the local server, and remove installed versions, CLI symlinks, installed agent
+skills, and `Openmill.app`. It keeps a copied skill you edited, and leaves remote servers alone. If
+other machines are connected to the local server, it asks first. Without a terminal it then needs
+`--yes`, and `--purge` needs `openmill server stop --force` first.
 
 | Flag        | Description                                                    |
 | ----------- | -------------------------------------------------------------- |
