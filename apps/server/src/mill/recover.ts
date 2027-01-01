@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { FINISHED_STATES, RUNNER_LABELS, prLabel, type JobState } from "@openmill/core";
 import {
   backfillJobMetadata,
@@ -75,53 +76,82 @@ function ownedThreadIds(db: Queryable, launching: Run): Set<string> {
   );
 }
 
+function isLegacyRepoId(job: Pick<Job, "repoId" | "repoPath">): boolean {
+  return job.repoId === "" || job.repoId === job.repoPath;
+}
+
+function isActiveJob(job: Pick<Job, "state">): boolean {
+  return !FINISHED_STATES.includes(job.state as JobState);
+}
+
+function legacyComponents(
+  candidates: readonly Job[],
+  edges: ReadonlyArray<readonly [number, number]>,
+): Job[][] {
+  const byKey = new Map(candidates.map((job) => [job.key, job]));
+  const neighbors = new Map<number, number[]>(candidates.map((job) => [job.key, []]));
+
+  for (const [jobKey, depKey] of edges) {
+    if (byKey.has(jobKey) && byKey.has(depKey)) {
+      neighbors.get(jobKey)?.push(depKey);
+      neighbors.get(depKey)?.push(jobKey);
+    }
+  }
+
+  const visited = new Set<number>();
+  const components: Job[][] = [];
+
+  for (const job of candidates) {
+    if (visited.has(job.key)) {
+      continue;
+    }
+
+    const component: Job[] = [];
+    const stack = [job.key];
+
+    visited.add(job.key);
+
+    while (stack.length > 0) {
+      const key = stack.pop() as number;
+
+      component.push(byKey.get(key) as Job);
+
+      for (const next of neighbors.get(key) ?? []) {
+        if (!visited.has(next)) {
+          visited.add(next);
+          stack.push(next);
+        }
+      }
+    }
+
+    components.push(component);
+  }
+
+  return components;
+}
+
 export async function backfillLegacyJobs(
   db: Db,
   workerId: string,
   workerName: string,
 ): Promise<void> {
-  for (const job of listJobs(db)) {
-    if (job.workerId === null) {
-      backfillJobMetadata(db, job.key, {
-        workerId,
-        workerName: job.workerName ?? workerName,
-      });
-    }
-  }
+  db.transaction((tx) => {
+    for (const job of listJobs(tx)) {
+      if (job.workerId === null) {
+        backfillJobMetadata(tx, job.key, {
+          workerId,
+          workerName: job.workerName ?? workerName,
+        });
+      }
 
-  const allJobs = listJobs(db);
-  const activeKeys = new Set(
-    allJobs.filter((job) => !FINISHED_STATES.includes(job.state as JobState)).map((job) => job.key),
-  );
-  const depsByJob = new Map<number, number[]>();
-
-  for (const [jobKey, depKey] of listDependencies(db)) {
-    const deps = depsByJob.get(jobKey);
-
-    if (deps) {
-      deps.push(depKey);
-    } else {
-      depsByJob.set(jobKey, [depKey]);
-    }
-  }
-
-  const candidateKeys = new Set(activeKeys);
-  const stack = [...activeKeys];
-
-  while (stack.length > 0) {
-    const current = stack.pop() as number;
-
-    for (const depKey of depsByJob.get(current) ?? []) {
-      if (!candidateKeys.has(depKey)) {
-        candidateKeys.add(depKey);
-        stack.push(depKey);
+      // Repair empty repoIds from a downgrade back to their repoPath so no row stays in "".
+      if (job.repoId === "" && !findJob(tx, job.repoPath, job.id)) {
+        backfillJobMetadata(tx, job.key, { repoId: job.repoPath });
       }
     }
-  }
+  });
 
-  const candidates = allJobs.filter(
-    (job) => candidateKeys.has(job.key) && job.repoId === job.repoPath,
-  );
+  const candidates = listJobs(db).filter(isLegacyRepoId);
 
   if (candidates.length === 0) {
     return;
@@ -130,33 +160,64 @@ export async function backfillLegacyJobs(
   const canonicalByPath = new Map<string, string>();
 
   for (const repoPath of new Set(candidates.map((job) => job.repoPath))) {
-    canonicalByPath.set(repoPath, await resolveRepoId(repoPath));
+    canonicalByPath.set(repoPath, existsSync(repoPath) ? await resolveRepoId(repoPath) : repoPath);
   }
 
-  const upgrades = candidates
-    .map((job) => ({ job, repoId: canonicalByPath.get(job.repoPath) ?? job.repoId }))
-    .filter(({ job, repoId }) => repoId !== job.repoId);
-  const targetCounts = new Map<string, number>();
-
-  for (const { job, repoId } of upgrades) {
-    const pair = `${repoId}\0${job.id}`;
-
-    targetCounts.set(pair, (targetCounts.get(pair) ?? 0) + 1);
-  }
+  const targetOf = (job: Job) => canonicalByPath.get(job.repoPath) ?? job.repoPath;
+  const components = legacyComponents(candidates, listDependencies(db));
+  const activeComponents = components.filter((component) => component.some(isActiveJob));
+  const finishedComponents = components.filter((component) => !component.some(isActiveJob));
 
   db.transaction((tx) => {
-    for (const { job, repoId } of upgrades) {
-      if ((targetCounts.get(`${repoId}\0${job.id}`) ?? 0) > 1) {
-        continue;
+    for (const group of [activeComponents, finishedComponents]) {
+      const targetCounts = new Map<string, number>();
+
+      for (const job of group.flat()) {
+        const target = targetOf(job);
+
+        if (target !== job.repoId) {
+          const pair = `${target}\0${job.id}`;
+
+          targetCounts.set(pair, (targetCounts.get(pair) ?? 0) + 1);
+        }
       }
 
-      const current = getJob(tx, job.key);
+      for (const component of group) {
+        const updates: Array<{ key: number; repoId: string }> = [];
+        let blocked = false;
 
-      if (!current || current.repoId !== current.repoPath || findJob(tx, repoId, current.id)) {
-        continue;
+        for (const job of component) {
+          const current = getJob(tx, job.key);
+
+          if (!current || !isLegacyRepoId(current)) {
+            continue;
+          }
+
+          const target = targetOf(current);
+
+          if (target === current.repoId) {
+            continue;
+          }
+
+          if (
+            (targetCounts.get(`${target}\0${current.id}`) ?? 0) > 1 ||
+            findJob(tx, target, current.id)
+          ) {
+            blocked = true;
+            break;
+          }
+
+          updates.push({ key: current.key, repoId: target });
+        }
+
+        if (blocked) {
+          continue;
+        }
+
+        for (const { key, repoId } of updates) {
+          backfillJobMetadata(tx, key, { repoId });
+        }
       }
-
-      backfillJobMetadata(tx, current.key, { repoId });
     }
   });
 }

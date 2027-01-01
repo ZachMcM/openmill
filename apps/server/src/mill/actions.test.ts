@@ -228,3 +228,47 @@ it("prefers the canonical repoId match over a legacy repoPath row with the same 
     rmSync(repo, { recursive: true, force: true });
   }
 });
+
+it("honors the exact checkout path when two checkouts of the same origin share an id", async () => {
+  const cloneA = realpathSync(mkdtempSync(join(tmpdir(), "openmill-resolve-a-")));
+  const cloneB = realpathSync(mkdtempSync(join(tmpdir(), "openmill-resolve-b-")));
+
+  try {
+    for (const repo of [cloneA, cloneB]) {
+      execFileSync("git", ["init", "-q"], { cwd: repo });
+      execFileSync("git", ["remote", "add", "origin", "git@github.com:Org/App.git"], { cwd: repo });
+    }
+
+    const jobA = insertJob(db, {
+      id: "auth",
+      repoId: "github.com/org/app",
+      repoPath: cloneA,
+      state: "running",
+      targetKind: "file",
+      targetRef: "auth.md",
+      branchName: "openmill/auth",
+      worktreePath: "/worktrees/auth-a",
+      runner: "rex",
+    });
+    const jobB = insertJob(db, {
+      id: "auth",
+      repoId: cloneB,
+      repoPath: cloneB,
+      state: "running",
+      targetKind: "file",
+      targetRef: "auth.md",
+      branchName: "openmill/auth",
+      worktreePath: "/worktrees/auth-b",
+      runner: "rex",
+    });
+
+    expect((await resolveJob(db, "auth", cloneA)).key).toBe(jobA.key);
+    expect((await resolveJob(db, "auth", cloneB)).key).toBe(jobB.key);
+    expect((await listJobsView(db, { repo: cloneB, all: "true" })).jobs.map((j) => j.repo)).toEqual(
+      [cloneA, cloneB],
+    );
+  } finally {
+    rmSync(cloneA, { recursive: true, force: true });
+    rmSync(cloneB, { recursive: true, force: true });
+  }
+});

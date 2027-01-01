@@ -162,6 +162,10 @@ it("reloads config and fires onChange when config.json is modified on disk", asy
     await writeConfigValue(path, "concurrency", 5);
     await changed.promise;
     expect(store.get().concurrency).toBe(5);
+
+    await writeConfigValue(path, "agent", "codex");
+    expect((await store.refresh()).agent).toBe("codex");
+    expect(store.get().agent).toBe("codex");
   } finally {
     store.close();
   }

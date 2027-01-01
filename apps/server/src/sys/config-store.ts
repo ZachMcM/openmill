@@ -29,9 +29,11 @@ type SetupFields = Pick<Partial<Config>, "setupComplete" | "runner" | "agent">;
 
 export interface ConfigReader {
   get(): Config;
+  refresh?(): Promise<Config>;
 }
 
 export interface ConfigStore extends ConfigReader {
+  refresh(): Promise<Config>;
   close(): void;
 }
 
@@ -43,6 +45,7 @@ export interface ConfigStoreOptions {
 
 const SCHEMA_FILE = "config.schema.json";
 const WATCH_DEBOUNCE_MS = 50;
+const WATCH_POLL_FALLBACK_MS = 2_000;
 const IPV4_PATTERN = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 
 export async function createConfigStore(
@@ -52,44 +55,59 @@ export async function createConfigStore(
   let config = await readConfig(path);
   let closed = false;
   let timer: NodeJS.Timeout | undefined;
-  let reloading = false;
+  let pollTimer: NodeJS.Timeout | undefined;
+  let pendingReload: Promise<Config> | undefined;
   let dirty = false;
   let watcher: FSWatcher | undefined;
 
-  async function reload(): Promise<void> {
-    if (reloading) {
+  function reload(): Promise<Config> {
+    if (pendingReload) {
       dirty = true;
 
+      return pendingReload;
+    }
+
+    pendingReload = (async () => {
+      try {
+        do {
+          dirty = false;
+
+          if (closed) {
+            return config;
+          }
+
+          try {
+            const next = await readConfig(path);
+
+            if (!closed && !isDeepStrictEqual(config, next)) {
+              config = next;
+              onChange();
+            }
+          } catch (error) {
+            log(`reloading ${path} failed: ${String(error)}`);
+          }
+        } while (dirty);
+      } finally {
+        pendingReload = undefined;
+      }
+
+      return config;
+    })();
+
+    return pendingReload;
+  }
+
+  const startPollFallback = () => {
+    if (closed || pollTimer) {
       return;
     }
 
-    reloading = true;
-
-    try {
-      do {
-        dirty = false;
-
-        if (closed) {
-          return;
-        }
-
-        try {
-          const next = await readConfig(path);
-
-          if (!closed && !isDeepStrictEqual(config, next)) {
-            config = next;
-            onChange();
-          }
-        } catch (error) {
-          log(`reloading ${path} failed: ${String(error)}`);
-        }
-      } while (dirty);
-    } finally {
-      reloading = false;
-    }
-  }
+    pollTimer = setInterval(() => void reload(), WATCH_POLL_FALLBACK_MS);
+    pollTimer.unref();
+  };
 
   const file = basename(path);
+  const tempPrefix = `.${file}.`;
   const scheduleReload = () => {
     if (closed) {
       return;
@@ -104,15 +122,23 @@ export async function createConfigStore(
 
   try {
     watcher = watch(dirname(path), { persistent: false }, (_eventType, filename) => {
-      if (filename && filename.toString() !== file) {
+      const name = filename?.toString();
+
+      if (name && name !== file && !name.startsWith(tempPrefix)) {
         return;
       }
 
       scheduleReload();
     });
-    watcher.on("error", (error) => log(`watching ${path} failed: ${String(error)}`));
+    watcher.on("error", (error) => {
+      log(`watching ${path} failed: ${String(error)}`);
+      watcher?.close();
+      watcher = undefined;
+      startPollFallback();
+    });
   } catch (error) {
     log(`watching ${path} failed: ${String(error)}`);
+    startPollFallback();
   }
 
   const close = () => {
@@ -123,6 +149,8 @@ export async function createConfigStore(
     closed = true;
     clearTimeout(timer);
     timer = undefined;
+    clearInterval(pollTimer);
+    pollTimer = undefined;
     watcher?.close();
     watcher = undefined;
   };
@@ -135,6 +163,7 @@ export async function createConfigStore(
 
   return {
     get: () => config,
+    refresh: () => reload(),
     close,
   };
 }

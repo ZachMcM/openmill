@@ -29,24 +29,43 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   acquireLock(paths.pid);
 
   const events = createEventBus(options.log);
-  let db: ReturnType<typeof openDb>;
-  let config: ConfigStore;
-  let runners: Runners;
-  let mill: Mill;
+  let db: ReturnType<typeof openDb> | undefined;
+  let mill: Mill | undefined;
+  let server: Server | undefined;
   const shutdown = new AbortController();
+  let closing: Promise<void> | undefined;
+  const closed = Promise.withResolvers<void>();
+
+  function close(): Promise<void> {
+    closing ??= (async () => {
+      shutdown.abort();
+
+      if (server?.listening) {
+        await new Promise<void>((resolve) => server?.close(() => resolve()));
+      }
+
+      await mill?.close();
+      db?.$client.close();
+      rmSync(paths.pid, { force: true });
+      closed.resolve();
+    })();
+
+    return closing;
+  }
 
   try {
     db = openDb(paths.db);
-    config = await createConfigStore(paths.config, {
-      onChange: () => mill.schedule(),
+
+    const config: ConfigStore = await createConfigStore(paths.config, {
+      onChange: () => mill?.schedule(),
       signal: shutdown.signal,
       log: options.log,
     });
     const workerId = await readOrCreateWorkerId(paths.workerId);
-
-    runners = {
+    const runners: Runners = {
       rex: createRexRunner(paths.rexSession, options.log, shutdown.signal),
     };
+
     mill = new Mill({
       db,
       paths,
@@ -58,39 +77,21 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       log: options.log,
       debug: process.env.OPENMILL_DEBUG ? options.log : undefined,
     });
+    server = createAdaptorServer({
+      fetch: createApp(mill, {
+        events,
+        version: options.version,
+        shutdown: shutdown.signal,
+        onShutdown: () => void close(),
+      }).fetch,
+    }) as Server;
+
+    await mill.reconcile();
+    await listen(server, paths.socket);
   } catch (error) {
-    shutdown.abort();
-    rmSync(paths.pid, { force: true });
+    await close();
     throw error;
   }
-
-  let closing: Promise<void> | undefined;
-  const closed = Promise.withResolvers<void>();
-
-  function close(): Promise<void> {
-    closing ??= (async () => {
-      shutdown.abort();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-      await mill.close();
-      db.$client.close();
-      rmSync(paths.pid, { force: true });
-      closed.resolve();
-    })();
-
-    return closing;
-  }
-
-  const server = createAdaptorServer({
-    fetch: createApp(mill, {
-      events,
-      version: options.version,
-      shutdown: shutdown.signal,
-      onShutdown: () => void close(),
-    }).fetch,
-  }) as Server;
-
-  await listen(server, paths.socket);
-  await mill.reconcile();
 
   return { closed: closed.promise, close };
 }

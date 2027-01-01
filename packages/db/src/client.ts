@@ -37,6 +37,12 @@ function migrate(client: DatabaseSync): void {
 
   const version = userVersion(client);
 
+  if (version > migrations.length) {
+    throw new Error(
+      `database schema version ${version} is newer than this version of openmill supports (${migrations.length}); upgrade openmill before starting the server`,
+    );
+  }
+
   for (const [index, sql] of migrations.entries()) {
     if (index < version) {
       continue;
@@ -52,9 +58,14 @@ function migrate(client: DatabaseSync): void {
 export function openDb(path: string): Db {
   const client = new DatabaseSync(path);
 
-  client.exec("PRAGMA journal_mode = WAL;");
-  client.exec("PRAGMA foreign_keys = ON;");
-  migrate(client);
+  try {
+    client.exec("PRAGMA journal_mode = WAL;");
+    client.exec("PRAGMA foreign_keys = ON;");
+    migrate(client);
+  } catch (error) {
+    client.close();
+    throw error;
+  }
 
   const db: Db = {
     $client: client,

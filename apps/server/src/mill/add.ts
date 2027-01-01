@@ -7,7 +7,6 @@ import {
   isUnstarted,
   resolveRepoConfig,
   savedExecution,
-  validateJobId,
   worktreePath,
   type AddAction,
   type AddBatchJobResult,
@@ -31,30 +30,21 @@ import {
 } from "@openmill/db";
 import { ApiError } from "../http/validate.ts";
 import { resolveWorkerName } from "../sys/config-store.ts";
-import { gitRoot, listJobBranchIds, resolveRepoId } from "../sys/git.ts";
+import { listJobBranchIds } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
 import {
   derivedBase,
   jobsById,
+  normalizeAddRequests,
   resolveDerivedId,
   sameReusableTarget,
   targetRef,
+  type JobErrorFormatter,
+  type NormalizedAddRequest,
 } from "./job-id.ts";
 import { assertReleased, releaseSessions, type Requeue } from "./release.ts";
 import { resolveRunnerSettings } from "./runner-settings.ts";
 import { repoGraph } from "./session.ts";
-
-type JobErrorFormatter = (index: number, id: string | undefined, message: string) => string;
-
-interface NormalizedRequest {
-  index: number;
-  request: AddRequest;
-  repoId: string;
-  repoPath: string;
-  requestedId: string | undefined;
-  explicitId: string | undefined;
-  dependsOn: string[];
-}
 
 interface PlannedJob {
   index: number;
@@ -110,7 +100,7 @@ async function addJobs(
 ): Promise<AddBatchJobResult[]> {
   const { db, paths } = ctx;
   const workerName = resolveWorkerName(config);
-  const normalized = await normalizeRequests(requests, formatError);
+  const normalized = await normalizeAddRequests(requests, formatError);
   const byRepo = Map.groupBy(normalized, (item) => item.repoId);
   const branchIdsByRepo = new Map<string, string[]>();
 
@@ -169,7 +159,10 @@ async function addJobs(
           ...plan.settings,
           rexSessionId: plan.settings.runner === "rex" ? (rexSessionId ?? null) : null,
           ...(plan.job && plan.job.runner !== plan.settings.runner
-            ? { worktreePath: worktreePath(paths, plan.repoPath, plan.id), agentSessionId: null }
+            ? {
+                worktreePath: worktreePath(paths, plan.job.repoPath, plan.id),
+                agentSessionId: null,
+              }
             : {}),
         };
         let jobKey: number;
@@ -202,7 +195,6 @@ async function addJobs(
 
           updateJob(tx, plan.job.key, {
             ...fields,
-            repoPath: plan.repoPath,
             workerId: ctx.workerId,
             workerName,
             pendingAction: null,
@@ -275,98 +267,11 @@ function requeues(batches: readonly RepoBatchPlan[], formatError: JobErrorFormat
     );
 }
 
-async function normalizeRequests(
-  requests: readonly AddRequest[],
-  formatError: JobErrorFormatter,
-): Promise<NormalizedRequest[]> {
-  const repoRoots = new Map<string, string>();
-  const repoIds = new Map<string, string>();
-  const normalized: NormalizedRequest[] = [];
-
-  for (const [index, request] of requests.entries()) {
-    let requestedId: string | undefined;
-
-    if (request.id !== undefined) {
-      const validId = validateJobId(request.id);
-
-      if (!validId.ok) {
-        throw new ApiError(400, formatError(index, request.id, validId.error));
-      }
-
-      requestedId = validId.value;
-    }
-
-    if (request.target.kind === "none" && !request.interactive) {
-      throw new ApiError(
-        400,
-        formatError(index, requestedId, "a target is required unless interactive mode is enabled"),
-      );
-    }
-
-    if (request.target.kind === "prompt" && request.target.text.trim() === "") {
-      throw new ApiError(400, formatError(index, requestedId, "prompt must not be empty"));
-    }
-
-    const dependsOnSet = new Set<string>();
-
-    for (const rawDep of request.dependsOn) {
-      const validDep = validateJobId(rawDep);
-
-      if (!validDep.ok) {
-        throw new ApiError(
-          400,
-          formatError(index, requestedId, `invalid dependency: ${validDep.error}`),
-        );
-      }
-
-      dependsOnSet.add(validDep.value);
-    }
-
-    let repoPath = repoRoots.get(request.repo);
-
-    if (repoPath === undefined) {
-      try {
-        repoPath = await gitRoot(request.repo);
-      } catch {
-        throw new ApiError(
-          400,
-          formatError(
-            index,
-            requestedId,
-            `${request.repo} is not inside a git repository; pass --repo`,
-          ),
-        );
-      }
-
-      repoRoots.set(request.repo, repoPath);
-    }
-
-    let repoId = repoIds.get(repoPath);
-
-    if (repoId === undefined) {
-      repoId = await resolveRepoId(repoPath);
-      repoIds.set(repoPath, repoId);
-    }
-
-    normalized.push({
-      index,
-      request,
-      repoId,
-      repoPath,
-      requestedId,
-      explicitId: request.idSource === "explicit" ? requestedId : undefined,
-      dependsOn: [...dependsOnSet],
-    });
-  }
-
-  return normalized;
-}
-
 function planRepoBatch(
   ctx: MillDeps,
   tx: Queryable,
   repoId: string,
-  items: readonly NormalizedRequest[],
+  items: readonly NormalizedAddRequest[],
   branchIds: readonly string[],
   formatError: JobErrorFormatter,
   config: Config,

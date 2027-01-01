@@ -46,4 +46,12 @@ describe("selectPrunable", () => {
   it("ignores unfinished states even when asked for them", () => {
     expect(keys(selectPrunable(jobs, [], { states: ["running", "failed"] }).prune)).toEqual([]);
   });
+
+  it("includes un-upgraded legacy repoPath rows when repoPath is provided", () => {
+    const mixed = [...jobs, { key: 7, state: "merged", repoId: "/work/r2", updatedAt: day(1) }];
+
+    expect(
+      keys(selectPrunable(mixed, [], { repo: "github.com/org/r2", repoPath: "/work/r2" }).prune),
+    ).toEqual([4, 5, 7]);
+  });
 });

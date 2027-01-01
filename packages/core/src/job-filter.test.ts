@@ -37,4 +37,15 @@ describe("filterJobs", () => {
   it("keeps a job updated exactly at since", () => {
     expect(ids(filterJobs(jobs, { since: day(18), all: true }))).toEqual(["b", "c", "e", "f"]);
   });
+
+  it("matches un-upgraded legacy repoPath rows when repoPath is provided", () => {
+    const mixed = [
+      ...jobs,
+      { id: "legacy", state: "merged", repoId: "/work/r1", updatedAt: day(19) },
+    ];
+
+    expect(
+      ids(filterJobs(mixed, { repo: "github.com/org/r1", repoPath: "/work/r1", all: true })),
+    ).toEqual(["a", "b", "d", "f", "legacy"]);
+  });
 });

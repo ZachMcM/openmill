@@ -5,10 +5,24 @@ import {
   nextAvailableId,
   parseTarget,
   slugify,
+  validateJobId,
   type AddRequest,
 } from "@openmill/core";
 import { listJobs, type Job, type Queryable } from "@openmill/db";
-import { listJobBranchIds, resolveRepoId } from "../sys/git.ts";
+import { ApiError } from "../http/validate.ts";
+import { gitRoot, listJobBranchIds, resolveRepoId } from "../sys/git.ts";
+
+export type JobErrorFormatter = (index: number, id: string | undefined, message: string) => string;
+
+export interface NormalizedAddRequest {
+  index: number;
+  request: AddRequest;
+  repoId: string;
+  repoPath: string;
+  requestedId: string | undefined;
+  explicitId: string | undefined;
+  dependsOn: string[];
+}
 
 export function jobsById(db: Queryable, repoId: string): Map<string, Job> {
   return new Map(
@@ -211,4 +225,91 @@ export function targetRef(target: AddRequest["target"]): string | null {
     case "none":
       return null;
   }
+}
+
+export async function normalizeAddRequests(
+  requests: readonly AddRequest[],
+  formatError: JobErrorFormatter,
+): Promise<NormalizedAddRequest[]> {
+  const repoRoots = new Map<string, string>();
+  const repoIds = new Map<string, string>();
+  const normalized: NormalizedAddRequest[] = [];
+
+  for (const [index, request] of requests.entries()) {
+    let requestedId: string | undefined;
+
+    if (request.id !== undefined) {
+      const validId = validateJobId(request.id);
+
+      if (!validId.ok) {
+        throw new ApiError(400, formatError(index, request.id, validId.error));
+      }
+
+      requestedId = validId.value;
+    }
+
+    if (request.target.kind === "none" && !request.interactive) {
+      throw new ApiError(
+        400,
+        formatError(index, requestedId, "a target is required unless interactive mode is enabled"),
+      );
+    }
+
+    if (request.target.kind === "prompt" && request.target.text.trim() === "") {
+      throw new ApiError(400, formatError(index, requestedId, "prompt must not be empty"));
+    }
+
+    const dependsOnSet = new Set<string>();
+
+    for (const rawDep of request.dependsOn) {
+      const validDep = validateJobId(rawDep);
+
+      if (!validDep.ok) {
+        throw new ApiError(
+          400,
+          formatError(index, requestedId, `invalid dependency: ${validDep.error}`),
+        );
+      }
+
+      dependsOnSet.add(validDep.value);
+    }
+
+    let repoPath = repoRoots.get(request.repo);
+
+    if (repoPath === undefined) {
+      try {
+        repoPath = await gitRoot(request.repo);
+      } catch {
+        throw new ApiError(
+          400,
+          formatError(
+            index,
+            requestedId,
+            `${request.repo} is not inside a git repository; pass --repo`,
+          ),
+        );
+      }
+
+      repoRoots.set(request.repo, repoPath);
+    }
+
+    let repoId = repoIds.get(repoPath);
+
+    if (repoId === undefined) {
+      repoId = await resolveRepoId(repoPath);
+      repoIds.set(repoPath, repoId);
+    }
+
+    normalized.push({
+      index,
+      request,
+      repoId,
+      repoPath,
+      requestedId,
+      explicitId: request.idSource === "explicit" ? requestedId : undefined,
+      dependsOn: [...dependsOnSet],
+    });
+  }
+
+  return normalized;
 }

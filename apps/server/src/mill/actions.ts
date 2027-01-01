@@ -46,18 +46,18 @@ export async function listJobsView(
   db: Queryable,
   { since, state, repo, all }: JobListQuery,
 ): Promise<JobList> {
-  const repoId = repo
-    ? await resolveRepoId(
-        await gitRoot(repo).catch(() => {
-          throw new ApiError(400, `${repo} is not a git repository`);
-        }),
-      )
+  const root = repo
+    ? await gitRoot(repo).catch(() => {
+        throw new ApiError(400, `${repo} is not a git repository`);
+      })
     : undefined;
+  const repoId = root === undefined ? undefined : await resolveRepoId(root);
   const allJobs = listJobs(db);
   const { jobs, hidden } = filterJobs(allJobs, {
     since: since === undefined ? undefined : new Date(since),
     states: state === undefined ? undefined : [state].flat(),
     repo: repoId,
+    repoPath: root,
     all: all === "true",
   });
   const runs = latestRuns(
@@ -84,9 +84,7 @@ function jobLinks(
   const links = new Map<number, JobLinks>();
 
   for (const jobs of Map.groupBy(allJobs, (job) => job.repoId).values()) {
-    // Only this repo's jobs, since another repo can have a job with the same ID.
-    const byKey = new Map(jobs.map((job) => [job.key, job]));
-    const graph = graphFor(jobs, byKey, edges);
+    const graph = graphFor(jobs, edges);
     const passedOver = new Set(
       jobs
         .filter(
@@ -119,14 +117,29 @@ export async function resolveJob(db: Queryable, id: string, repo?: string): Prom
 
   const root = repo ? await gitRoot(repo).catch(() => undefined) : undefined;
   const repoId = root ? await resolveRepoId(root) : undefined;
-  const match =
-    repoId !== undefined
-      ? (matches.find((job) => job.repoId === repoId) ??
-        matches.find((job) => job.repoPath === root))
-      : repo !== undefined
-        ? (matches.find((job) => job.repoId === repo) ??
-          matches.find((job) => job.repoPath === repo))
-        : undefined;
+  let match: Job | undefined;
+
+  if (root !== undefined && repoId !== undefined) {
+    const byCheckout = matches.filter((job) => job.repoPath === root);
+
+    if (byCheckout.length === 1) {
+      match = byCheckout[0];
+    } else if (byCheckout.length > 1) {
+      match = byCheckout.find((job) => job.repoId === repoId);
+    } else {
+      match = matches.find((job) => job.repoId === repoId);
+    }
+  } else if (repo !== undefined) {
+    match = matches.find((job) => job.repoId === repo);
+
+    if (!match) {
+      const byPath = matches.filter((job) => job.repoPath === repo);
+
+      if (byPath.length === 1) {
+        match = byPath[0];
+      }
+    }
+  }
 
   if (!match) {
     const repos = matches.map((job) => job.repoId).join(", ");

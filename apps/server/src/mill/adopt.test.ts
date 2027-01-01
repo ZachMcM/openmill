@@ -274,7 +274,7 @@ describe("adoptJob", () => {
     });
 
     const jobs = listJobs(db);
-    const graph = graphFor(jobs, new Map(jobs.map((job) => [job.key, job])), listDependencies(db));
+    const graph = graphFor(jobs, listDependencies(db));
     const states = new Map(
       jobs.map((job) => [
         job.id,

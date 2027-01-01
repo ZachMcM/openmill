@@ -379,18 +379,15 @@ async function branchBase(
   return { baseBranch: `origin/${branch}`, prBaseBranch: branch };
 }
 
-export function graphFor(
-  repoJobs: Job[],
-  byKey: ReadonlyMap<number, Job>,
-  edges: Array<[number, number]>,
-): Map<string, string[]> {
+export function graphFor(repoJobs: Job[], edges: Array<[number, number]>): Map<string, string[]> {
+  const byKey = new Map(repoJobs.map((job) => [job.key, job]));
   const graph = new Map<string, string[]>(repoJobs.map((job) => [job.id, []]));
 
   for (const [jobKey, dependsOnKey] of edges) {
     const job = byKey.get(jobKey);
     const dep = byKey.get(dependsOnKey);
 
-    if (job && dep && graph.has(job.id) && graph.has(dep.id)) {
+    if (job && dep) {
       graph.get(job.id)?.push(dep.id);
     }
   }
@@ -399,11 +396,8 @@ export function graphFor(
 }
 
 export function repoGraph(db: Queryable, repoId: string): Map<string, string[]> {
-  const jobs = listJobs(db);
-
   return graphFor(
-    jobs.filter((job) => job.repoId === repoId),
-    new Map(jobs.map((job) => [job.key, job])),
+    listJobs(db).filter((job) => job.repoId === repoId),
     listDependencies(db),
   );
 }

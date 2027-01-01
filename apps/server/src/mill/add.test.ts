@@ -666,4 +666,31 @@ describe("addBatch", () => {
       workerName: "studio",
     });
   });
+
+  it("retains the stored repoPath and worktreePath when force-requeuing from another clone", async () => {
+    const cloneA = createRepo();
+    const cloneB = createRepo();
+
+    for (const repo of [cloneA, cloneB]) {
+      execFileSync("git", ["remote", "add", "origin", "https://github.com/Acme/App.git"], {
+        cwd: repo,
+      });
+    }
+
+    const ctx = makeMillDeps({ db });
+
+    await addJob(ctx, promptReq(cloneA, { id: "auth" }), CONFIG);
+
+    const before = listJobs(db)[0]!;
+
+    updateJob(db, before.key, { state: "failed" });
+    await addJob(ctx, promptReq(cloneB, { id: "auth", force: true }), CONFIG);
+
+    expect(listJobs(db)[0]).toMatchObject({
+      repoId: "github.com/acme/app",
+      repoPath: cloneA,
+      worktreePath: before.worktreePath,
+      state: "queued",
+    });
+  });
 });

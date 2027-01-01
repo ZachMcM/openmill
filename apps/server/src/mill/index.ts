@@ -12,6 +12,7 @@ import {
   type AdoptRequest,
   type AdoptResult,
   type CancelResult,
+  type Config,
   type JobDetail,
   type JobList,
   type JobListQuery,
@@ -158,16 +159,20 @@ export class Mill {
     return suggestJobId(this.ctx.db, await repoRoot(repo), target);
   }
 
-  add(request: AddRequest): Promise<AddResult> {
-    return addJob(this.ctx, request, this.config.get());
+  private currentConfig(): Promise<Config> {
+    return this.config.refresh ? this.config.refresh() : Promise.resolve(this.config.get());
   }
 
-  addBatch(request: AddBatchRequest): Promise<AddBatchResult> {
-    return addBatch(this.ctx, request, this.config.get());
+  async add(request: AddRequest): Promise<AddResult> {
+    return addJob(this.ctx, request, await this.currentConfig());
   }
 
-  adopt(request: AdoptRequest): Promise<AdoptResult> {
-    return adoptJob(this.ctx, request, this.config.get());
+  async addBatch(request: AddBatchRequest): Promise<AddBatchResult> {
+    return addBatch(this.ctx, request, await this.currentConfig());
+  }
+
+  async adopt(request: AdoptRequest): Promise<AdoptResult> {
+    return adoptJob(this.ctx, request, await this.currentConfig());
   }
 
   requestInput(request: NeedsInputRequest): Promise<NeedsInputResult> {
@@ -196,15 +201,17 @@ export class Mill {
     return cancelJob(this.ctx, job);
   }
 
-  requeue(job: Job): Promise<RequeueResult> {
-    return requeueJob(this.ctx, job, this.config.get());
+  async requeue(job: Job): Promise<RequeueResult> {
+    return requeueJob(this.ctx, job, await this.currentConfig());
   }
 
   async prune({ states, before, repo, dryRun }: PruneRequest): Promise<PruneResult> {
+    const root = repo === undefined ? undefined : await repoRoot(repo);
     const filter = {
       states,
       before: before === undefined ? undefined : new Date(before),
-      repo: repo === undefined ? undefined : await resolveRepoId(await repoRoot(repo)),
+      repo: root === undefined ? undefined : await resolveRepoId(root),
+      repoPath: root,
     };
     const result = await pruneJobs(this.ctx, this.followups, filter, dryRun);
 
@@ -236,7 +243,6 @@ export class Mill {
     const { db } = this.ctx;
     const config = this.config.get();
     const jobs = listJobs(db);
-    const byKey = new Map(jobs.map((job) => [job.key, job]));
     const repos = Map.groupBy(jobs, (job) => job.repoId);
     const edges = listDependencies(db);
     const candidates: Job[] = [];
@@ -246,7 +252,7 @@ export class Mill {
       const repoSlots =
         (repoPath ? resolveRepoConfig(config, repoPath).concurrency : config.concurrency) -
         countRunning(repoJobs);
-      const graph = graphFor(repoJobs, byKey, edges);
+      const graph = graphFor(repoJobs, edges);
       const byId = new Map(repoJobs.map((job) => [job.id, job]));
       const states = new Map<string, SchedulableJob>(
         repoJobs.map((job) => [

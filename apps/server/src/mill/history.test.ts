@@ -7,17 +7,20 @@ import {
   getJob,
   insertJob,
   insertRun,
+  listDependencies,
   listJobs,
   listRuns,
   openDb,
   saveObservation,
+  setDependencies,
   type Db,
 } from "@openmill/db";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createEventBus } from "../sys/events.ts";
 import { listJobsView, showJob } from "./actions.ts";
 import { Mill } from "./index.ts";
-import { makeMillDeps } from "./test-helpers.ts";
+import { graphFor } from "./session.ts";
+import { makeMillDeps, makeRunner } from "./test-helpers.ts";
 
 let dir: string;
 let db: Db;
@@ -189,8 +192,175 @@ it("upgrades active legacy jobs to canonical repoId on reconcile and skips colli
     workerName: "linux-box",
   });
   expect(getJob(db, finished.key)).toMatchObject({
-    repoId: repo,
+    repoId: "github.com/org/app",
     workerId: "test-worker",
     workerName: "mac-studio",
   });
+});
+
+it("defers colliding dependency components together so blocked children never launch early", async () => {
+  const cloneA = realpathSync(mkdtempSync(join(dir, "clone-a-")));
+  const cloneB = realpathSync(mkdtempSync(join(dir, "clone-b-")));
+
+  for (const repo of [cloneA, cloneB]) {
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["remote", "add", "origin", "git@github.com:Org/App.git"], { cwd: repo });
+  }
+
+  const parentA = insertJob(db, {
+    id: "parent",
+    repoId: cloneA,
+    repoPath: cloneA,
+    targetKind: "prompt",
+    targetRef: "parent a",
+    branchName: "openmill/parent",
+    worktreePath: join(dir, "wt-pa"),
+    runner: "rex",
+    agent: "claude",
+    state: "failed",
+  });
+  const childA = insertJob(db, {
+    id: "child",
+    repoId: cloneA,
+    repoPath: cloneA,
+    targetKind: "prompt",
+    targetRef: "child a",
+    branchName: "openmill/child",
+    worktreePath: join(dir, "wt-ca"),
+    runner: "rex",
+    agent: "claude",
+    state: "queued",
+  });
+  const parentB = insertJob(db, {
+    id: "parent",
+    repoId: cloneB,
+    repoPath: cloneB,
+    targetKind: "prompt",
+    targetRef: "parent b",
+    branchName: "openmill/parent",
+    worktreePath: join(dir, "wt-pb"),
+    runner: "rex",
+    agent: "claude",
+    state: "failed",
+  });
+
+  setDependencies(db, childA.key, [parentA.key]);
+
+  const started: string[] = [];
+  const mill = new Mill({
+    ...makeMillDeps({
+      db,
+      runners: {
+        rex: makeRunner({
+          start: async (input) => {
+            started.push(input.jobId);
+
+            return { threadId: "t-1", sessionLabel: "openmill / child" };
+          },
+        }),
+      },
+    }),
+    config: { get: () => ({ ...DEFAULT_CONFIG, agent: "claude" }) },
+    events: createEventBus(),
+  });
+
+  await mill.reconcile();
+  await mill.close();
+
+  expect(started).toEqual([]);
+  expect(getJob(db, parentA.key)?.repoId).toBe(cloneA);
+  expect(getJob(db, childA.key)?.repoId).toBe(cloneA);
+  expect(getJob(db, childA.key)?.state).toBe("blocked");
+  expect(getJob(db, parentB.key)?.repoId).toBe(cloneB);
+});
+
+it("keeps graphFor edges isolated by row key when two repos share job IDs", () => {
+  const a1 = insertJob(db, {
+    id: "a",
+    repoId: "github.com/org/one",
+    repoPath: "/one",
+    targetKind: "prompt",
+    targetRef: "a",
+    branchName: "openmill/a",
+    worktreePath: "/wt/1a",
+    runner: "rex",
+  });
+  const b1 = insertJob(db, {
+    id: "b",
+    repoId: "github.com/org/one",
+    repoPath: "/one",
+    targetKind: "prompt",
+    targetRef: "b",
+    branchName: "openmill/b",
+    worktreePath: "/wt/1b",
+    runner: "rex",
+  });
+  const a2 = insertJob(db, {
+    id: "a",
+    repoId: "github.com/org/two",
+    repoPath: "/two",
+    targetKind: "prompt",
+    targetRef: "a",
+    branchName: "openmill/a",
+    worktreePath: "/wt/2a",
+    runner: "rex",
+  });
+  const b2 = insertJob(db, {
+    id: "b",
+    repoId: "github.com/org/two",
+    repoPath: "/two",
+    targetKind: "prompt",
+    targetRef: "b",
+    branchName: "openmill/b",
+    worktreePath: "/wt/2b",
+    runner: "rex",
+  });
+
+  setDependencies(db, b1.key, [a1.key]);
+
+  const graphTwo = graphFor([a2, b2], listDependencies(db));
+
+  expect(graphTwo.get("b")).toEqual([]);
+});
+
+it("repairs empty repoId rows left by a downgrade during reconcile", async () => {
+  const repo = realpathSync(mkdtempSync(join(dir, "repo-empty-")));
+
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  execFileSync("git", ["remote", "add", "origin", "git@github.com:Org/App.git"], { cwd: repo });
+
+  const withRemote = insertJob(db, {
+    id: "a",
+    repoId: "",
+    repoPath: repo,
+    targetKind: "prompt",
+    targetRef: "a",
+    branchName: "openmill/a",
+    worktreePath: join(dir, "wt-a"),
+    runner: "rex",
+    state: "done",
+  });
+  const deletedDir = insertJob(db, {
+    id: "b",
+    repoId: "",
+    repoPath: join(dir, "deleted-repo"),
+    targetKind: "prompt",
+    targetRef: "b",
+    branchName: "openmill/b",
+    worktreePath: join(dir, "wt-b"),
+    runner: "rex",
+    state: "merged",
+  });
+
+  const mill = new Mill({
+    ...makeMillDeps({ db }),
+    config: { get: () => DEFAULT_CONFIG },
+    events: createEventBus(),
+  });
+
+  await mill.reconcile();
+  await mill.close();
+
+  expect(getJob(db, withRemote.key)?.repoId).toBe("github.com/org/app");
+  expect(getJob(db, deletedDir.key)?.repoId).toBe(join(dir, "deleted-repo"));
 });

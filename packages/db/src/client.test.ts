@@ -578,3 +578,13 @@ test("migrates v13 jobs to canonical repoId, worker identity, and pendingAction"
     pendingAction: "cancel",
   });
 });
+
+test("rejects a database created by a newer schema version", () => {
+  const path = join(dir, "future.db");
+  const future = new DatabaseSync(path);
+
+  future.exec(`PRAGMA user_version = ${migrations.length + 1};`);
+  future.close();
+
+  expect(() => openDb(path)).toThrow(/newer than this version of openmill supports/);
+});
