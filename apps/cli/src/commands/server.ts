@@ -259,7 +259,7 @@ async function stopLocal(force: boolean): Promise<void> {
     return;
   }
 
-  await spin("stopping the server", stopLocalProcesses);
+  await spin("stopping the server", () => stopLocalProcesses());
   console.log("stopped the local server and worker; the next command starts both again");
 }
 

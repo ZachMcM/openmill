@@ -74,11 +74,19 @@ export async function probeLocalServer(
 }
 
 // Stops the server, or a daemon from before the split. Both close their socket before the database,
-// so this waits for server.pid too.
-export async function stopLocalServer(paths: Pick<Paths, "socket" | "pid">): Promise<boolean> {
-  const server = await probeLocalServer(paths.socket);
+// so this waits for server.pid too. Pass the server to replace to leave it alone if it changed or
+// another machine connected since.
+export async function stopLocalServer(
+  paths: Pick<Paths, "socket" | "pid">,
+  replacing?: { pid?: number; workerId?: string },
+): Promise<boolean> {
+  const server = await probeLocalServer(paths.socket, replacing?.workerId);
 
   if (!server) {
+    return false;
+  }
+
+  if (replacing && (server.pid !== replacing.pid || server.otherWorkers.length > 0)) {
     return false;
   }
 
@@ -157,7 +165,7 @@ export async function ensureLocalServer(
     }
 
     log(`stopping openmill v${running.version} on ${paths.socket}`);
-    await stopLocalServer(paths);
+    await stopLocalServer(paths, { pid: running.pid, workerId });
   }
 
   throw new Error("the local openmill server kept changing; try again");

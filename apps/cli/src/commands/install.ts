@@ -336,9 +336,11 @@ async function stopStale(reconfigured: boolean): Promise<void> {
       (server.protocolVersion === null || isNewerVersion(pkg.version, server.version));
 
     if (staleServer && server.otherWorkers.length === 0) {
-      await stopLocalProcesses();
+      const stopped = await stopLocalProcesses(server);
 
-      return `stopped ${server.version}`;
+      return stopped.server
+        ? `stopped ${server.version}`
+        : "left the server alone, because it changed during the check";
     }
 
     if (staleServer) {

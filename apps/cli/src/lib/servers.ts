@@ -11,7 +11,7 @@ import {
   type Config,
   type WorkerStatus,
 } from "@openmill/core";
-import { stopLocalServer, verifyRemoteServer } from "@openmill/worker";
+import { stopLocalServer, verifyRemoteServer, type LocalServer } from "@openmill/worker";
 import type { Client } from "@openmill/worker/client";
 import { readConfig, setActiveServer, writeServerProfiles } from "@openmill/worker/config";
 import pkg from "../../package.json" with { type: "json" };
@@ -75,7 +75,9 @@ export async function confirmStopLocal(force: boolean): Promise<boolean> {
 }
 
 // The worker writes its last changes to the server, so it stops first.
-export async function stopLocalProcesses(): Promise<{ worker: boolean; server: boolean }> {
+export async function stopLocalProcesses(
+  replacing?: LocalServer,
+): Promise<{ worker: boolean; server: boolean }> {
   const client = localClient();
   const worker = await isRunning(client);
 
@@ -83,7 +85,13 @@ export async function stopLocalProcesses(): Promise<{ worker: boolean; server: b
     await stopWorker(client);
   }
 
-  return { worker, server: await stopLocalServer(resolvePaths()) };
+  return {
+    worker,
+    server: await stopLocalServer(
+      resolvePaths(),
+      replacing && { pid: replacing.pid, workerId: await machineWorkerId() },
+    ),
+  };
 }
 
 export function newServerName(name: string, servers: Servers): string {

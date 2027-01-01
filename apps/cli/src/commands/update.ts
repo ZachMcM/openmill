@@ -85,12 +85,6 @@ async function update(options: UpdateOptions): Promise<void> {
     return;
   }
 
-  // An older release may not know about worker.sock or a separate server, so neither can keep
-  // running next to it.
-  if (options.version && !(await confirmStopLocal(false))) {
-    throw new Cancelled();
-  }
-
   const repo = process.env.OPENMILL_REPO ?? DEFAULT_REPO;
   const token = await detectAuthToken();
   const script = await downloadInstaller(repo, token);
@@ -108,7 +102,15 @@ async function update(options: UpdateOptions): Promise<void> {
     }
 
     if (options.version) {
+      // An older release may not know about worker.sock or a separate server, so neither can keep
+      // running next to it.
+      if (!(await confirmStopLocal(false))) {
+        throw new Cancelled();
+      }
+
       await stopLocalProcesses();
+      // Another machine may have put a newer version here over SSH, and would start that one again.
+      await rm(join(paths.home, "bin", "openmill.mjs"), { force: true });
       args.push("--version", options.version);
     }
 

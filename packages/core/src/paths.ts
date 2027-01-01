@@ -11,6 +11,7 @@ export interface Paths {
   configSchema: string;
   socket: string;
   pid: string;
+  lock: string;
   log: string;
   workerId: string;
   workerSocket: string;
@@ -34,6 +35,7 @@ export function resolvePaths(home?: string): Paths {
     configSchema: join(root, "config.schema.json"),
     socket: join(root, "server.sock"),
     pid: join(root, "server.pid"),
+    lock: join(root, "server.lock"),
     log: join(root, "server.log"),
     workerId: join(root, "worker-id"),
     workerSocket: join(root, "worker.sock"),

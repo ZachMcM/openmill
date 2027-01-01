@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import type { Server } from "node:net";
 import { createAdaptorServer } from "@hono/node-server";
 import { resolvePaths } from "@openmill/core";
+import { tryExclusiveLock } from "@openmill/db";
 import { acquirePidLock, listenUnixSocket } from "../sys/socket-lock.ts";
 import type { LocalMigration } from "./local-migration.ts";
 import { createStateServer, type StateServer } from "./server.ts";
@@ -26,7 +27,28 @@ export async function startStateServer(options: StateServerOptions): Promise<Run
   const paths = resolvePaths(options.home);
 
   await mkdir(paths.home, { recursive: true, mode: 0o700 });
-  acquirePidLock(paths.pid, "state server");
+
+  // After a crash, two servers starting at once could both see server.pid as stale, and one would
+  // remove the other's new lock. Only the holder of this lock gets to look at it.
+  const lock = tryExclusiveLock(paths.lock);
+
+  if (!lock) {
+    throw new Error("an openmill state server is already running");
+  }
+
+  try {
+    acquirePidLock(paths.pid, "state server");
+  } catch (error) {
+    lock.release();
+    throw error;
+  }
+
+  function unlock(): void {
+    rmSync(paths.socket, { force: true });
+    // Released first, since others start a server as soon as server.pid is gone.
+    lock?.release();
+    rmSync(paths.pid, { force: true });
+  }
 
   const shutdown = new AbortController();
   let state: StateServer | undefined;
@@ -38,8 +60,7 @@ export async function startStateServer(options: StateServerOptions): Promise<Run
       shutdown.abort();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       state?.close();
-      rmSync(paths.socket, { force: true });
-      rmSync(paths.pid, { force: true });
+      unlock();
       closed.resolve();
     })();
 
@@ -62,8 +83,7 @@ export async function startStateServer(options: StateServerOptions): Promise<Run
   } catch (error) {
     shutdown.abort();
     state?.close();
-    rmSync(paths.socket, { force: true });
-    rmSync(paths.pid, { force: true });
+    unlock();
     throw error;
   }
 

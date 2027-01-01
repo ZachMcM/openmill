@@ -79,8 +79,8 @@ Review `skills/openmill/SKILL.md` when queueing, dependency, or lifecycle comman
   exempt. Split a file by responsibility before it reaches the limit.
 - **Runtime and transport.** Node 24+ ESM. State lives under `~/.openmill` (overridden by
   `OPENMILL_HOME`, resolved via `resolvePaths()`). The worker holds `worker.pid` and listens on
-  `worker.sock`. The state server holds `server.pid` and listens on `server.sock`. Both are `0600`
-  unix sockets serving JSON routes and SSE, never TCP.
+  `worker.sock`. The state server holds `server.lock` and `server.pid` and listens on `server.sock`.
+  Both are `0600` unix sockets serving JSON routes and SSE, never TCP.
 - **Active server.** `activeServer` in `config.json` picks one server for the whole machine. For
   `local`, `worker/local-server.ts` starts or upgrades `openmill server run` and connects to
   `server.sock`. Other machines can use that same server over SSH, so stopping the worker leaves it
