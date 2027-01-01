@@ -20,7 +20,7 @@ import { migrateLocalDb } from "../worker/local-migration.ts";
 import { listJobsView, showJobById } from "./actions.ts";
 import { Mill } from "./index.ts";
 import { graphFor } from "./scheduling.ts";
-import { TEST_WORKER_ID, makeMillDeps, makeRunner } from "./test-helpers.ts";
+import { TEST_WORKER_ID, makeConnectedState, makeMillDeps, makeRunner } from "./test-helpers.ts";
 
 let dir: string;
 let db: Db;
@@ -457,6 +457,7 @@ it("prepare backfills legacy metadata without starting queued jobs until start r
   const mill = new Mill({
     ...makeMillDeps({
       db,
+      state: await makeConnectedState(db),
       runners: {
         rex: makeRunner({
           start: async (input) => {
@@ -547,6 +548,7 @@ it("enforces per-checkout concurrency limits rather than using the oldest row's 
   const mill = new Mill({
     ...makeMillDeps({
       db,
+      state: await makeConnectedState(db),
       runners: {
         rex: makeRunner({
           start: async (input) => {
@@ -626,6 +628,7 @@ it("keeps jobs blocked when a persisted dependency points outside their repoId g
   const mill = new Mill({
     ...makeMillDeps({
       db,
+      state: await makeConnectedState(db),
       runners: {
         rex: makeRunner({
           start: async (input) => {

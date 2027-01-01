@@ -1,15 +1,18 @@
 import { rmSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import type { Server } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createAdaptorServer } from "@hono/node-server";
-import { LOCAL_SERVER, resolvePaths } from "@openmill/core";
+import { LOCAL_SERVER, PROTOCOL_VERSION, resolvePaths } from "@openmill/core";
 import { openDb, type Db } from "@openmill/db";
 import { ghCli, type GitHub } from "./github/client.ts";
 import { createApp } from "./http/app.ts";
+import { probeStatus } from "./http/transport.ts";
 import { Mill } from "./mill/index.ts";
 import type { Notify } from "./notifier/index.ts";
 import { createRexRunner } from "./runner/rex/index.ts";
 import type { Runners } from "./runner/types.ts";
+import { SshTunnel } from "./ssh/tunnel.ts";
 import { createStateApp } from "./state/app.ts";
 import { createStateClient, type StateClient } from "./state/client.ts";
 import { StateStore } from "./state/store.ts";
@@ -22,6 +25,11 @@ import {
 import { createEventBus } from "./sys/events.ts";
 import { acquirePidLock, listenUnixSocket } from "./sys/socket-lock.ts";
 import { migrateLocalDb, stopLegacyDaemon } from "./worker/local-migration.ts";
+
+// How long to hold worker.sock back for a remote server, so the first command usually finds it
+// connected. The CLI gives the worker 10 seconds to start.
+const REMOTE_CONNECT_GRACE_MS = 5_000;
+const DRAIN_CHECK_MS = 1_000;
 
 export interface WorkerOptions {
   version: string;
@@ -55,20 +63,36 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
   let config: ConfigStore | undefined;
   let mill: Mill | undefined;
   let server: Server | undefined;
+  let tunnel: SshTunnel | undefined;
   let closing: Promise<void> | undefined;
   const closed = Promise.withResolvers<void>();
 
   function close(): Promise<void> {
     closing ??= (async () => {
       shutdown.abort();
-      await mill?.close();
 
-      if (server?.listening) {
-        const runningServer = server;
+      // The mill writes its last changes through the tunnel, so it closes first.
+      const drained = (mill?.close() ?? Promise.resolve()).then(() => true);
 
-        await new Promise<void>((resolve) => runningServer.close(() => resolve()));
+      // Those writes would hang on a tunnel that stopped answering, so stop waiting for it.
+      if (tunnel) {
+        while (!(await Promise.race([drained, sleep(DRAIN_CHECK_MS, false)]))) {
+          if (!(await probeStatus(tunnel.socketPath))) {
+            await tunnel.close();
+            break;
+          }
+        }
       }
 
+      await drained;
+
+      const runningServer = server?.listening ? server : undefined;
+
+      // A request stuck on a dead tunnel keeps the server open until the tunnel closes.
+      await Promise.all([
+        runningServer && new Promise<void>((resolve) => runningServer.close(() => resolve())),
+        tunnel?.close(),
+      ]);
       localDb?.close();
 
       if (heldLocalDbLock) {
@@ -94,9 +118,12 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
     });
     workerId = await readOrCreateWorkerId(paths.workerId);
 
+    const { activeServer, servers } = config.get();
+    const firstSync = Promise.withResolvers<void>();
+
     if (options.stateClient) {
       stateClient = options.stateClient;
-    } else if (config.get().activeServer === LOCAL_SERVER) {
+    } else if (activeServer === LOCAL_SERVER) {
       await stopLegacyDaemon(paths, log, { rejectStateServer: true });
       // Share server.pid while hosting openmill.db so neither an older rolled-back daemon nor a
       // standalone state server can open the same database concurrently.
@@ -119,9 +146,25 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
 
       stateClient = createStateClient({ app: localApp });
     } else {
-      throw new Error(
-        `remote server profile "${config.get().activeServer}" requires SSH transport`,
-      );
+      const profile = servers[activeServer];
+
+      if (!profile) {
+        throw new Error(`unknown server "${activeServer}"`);
+      }
+
+      tunnel = new SshTunnel({
+        name: activeServer,
+        sshTarget: profile.ssh,
+        paths,
+        server: { clientVersion: options.version, protocolVersion: PROTOCOL_VERSION },
+        onConnect: () => {
+          if (!shutdown.signal.aborted) {
+            void mill?.connect(stateClient).then(firstSync.resolve);
+          }
+        },
+        log,
+      });
+      stateClient = createStateClient({ socketPath: tunnel.socketPath });
     }
 
     const runners: Runners = options.runners ?? {
@@ -133,6 +176,8 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
       paths,
       config,
       workerId,
+      activeServer,
+      tunnelStatus: () => tunnel?.status() ?? null,
       runners,
       github: options.github ?? ghCli,
       notifier: options.notifier,
@@ -145,10 +190,18 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
         version: options.version,
         shutdown: shutdown.signal,
         onShutdown: () => void close(),
+        unavailableReason: () => tunnelProblem(activeServer, tunnel),
       }).fetch,
     }) as Server;
 
-    await mill.connect(stateClient);
+    if (tunnel) {
+      // An unreachable host must not keep the worker from starting; the tunnel keeps retrying.
+      tunnel.start().catch(() => firstSync.resolve());
+      await Promise.race([firstSync.promise, sleep(REMOTE_CONNECT_GRACE_MS)]);
+    } else {
+      await mill.connect(stateClient);
+    }
+
     await listenUnixSocket(server, paths.workerSocket);
   } catch (error) {
     await close();
@@ -156,6 +209,18 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
   }
 
   return { socketPath: paths.workerSocket, workerId, mill, closed: closed.promise, close };
+}
+
+function tunnelProblem(name: string, tunnel: SshTunnel | undefined): string | undefined {
+  const status = tunnel?.status();
+
+  if (!status || status.state === "connected") {
+    return undefined;
+  }
+
+  return status.lastError
+    ? `not connected to server "${name}": ${status.lastError}`
+    : `still connecting to server "${name}"; try again in a moment`;
 }
 
 export async function runWorkerForeground(options: WorkerOptions): Promise<void> {

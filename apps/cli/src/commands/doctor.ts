@@ -1,5 +1,12 @@
 import { existsSync } from "node:fs";
-import { RUNNER_LABELS, resolvePaths, type Config, type Paths } from "@openmill/core";
+import {
+  MIN_NODE_MAJOR,
+  RUNNER_LABELS,
+  meetsNodeVersion,
+  resolvePaths,
+  type Config,
+  type Paths,
+} from "@openmill/core";
 import { readConfig } from "@openmill/server/config";
 import { Command } from "commander";
 import pc from "picocolors";
@@ -7,7 +14,6 @@ import { legacyDaemonStatus, localClient, serverStatus } from "../lib/connect.ts
 import { verifyAgent, verifyRunner } from "../lib/runners.ts";
 import { settingsProblem } from "../lib/settings.ts";
 import { hasCommand, run } from "../lib/system.ts";
-import { meetsNodeVersion, MIN_NODE_MAJOR } from "../lib/versions.ts";
 
 type Level = "pass" | "info" | "warn" | "fail";
 

@@ -7,6 +7,12 @@ import { ID_SOURCES, type TargetKind } from "./targets.ts";
 
 export const PROTOCOL_VERSION = 1;
 
+export interface TunnelStatus {
+  state: "connecting" | "connected" | "reconnecting";
+  lastError: string | null;
+  serverWarning: string | null;
+}
+
 export interface WorkerStatus {
   version: string;
   pid: number;
@@ -14,6 +20,8 @@ export interface WorkerStatus {
   workerName: string;
   activeServer: string;
   serverConnected: boolean;
+  // Null when the active server is local.
+  tunnel: TunnelStatus | null;
   running: number;
   queued: number;
   serverVersion: string | null;

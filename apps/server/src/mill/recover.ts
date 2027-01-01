@@ -4,6 +4,7 @@ import { errorDetail } from "../sys/exec.ts";
 import type { WorkerStateSync } from "../worker/state-sync.ts";
 import type { MillDeps } from "./context.ts";
 import { fail } from "./lifecycle.ts";
+import { isCutOff, whenReachable } from "./reachable.ts";
 import { attachSession } from "./session.ts";
 
 // Handles a job that was still launching when the worker stopped. The runner may have created the
@@ -13,7 +14,7 @@ export function recoverLaunch(ctx: MillDeps, job: StateJob, onSessionStarted: ()
   const label = RUNNER_LABELS[job.runner];
   const notStarted = `openmill stopped before ${label} started the thread`;
 
-  void ctx.launches.track(job.key, async () => {
+  const recovered = ctx.launches.track(job.key, async () => {
     const current = ctx.state.getJob(job.key);
 
     if (!current || current.state !== "running" || current.threadId !== null) {
@@ -23,7 +24,7 @@ export function recoverLaunch(ctx: MillDeps, job: StateJob, onSessionStarted: ()
     const run = ctx.state.latestRun(job.key);
 
     if (!run?.deliveredAt || !findSession) {
-      await fail(ctx, job.key, run, notStarted);
+      await whenReachable(ctx, () => fail(ctx, job.key, run, notStarted));
 
       return;
     }
@@ -44,7 +45,7 @@ export function recoverLaunch(ctx: MillDeps, job: StateJob, onSessionStarted: ()
         latest.threadId === null &&
         ctx.state.latestRun(job.key)?.id === run.id
       ) {
-        await fail(ctx, job.key, run, reason);
+        await whenReachable(ctx, () => fail(ctx, job.key, run, reason));
         ctx.onSchedule();
       }
     };
@@ -58,11 +59,17 @@ export function recoverLaunch(ctx: MillDeps, job: StateJob, onSessionStarted: ()
         onSessionStarted();
       }
     } catch (error) {
+      if (isCutOff(ctx, error)) {
+        return;
+      }
+
       await giveUp(
         `openmill stopped while ${label} was starting the thread, and looking for it failed: ${errorDetail(error)}. Make sure no agent is still working on ${current.branchName} before you requeue`,
       );
     }
   });
+
+  recovered.catch((error: unknown) => ctx.log(`recovering ${job.id} failed: ${String(error)}`));
 }
 
 // Includes the sessions of the job's earlier runs, which --force detaches from the job.

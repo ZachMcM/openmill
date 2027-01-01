@@ -108,6 +108,10 @@ export class WorkerStateSync {
     await Promise.allSettled([this.loop, this.connectWork]);
   }
 
+  isClosed(): boolean {
+    return this.closed;
+  }
+
   isConnected(): boolean {
     return this.connected;
   }

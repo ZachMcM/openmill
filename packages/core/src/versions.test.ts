@@ -2,9 +2,18 @@ import { describe, expect, it } from "vitest";
 import {
   compareVersions,
   isNewerVersion,
+  meetsNodeVersion,
   parseVersion,
   supportedAgentVersion,
 } from "./versions.ts";
+
+describe("meetsNodeVersion", () => {
+  it("accepts 24 and later and rejects older majors", () => {
+    expect(meetsNodeVersion("24.0.0")).toBe(true);
+    expect(meetsNodeVersion("v26.1.0")).toBe(true);
+    expect(meetsNodeVersion("22.12.0")).toBe(false);
+  });
+});
 
 describe("parseVersion", () => {
   it("parses stable and -rc.<n> versions with or without a v prefix", () => {

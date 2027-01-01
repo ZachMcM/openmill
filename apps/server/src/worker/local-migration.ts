@@ -10,10 +10,10 @@ import {
   type Db,
   type Job,
 } from "@openmill/db";
-import { socketFetch } from "../http/transport.ts";
+import { probeStatus, socketFetch } from "../http/transport.ts";
 import { resolveRepoId } from "../sys/git.ts";
 
-const LEGACY_PROBE_TIMEOUT_MS = 2_000;
+const LEGACY_SHUTDOWN_TIMEOUT_MS = 2_000;
 const LEGACY_STOP_TIMEOUT_MS = 10_000;
 const LEGACY_POLL_MS = 100;
 
@@ -186,26 +186,6 @@ export async function migrateLocalDb(
   });
 }
 
-async function probeStatus(socketPath: string): Promise<Record<string, unknown> | undefined> {
-  try {
-    const response = await socketFetch(socketPath)("http://openmill/status", {
-      signal: AbortSignal.timeout(LEGACY_PROBE_TIMEOUT_MS),
-    });
-
-    if (!response.ok) {
-      return undefined;
-    }
-
-    const body: unknown = await response.json();
-
-    return typeof body === "object" && body !== null
-      ? (body as Record<string, unknown>)
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function readPidFile(pidPath: string): number | undefined {
   try {
     const pid = Number(readFileSync(pidPath, "utf8").trim());
@@ -294,7 +274,7 @@ export async function stopLegacyDaemon(
   try {
     await socketFetch(paths.socket)("http://openmill/shutdown", {
       method: "POST",
-      signal: AbortSignal.timeout(LEGACY_PROBE_TIMEOUT_MS),
+      signal: AbortSignal.timeout(LEGACY_SHUTDOWN_TIMEOUT_MS),
     });
   } catch {
     // The daemon may have exited between the probe and the shutdown request.

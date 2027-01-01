@@ -1,14 +1,6 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { isInside, isPrerelease, meetsNodeVersion, pickLatestRelease } from "./versions.ts";
-
-describe("meetsNodeVersion", () => {
-  it("accepts 24 and later and rejects older majors", () => {
-    expect(meetsNodeVersion("24.0.0")).toBe(true);
-    expect(meetsNodeVersion("v26.1.0")).toBe(true);
-    expect(meetsNodeVersion("22.12.0")).toBe(false);
-  });
-});
+import { isInside, isPrerelease, pickLatestRelease } from "./versions.ts";
 
 describe("isInside", () => {
   const root = join("prefix", "lib", "node_modules");
