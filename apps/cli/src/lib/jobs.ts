@@ -60,6 +60,10 @@ export function cancelNote(id: string, result: CancelResult): string | undefined
     return "the agent was stopped";
   }
 
+  if (result.offlineWorker !== undefined) {
+    return `marked cancelled; ${result.offlineWorker} will stop its agent when it reconnects`;
+  }
+
   return result.stillRunning
     ? `its agent is still running because openmill couldn't interrupt it; stop it in its session (openmill show ${id})`
     : undefined;

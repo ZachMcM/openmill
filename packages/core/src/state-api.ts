@@ -276,6 +276,7 @@ export type StateJobListQuery = z.infer<typeof stateJobListQuerySchema>;
 export interface StateCancelResult {
   state: "cancelled";
   workerId: string | null;
+  workerName: string | null;
   workerOnline: boolean;
   pendingInterrupt: boolean;
 }
