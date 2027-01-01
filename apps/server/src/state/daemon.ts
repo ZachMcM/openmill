@@ -4,11 +4,15 @@ import type { Server } from "node:net";
 import { createAdaptorServer } from "@hono/node-server";
 import { resolvePaths } from "@openmill/core";
 import { acquirePidLock, listenUnixSocket } from "../sys/socket-lock.ts";
+import type { LocalMigration } from "./local-migration.ts";
 import { createStateServer, type StateServer } from "./server.ts";
 
 export interface StateServerOptions {
   version: string;
   home?: string;
+  // For a machine's own server, whose database may predate workers and repo IDs. It runs before the
+  // socket opens, so nothing can read a half-migrated database.
+  migration?: LocalMigration;
   log?: (message: string) => void;
 }
 
@@ -50,6 +54,7 @@ export async function startStateServer(options: StateServerOptions): Promise<Run
       version: options.version,
       shutdown: shutdown.signal,
       onShutdown: () => void close(),
+      migration: options.migration,
       log: options.log,
     });
     server = createAdaptorServer({ fetch: state.app.fetch }) as Server;

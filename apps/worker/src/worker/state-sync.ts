@@ -413,6 +413,7 @@ export class WorkerStateSync {
   ): Promise<void> {
     let backoff = this.minBackoffMs;
     let resolvedFirst = false;
+    let lastProblem: string | undefined;
 
     while (!this.closed && !signal.aborted && this.generation === generation) {
       let connectedThisAttempt = false;
@@ -436,6 +437,7 @@ export class WorkerStateSync {
                 connectedThisAttempt = true;
                 this.connected = true;
                 backoff = this.minBackoffMs;
+                lastProblem = undefined;
 
                 const notify = this.connectWork
                   .catch(() => {})
@@ -464,8 +466,10 @@ export class WorkerStateSync {
           },
         );
       } catch (error) {
-        if (!signal.aborted && !this.closed) {
-          this.log(`state server stream disconnected: ${String(error)}`);
+        // The server can be gone for hours, so log each problem once.
+        if (!signal.aborted && !this.closed && String(error) !== lastProblem) {
+          lastProblem = String(error);
+          this.log(`state server stream disconnected: ${lastProblem}`);
         }
       } finally {
         if (this.generation === generation) {

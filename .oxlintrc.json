@@ -20,10 +20,26 @@
   },
   "overrides": [
     {
-      "files": ["apps/cli/src/**", "apps/worker/src/**"],
+      "files": ["apps/cli/src/**"],
       "rules": {
         "no-restricted-imports": [
           "error",
+          {
+            "name": "@openmill/server/testing",
+            "message": "It opens the state server's database, so only tests may use it."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["apps/worker/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "name": "@openmill/server",
+            "message": "The state server runs in its own process. Use @openmill/server/client."
+          },
           {
             "name": "@openmill/server/testing",
             "message": "It opens the state server's database, so only tests may use it."

@@ -11,11 +11,11 @@ import {
   type Paths,
   type WorkerStatus,
 } from "@openmill/core";
-import type { LegacyProbe } from "@openmill/worker";
+import type { LocalServer } from "@openmill/worker";
 import { readConfig } from "@openmill/worker/config";
 import { Command } from "commander";
 import pc from "picocolors";
-import { legacyDaemonStatus, localClient, workerStatus } from "../lib/connect.ts";
+import { localClient, localServer, workerStatus } from "../lib/connect.ts";
 import { verifyAgent, verifyRunner } from "../lib/runners.ts";
 import { serverLabel, serverProblem } from "../lib/servers.ts";
 import { settingsProblem } from "../lib/settings.ts";
@@ -152,48 +152,48 @@ async function checkMacosNotifier(paths: Paths): Promise<Check[]> {
   ];
 }
 
-function workerCheck(
-  active: string,
-  status: WorkerStatus | undefined,
-  daemon: LegacyProbe,
-  socket: string,
-): Check {
-  const label = "worker";
-
-  if (status) {
-    return { level: "pass", label, detail: `running ${status.version} (pid ${status.pid})` };
-  }
-
-  const pid = daemon.kind !== "none" && daemon.pid ? ` (pid ${daemon.pid})` : "";
-
-  if (daemon.kind === "legacy") {
-    return {
-      level: "warn",
-      label,
-      detail: `legacy daemon running${daemon.version ? ` ${daemon.version}` : ""}${pid} on ${socket}; run openmill server stop to upgrade`,
-    };
-  }
-
-  if (daemon.kind === "state-server" && active === LOCAL_SERVER) {
-    return {
-      level: "warn",
-      label,
-      detail: `can't start while this machine runs a server for others${pid}; stop it with openmill server stop, or use a remote server`,
-    };
-  }
-
-  return { level: "info", label, detail: "not running, starts on the next command" };
-}
-
-async function checkWorker(
-  paths: Paths,
-  config: Config,
-  status: WorkerStatus | undefined,
-): Promise<Check[]> {
+function checkWorker(paths: Paths, status: WorkerStatus | undefined): Check[] {
   return [
-    workerCheck(config.activeServer, status, await legacyDaemonStatus(), paths.socket),
+    status
+      ? {
+          level: "pass",
+          label: "worker",
+          detail: `running ${status.version} (pid ${status.pid})`,
+        }
+      : { level: "info", label: "worker", detail: "not running, starts on the next command" },
     { level: "info", label: "worker socket", detail: paths.workerSocket },
     { level: "info", label: "worker log", detail: paths.workerLog },
+  ];
+}
+
+// This machine's server, which can be running for other machines even when this one uses another.
+function checkLocalServer(paths: Paths, server: LocalServer | undefined): Check[] {
+  const label = "local server";
+  const pid = server?.pid ? ` (pid ${server.pid})` : "";
+  let check: Check;
+
+  if (!server) {
+    check = { level: "info", label, detail: "not running, starts on the next command" };
+  } else if (server.protocolVersion === null) {
+    check = {
+      level: "warn",
+      label,
+      detail: `legacy daemon running ${server.version}${pid}; run openmill server stop to upgrade`,
+    };
+  } else {
+    const others = server.otherWorkers;
+
+    check = {
+      level: "pass",
+      label,
+      detail: `running ${server.version}${pid}${others.length > 0 ? `, also used by ${others.join(", ")}` : ""}`,
+    };
+  }
+
+  return [
+    check,
+    { level: "info", label: "server socket", detail: paths.socket },
+    { level: "info", label: "server log", detail: paths.log },
   ];
 }
 
@@ -204,7 +204,7 @@ async function checkSsh(): Promise<Check> {
 }
 
 function checkConnection(server: string, status: WorkerStatus | undefined): Check {
-  const label = "server";
+  const label = "active server";
 
   if (!status) {
     return { level: "info", label, detail: `${server}, not checked until the worker starts` };
@@ -224,15 +224,20 @@ function checkConnection(server: string, status: WorkerStatus | undefined): Chec
     };
   }
 
-  const warning = status.tunnel?.serverWarning;
+  const warning = status.serverWarning;
 
   return warning
     ? { level: "warn", label, detail: `${server}: ${warning}` }
     : { level: "pass", label, detail: `${server}, online, ${status.serverVersion}` };
 }
 
-async function checkServer(config: Config, status: WorkerStatus | undefined): Promise<Check[]> {
+async function checkServer(
+  paths: Paths,
+  config: Config,
+  status: WorkerStatus | undefined,
+): Promise<Check[]> {
   const active = status?.activeServer ?? config.activeServer;
+  const server = await localServer();
   const hasRemote = active !== LOCAL_SERVER || Object.keys(config.servers).length > 0;
 
   return [
@@ -243,10 +248,11 @@ async function checkServer(config: Config, status: WorkerStatus | undefined): Pr
       : [
           {
             level: "warn" as const,
-            label: "active server",
+            label: "config",
             detail: `config.json names ${config.activeServer}; run openmill server use ${config.activeServer}`,
           },
         ]),
+    ...(active === LOCAL_SERVER || server ? checkLocalServer(paths, server) : []),
   ];
 }
 
@@ -265,8 +271,8 @@ async function doctor(): Promise<void> {
     checkGh(),
     checkConfig(paths),
     checkMacosNotifier(paths),
-    checkWorker(paths, config, status),
-    checkServer(config, status),
+    checkWorker(paths, status),
+    checkServer(paths, config, status),
   ]);
   const checks = groups.flat();
 

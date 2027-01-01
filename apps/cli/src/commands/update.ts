@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { resolvePaths } from "@openmill/core";
 import { Command } from "commander";
-import { localClient, stopWorker, workerStatus } from "../lib/connect.ts";
+import { confirmStopLocal, stopLocalProcesses } from "../lib/servers.ts";
 import { run, runInherited } from "../lib/system.ts";
+import { Cancelled } from "../lib/ui.ts";
 import { isInside } from "../lib/versions.ts";
 
 const DEFAULT_REPO = "ZachMcM/openmill";
@@ -84,6 +85,12 @@ async function update(options: UpdateOptions): Promise<void> {
     return;
   }
 
+  // An older release may not know about worker.sock or a separate server, so neither can keep
+  // running next to it.
+  if (options.version && !(await confirmStopLocal(false))) {
+    throw new Cancelled();
+  }
+
   const repo = process.env.OPENMILL_REPO ?? DEFAULT_REPO;
   const token = await detectAuthToken();
   const script = await downloadInstaller(repo, token);
@@ -101,13 +108,7 @@ async function update(options: UpdateOptions): Promise<void> {
     }
 
     if (options.version) {
-      // Stop the worker before switching versions in case the target release predates worker.sock.
-      const client = localClient();
-
-      if (await workerStatus(client)) {
-        await stopWorker(client);
-      }
-
+      await stopLocalProcesses();
       args.push("--version", options.version);
     }
 

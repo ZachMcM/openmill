@@ -1,11 +1,10 @@
-import { existsSync } from "node:fs";
 import { LOCAL_SERVER, resolvePaths } from "@openmill/core";
 import { runWorkerForeground } from "@openmill/worker";
-import { readConfig, readOrCreateWorkerId, resolveWorkerName } from "@openmill/worker/config";
+import { readConfig, resolveWorkerName } from "@openmill/worker/config";
 import { Command } from "commander";
 import pc from "picocolors";
 import pkg from "../../package.json" with { type: "json" };
-import { localClient, stopWorker, workerStatus } from "../lib/connect.ts";
+import { localClient, machineWorkerId, stopWorker, workerStatus } from "../lib/connect.ts";
 import { formatFields } from "../lib/output.ts";
 import { serverLabel } from "../lib/servers.ts";
 import { spin } from "../lib/ui.ts";
@@ -26,8 +25,7 @@ async function showStatus(): Promise<void> {
     : [
         ["worker", pc.dim("not running")],
         ["name", resolveWorkerName(config)],
-        // The first worker to start creates it.
-        ["id", existsSync(paths.workerId) ? await readOrCreateWorkerId(paths.workerId) : "-"],
+        ["id", (await machineWorkerId()) ?? "-"],
         ["server", serverLabel(config.activeServer, config.servers)],
       ];
 
@@ -57,7 +55,7 @@ async function stop(): Promise<void> {
   await spin("stopping the worker", () => stopWorker(client));
   console.log(
     status.activeServer === LOCAL_SERVER
-      ? "stopped"
+      ? "stopped; local server was left running"
       : `stopped; server ${status.activeServer} was left alone`,
   );
 }
@@ -72,7 +70,7 @@ export function workerCommand(): Command {
 
   worker
     .command("stop")
-    .description("stop the local worker and leave a remote server running")
+    .description("stop the local worker and leave its server running")
     .action(stop);
 
   worker

@@ -10,4 +10,4 @@ export {
 } from "./http/transport.ts";
 export { validate } from "./http/validate.ts";
 export { createStateClient, type JobsStreamOptions, type StateClient } from "./state/client.ts";
-export { acquirePidLock, listenUnixSocket } from "./sys/socket-lock.ts";
+export { acquirePidLock, listenUnixSocket, lockOwner } from "./sys/socket-lock.ts";

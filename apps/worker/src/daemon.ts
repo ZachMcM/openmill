@@ -11,7 +11,6 @@ import {
   probeStatus,
   type StateClient,
 } from "@openmill/server/client";
-import { createStateServer, type StateServer } from "@openmill/server";
 import { ghCli, type GitHub } from "./github/client.ts";
 import { createApp } from "./http/app.ts";
 import { Mill } from "./mill/index.ts";
@@ -19,24 +18,25 @@ import type { Notify } from "./notifier/index.ts";
 import { createRexRunner } from "./runner/rex/index.ts";
 import type { Runners } from "./runner/types.ts";
 import { SshTunnel } from "./ssh/tunnel.ts";
+import { createConfigStore, readOrCreateWorkerId, type ConfigStore } from "./sys/config-store.ts";
 import {
-  createConfigStore,
-  readOrCreateWorkerId,
-  resolveWorkerName,
-  type ConfigStore,
-} from "./sys/config-store.ts";
-import { resolveRepoId } from "./sys/git.ts";
-import { stopLegacyDaemon } from "./worker/legacy-daemon.ts";
+  connectLocalServer,
+  ensureLocalServer,
+  type LocalConnection,
+} from "./worker/local-server.ts";
 
-// How long to hold worker.sock back for a remote server, so the first command usually finds it
-// connected. The CLI gives the worker 10 seconds to start.
-const REMOTE_CONNECT_GRACE_MS = 5_000;
+// How long to hold worker.sock back for the server, so the first command usually finds it connected.
+const CONNECT_GRACE_MS = 5_000;
+// A local socket costs nothing to check, and commands wait for the worker to reconnect.
+const LOCAL_MAX_BACKOFF_MS = 2_000;
 const DRAIN_CHECK_MS = 1_000;
 
 export interface WorkerOptions {
   version: string;
   home?: string;
   stateClient?: StateClient;
+  // The CLI file that runs the local server. Defaults to the one running now.
+  serverEntry?: string;
   runners?: Runners;
   github?: GitHub;
   notifier?: Notify;
@@ -60,8 +60,7 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
   acquirePidLock(paths.workerPid, "worker");
 
   const shutdown = new AbortController();
-  let localServer: StateServer | undefined;
-  let heldLocalDbLock = false;
+  let local: LocalConnection | undefined;
   let config: ConfigStore | undefined;
   let mill: Mill | undefined;
   let server: Server | undefined;
@@ -95,11 +94,6 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
         runningServer && new Promise<void>((resolve) => runningServer.close(() => resolve())),
         tunnel?.close(),
       ]);
-      localServer?.close();
-
-      if (heldLocalDbLock) {
-        rmSync(paths.pid, { force: true });
-      }
 
       rmSync(paths.workerSocket, { force: true });
       rmSync(paths.workerPid, { force: true });
@@ -126,20 +120,20 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
     if (options.stateClient) {
       stateClient = options.stateClient;
     } else if (activeServer === LOCAL_SERVER) {
-      await stopLegacyDaemon(paths, log, { rejectStateServer: true });
-      // Share server.pid while hosting openmill.db so neither an older rolled-back daemon nor a
-      // standalone state server can open the same database concurrently.
-      acquirePidLock(paths.pid, "local state server");
-      heldLocalDbLock = true;
-      localServer = await createStateServer({
-        dbPath: paths.db,
+      await ensureLocalServer(paths, {
         version: options.version,
-        shutdown: shutdown.signal,
-        onShutdown: () => void close(),
-        migration: { workerId, workerName: resolveWorkerName(config.get()), resolveRepoId },
+        workerId,
+        entry: options.serverEntry,
         log,
       });
-      stateClient = createStateClient({ app: localServer.app });
+      local = connectLocalServer(paths, {
+        version: options.version,
+        onIncompatible: (reason) => {
+          log(`${reason}; stopping`);
+          void close();
+        },
+      });
+      stateClient = local.stateClient;
     } else {
       const profile = servers[activeServer];
 
@@ -151,7 +145,7 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
         name: activeServer,
         sshTarget: profile.ssh,
         paths,
-        server: { clientVersion: options.version, protocolVersion: PROTOCOL_VERSION },
+        server: { clientVersion: options.version, protocolVersion: PROTOCOL_VERSION, workerId },
         onConnect: () => {
           if (!shutdown.signal.aborted) {
             void mill?.connect(stateClient).then(firstSync.resolve);
@@ -172,7 +166,11 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
       config,
       workerId,
       activeServer,
-      tunnelStatus: () => tunnel?.status() ?? null,
+      maxBackoffMs: local ? LOCAL_MAX_BACKOFF_MS : undefined,
+      connection: () => ({
+        tunnel: tunnel?.status() ?? null,
+        serverWarning: tunnel?.serverWarning() ?? local?.warning() ?? null,
+      }),
       runners,
       github: options.github ?? ghCli,
       notifier: options.notifier,
@@ -185,16 +183,21 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
         version: options.version,
         shutdown: shutdown.signal,
         onShutdown: () => void close(),
-        unavailableReason: () => tunnelProblem(activeServer, tunnel),
+        unavailableReason: () => connectionProblem(activeServer, tunnel),
       }).fetch,
     }) as Server;
 
     if (tunnel) {
       // An unreachable host must not keep the worker from starting; the tunnel keeps retrying.
       tunnel.start().catch(() => firstSync.resolve());
-      await Promise.race([firstSync.promise, sleep(REMOTE_CONNECT_GRACE_MS)]);
     } else {
-      await mill.connect(stateClient);
+      void mill.connect(stateClient).then(firstSync.resolve);
+    }
+
+    await Promise.race([firstSync.promise, sleep(CONNECT_GRACE_MS, undefined, { ref: false })]);
+
+    if (shutdown.signal.aborted) {
+      throw new Error("the worker stopped while it was starting");
     }
 
     await listenUnixSocket(server, paths.workerSocket);
@@ -206,11 +209,13 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
   return { socketPath: paths.workerSocket, workerId, mill, closed: closed.promise, close };
 }
 
-function tunnelProblem(name: string, tunnel: SshTunnel | undefined): string | undefined {
+function connectionProblem(name: string, tunnel: SshTunnel | undefined): string | undefined {
   const status = tunnel?.status();
 
   if (!status) {
-    return undefined;
+    return name === LOCAL_SERVER
+      ? "the local openmill server isn't running; run openmill ls to start it again"
+      : undefined;
   }
 
   if (status.state === "connected") {

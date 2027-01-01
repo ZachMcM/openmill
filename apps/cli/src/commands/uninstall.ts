@@ -3,12 +3,12 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import * as p from "@clack/prompts";
 import { resolvePaths, type Paths } from "@openmill/core";
-import { findLiveDaemonOwner, stopLegacyDaemon } from "@openmill/worker";
+import { findLiveDaemonOwner } from "@openmill/worker";
 import { Command } from "commander";
 import pc from "picocolors";
-import { localClient, stopWorker, workerStatus } from "../lib/connect.ts";
+import { confirmStopLocal, stopLocalProcesses } from "../lib/servers.ts";
 import { uninstallSkills } from "../lib/skill.ts";
-import { answer, handleCancel, step } from "../lib/ui.ts";
+import { Cancelled, answer, handleCancel, step } from "../lib/ui.ts";
 import { isInside } from "../lib/versions.ts";
 
 interface UninstallOptions {
@@ -35,17 +35,13 @@ async function uninstall(options: UninstallOptions): Promise<void> {
   p.intro(pc.inverse(" openmill uninstall "));
 
   try {
-    await step("Stopping the worker", async () => {
-      const client = localClient();
-      const running = Boolean(await workerStatus(client));
+    // --yes agrees to delete this machine's data, not the jobs of every machine on its server.
+    if (!(await confirmStopLocal(options.yes && !options.purge))) {
+      throw new Cancelled();
+    }
 
-      if (running) {
-        await stopWorker(client);
-      }
-
-      const stoppedLegacy = await stopLegacyDaemon(paths, () => {}, {
-        rejectStateServer: options.purge,
-      });
+    await step("Stopping the worker and server", async () => {
+      const stopped = await stopLocalProcesses();
 
       if (options.purge) {
         const owner = findLiveDaemonOwner(paths);
@@ -57,7 +53,7 @@ async function uninstall(options: UninstallOptions): Promise<void> {
         }
       }
 
-      if (!running && !stoppedLegacy) {
+      if (!stopped.worker && !stopped.server) {
         return "not running";
       }
     });

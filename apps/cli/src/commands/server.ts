@@ -1,23 +1,28 @@
 import * as p from "@clack/prompts";
 import {
   LOCAL_SERVER,
+  onlineWorkers,
   resolvePaths,
   type StateServerStatus,
   type WorkerPresence,
 } from "@openmill/core";
-import { runStateServerForeground } from "@openmill/server";
+import { runStateServerForeground, type LocalMigration } from "@openmill/server";
 import { createStateClient } from "@openmill/server/client";
+import { resolveRepoId } from "@openmill/worker";
 import type { Client } from "@openmill/worker/client";
-import { readConfig, writeServerProfiles } from "@openmill/worker/config";
+import {
+  readConfig,
+  readOrCreateWorkerId,
+  resolveWorkerName,
+  writeServerProfiles,
+} from "@openmill/worker/config";
 import { Command } from "commander";
 import pc from "picocolors";
 import pkg from "../../package.json" with { type: "json" };
 import {
   connect,
-  isUnlocked,
-  legacyDaemonStatus,
   localClient,
-  stopLegacyServer,
+  localServer,
   stopWorker,
   waitFor,
   workerStatus,
@@ -27,16 +32,18 @@ import {
   addServer,
   chooseServerName,
   chooseSshTarget,
+  confirmStop,
+  confirmStopLocal,
   confirmSwitch,
   currentServer,
   newServerName,
-  onlineWorkers,
   requireServer,
   serverLabel,
   serverProblem,
+  stopLocalProcesses,
   switchServer,
 } from "../lib/servers.ts";
-import { answer, isInteractive, spin, warn } from "../lib/ui.ts";
+import { isInteractive, spin, warn } from "../lib/ui.ts";
 
 interface ForceOption {
   force: boolean;
@@ -167,8 +174,8 @@ async function showStatus(): Promise<void> {
       ),
     );
 
-    if (status.tunnel?.serverWarning) {
-      warn(status.tunnel.serverWarning);
+    if (status.serverWarning) {
+      warn(status.serverWarning);
     }
 
     if (status.activeServer !== activeServer) {
@@ -187,48 +194,24 @@ async function showStatus(): Promise<void> {
     return;
   }
 
-  const daemon = await legacyDaemonStatus();
+  const server = await localServer();
 
-  switch (daemon.kind) {
-    case "none":
-      console.log(serverFields(LOCAL_SERVER, notRunning));
-      break;
-    case "legacy":
-      console.log(
-        `${pc.yellow("legacy daemon running")} ${daemon.version ?? ""}${daemon.pid ? ` (pid ${daemon.pid})` : ""}; run openmill server stop or any command to upgrade`,
-      );
-      console.log(pc.dim(`socket ${paths.socket}`));
-      break;
-    case "state-server":
-      console.log(
-        serverFields(
-          "this machine, shared with other machines",
-          pc.green("running"),
-          await createStateClient({ socketPath: paths.socket }).status(),
-        ),
-      );
-      break;
+  if (!server) {
+    console.log(serverFields(LOCAL_SERVER, notRunning));
+  } else if (server.protocolVersion === null) {
+    console.log(
+      `${pc.yellow("legacy daemon running")} ${server.version}${server.pid ? ` (pid ${server.pid})` : ""}; run openmill server stop or any command to upgrade`,
+    );
+    console.log(pc.dim(`socket ${paths.socket}`));
+  } else {
+    console.log(
+      serverFields(
+        "local (this machine)",
+        pc.green("running"),
+        await createStateClient({ socketPath: paths.socket }).status(),
+      ),
+    );
   }
-}
-
-async function confirmStop(server: string, others: string[], force: boolean): Promise<boolean> {
-  if (others.length === 0) {
-    return true;
-  }
-
-  warn(
-    `${others.join(", ")} ${others.length === 1 ? "is" : "are"} connected to ${server} and can't start or update jobs while it's stopped.`,
-  );
-
-  if (force) {
-    return true;
-  }
-
-  if (!isInteractive()) {
-    throw new Error("pass --force to stop it anyway");
-  }
-
-  return answer(await p.confirm({ message: `Stop ${server}?`, initialValue: false }));
 }
 
 async function stopRemote(force: boolean): Promise<void> {
@@ -262,46 +245,22 @@ async function stopRemote(force: boolean): Promise<void> {
 }
 
 async function stopLocal(force: boolean): Promise<void> {
-  const client = localClient();
-  const workerRunning = (await workerStatus(client)) !== undefined;
-  const daemon = await legacyDaemonStatus();
+  const workerRunning = (await workerStatus(localClient())) !== undefined;
 
-  if (!workerRunning && daemon.kind === "none") {
+  if (!workerRunning && !(await localServer())) {
     console.log(pc.dim("not running"));
 
     return;
   }
 
-  const shared =
-    daemon.kind === "state-server"
-      ? createStateClient({ socketPath: resolvePaths().socket })
-      : undefined;
-
-  if (
-    shared &&
-    !(await confirmStop("this server", onlineWorkers((await shared.status()).workers), force))
-  ) {
+  if (!(await confirmStopLocal(force))) {
     p.cancel("The server is still running");
 
     return;
   }
 
-  await spin("stopping the server", async () => {
-    if (workerRunning) {
-      await stopWorker(client);
-    }
-
-    await stopLegacyServer();
-
-    if (shared) {
-      await shared.shutdown();
-
-      if (!(await waitFor(async () => isUnlocked(resolvePaths().pid)))) {
-        throw new Error("the openmill server didn't stop");
-      }
-    }
-  });
-  console.log("stopped");
+  await spin("stopping the server", stopLocalProcesses);
+  console.log("stopped the local server and worker; the next command starts both again");
 }
 
 async function remove(name: string, { force }: ForceOption): Promise<void> {
@@ -335,6 +294,16 @@ async function remove(name: string, { force }: ForceOption): Promise<void> {
   await writeServerProfiles(paths.config, kept);
   console.log(`removed server ${pc.bold(name)}`);
   console.log(pc.dim(`its jobs and data are still on ${ssh}, and the server may still be running`));
+}
+
+async function localMigration(): Promise<LocalMigration> {
+  const paths = resolvePaths();
+
+  return {
+    workerId: await readOrCreateWorkerId(paths.workerId),
+    workerName: resolveWorkerName(await readConfig(paths.config)),
+    resolveRepoId,
+  };
 }
 
 export function serverCommand(): Command {
@@ -382,9 +351,12 @@ export function serverCommand(): Command {
   server
     .command("run", { hidden: true })
     .description("run the state server in the foreground")
-    .action(async () => {
+    // Only for a machine's own server. One started over SSH has no git to look up repo IDs with.
+    .option("--migrate-local", "claim jobs from before workers existed for this machine", false)
+    .action(async ({ migrateLocal }: { migrateLocal: boolean }) => {
       await runStateServerForeground({
         version: pkg.version,
+        migration: migrateLocal ? await localMigration() : undefined,
         log: (message) => console.error(message),
       });
     });

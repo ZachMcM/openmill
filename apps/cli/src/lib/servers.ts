@@ -5,22 +5,23 @@ import {
   JOB_STATES,
   LOCAL_SERVER,
   PROTOCOL_VERSION,
+  onlineWorkers,
   resolvePaths,
   validateServerName,
   type Config,
-  type WorkerPresence,
   type WorkerStatus,
 } from "@openmill/core";
-import { verifyRemoteServer } from "@openmill/worker";
+import { stopLocalServer, verifyRemoteServer } from "@openmill/worker";
 import type { Client } from "@openmill/worker/client";
 import { readConfig, setActiveServer, writeServerProfiles } from "@openmill/worker/config";
 import pkg from "../../package.json" with { type: "json" };
 import {
   connect,
+  isConnected,
   isRunning,
-  legacyDaemonStatus,
   localClient,
-  stopLegacyServer,
+  localServer,
+  machineWorkerId,
   stopWorker,
   workerStatus,
 } from "./connect.ts";
@@ -37,15 +38,52 @@ export function serverLabel(name: string, servers: Servers): string {
 
 // Why the worker can't use its server right now, if it can't.
 export function serverProblem(status: WorkerStatus): string | undefined {
-  if (status.serverConnected && status.serverVersion !== null) {
+  if (isConnected(status)) {
     return undefined;
   }
 
   return status.tunnel?.lastError ?? "the server isn't answering";
 }
 
-export function onlineWorkers(workers: readonly WorkerPresence[], exceptId?: string): string[] {
-  return workers.filter(({ id, online }) => online && id !== exceptId).map(({ name }) => name);
+// Asks before stopping a server that other machines are using.
+export async function confirmStop(
+  server: string,
+  others: readonly string[],
+  force: boolean,
+): Promise<boolean> {
+  if (others.length === 0) {
+    return true;
+  }
+
+  warn(
+    `${others.join(", ")} ${others.length === 1 ? "is" : "are"} connected to ${server} and can't start or update jobs while it's stopped.`,
+  );
+
+  if (force) {
+    return true;
+  }
+
+  if (!isInteractive()) {
+    throw new Error("run openmill server stop --force to stop it anyway");
+  }
+
+  return answer(await p.confirm({ message: `Stop ${server}?`, initialValue: false }));
+}
+
+export async function confirmStopLocal(force: boolean): Promise<boolean> {
+  return confirmStop("this machine's server", (await localServer())?.otherWorkers ?? [], force);
+}
+
+// The worker writes its last changes to the server, so it stops first.
+export async function stopLocalProcesses(): Promise<{ worker: boolean; server: boolean }> {
+  const client = localClient();
+  const worker = await isRunning(client);
+
+  if (worker) {
+    await stopWorker(client);
+  }
+
+  return { worker, server: await stopLocalServer(resolvePaths()) };
 }
 
 export function newServerName(name: string, servers: Servers): string {
@@ -118,6 +156,7 @@ export async function addServer(
     paths,
     clientVersion: pkg.version,
     protocolVersion: PROTOCOL_VERSION,
+    workerId: await machineWorkerId(),
     interactive: isInteractive(),
     log,
   });
@@ -202,14 +241,6 @@ export async function confirmSwitch(
     return true;
   }
 
-  const daemon = await legacyDaemonStatus();
-
-  if (target === LOCAL_SERVER && daemon.kind === "state-server") {
-    throw new Error(
-      `this machine is running a server for other machines${daemon.pid ? ` (pid ${daemon.pid})` : ""}, which uses the same database as ${LOCAL_SERVER}; stop that process first`,
-    );
-  }
-
   const warning = await leavingWarning(current, until);
 
   if (warning) {
@@ -243,7 +274,11 @@ export async function switchServer(target: string): Promise<Client> {
         await stopWorker(client);
       }
 
-      await stopLegacyServer();
+      // A daemon from before the split runs jobs itself. A newer server can keep running, since
+      // other machines may use it.
+      if ((await localServer())?.protocolVersion === null) {
+        await stopLocalServer(paths);
+      }
     });
 
     return await connect();

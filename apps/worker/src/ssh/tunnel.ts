@@ -39,7 +39,7 @@ export class SshTunnel {
   private readonly abort = new AbortController();
   private state: TunnelStatus["state"] = "connecting";
   private lastError: string | null = null;
-  private serverWarning: string | null = null;
+  private warning: string | null = null;
   private ssh: SshProcess | undefined;
   private started: Promise<void> | undefined;
   private loop: Promise<void> | undefined;
@@ -54,8 +54,11 @@ export class SshTunnel {
     return {
       state: this.state,
       lastError: this.lastError,
-      serverWarning: this.serverWarning,
     };
+  }
+
+  serverWarning(): string | null {
+    return this.warning;
   }
 
   // Settles with the outcome of the first attempt. The tunnel keeps retrying until close().
@@ -132,11 +135,11 @@ export class SshTunnel {
     const { signal } = this.abort;
     const remote = await ensureRemoteServer(sshTarget, { ...server, signal, log: this.log });
 
-    if (remote.warning && remote.warning !== this.serverWarning) {
+    if (remote.warning && remote.warning !== this.warning) {
       this.log(remote.warning);
     }
 
-    this.serverWarning = remote.warning ?? null;
+    this.warning = remote.warning ?? null;
     prepareSocketDir(this.socketPath);
     rmSync(this.socketPath, { force: true });
 
