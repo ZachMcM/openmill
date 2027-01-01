@@ -11,6 +11,21 @@ openmill then watches CI and reviews, and restacks child PRs when a parent merge
 Use the `openmill` CLI directly. For routine queueing, don't read openmill's source, check its
 version, or probe `--help`.
 
+## Servers and workers
+
+A worker runs the jobs queued on its machine. A server stores the jobs and their dependencies. The
+server is `local` unless the user has pointed several machines at a shared one.
+
+- Machines on the same server share one dependency graph per repo. IDs are shared too, and `--deps`
+  can name a job from another machine. Both clones need the same `origin`.
+- A job runs on the machine where you call `openmill add`, with that machine's config and agents.
+- `openmill ls` has a `WORKER` column when jobs can be on several machines.
+- `openmill server status` and `openmill worker status` show the connection. Run them if openmill
+  says it can't reach the server.
+- `openmill server ls`, `add`, `use`, and `remove` manage servers, and `openmill worker stop` stops
+  this machine's worker. Don't add, switch, remove, or stop a server unless the user asks. Switching
+  leaves the current jobs unwatched, and stopping a shared server affects every machine.
+
 ## Before you queue
 
 Run `openmill ls --repo .` and work out how the new jobs relate to the active ones, even if the user
@@ -77,15 +92,19 @@ stacking choice that isn't obvious. Don't poll afterward unless the user asks.
   editor, or the job's session. openmill detects the push. Never push unreviewed commits for the
   user unless they explicitly ask.
 - A `needs_input` job may be waiting for the user to make a decision, even if its PR is open. Tell
-  the user the reason from `openmill ls`, and have them locate the job's session with `openmill
-  show <id>` and reply there. Don't answer for them, and don't requeue the job unless they say to
-  (requeueing reopens a closed session if no PR is open or a question is pending, or clears the
-  question and moves the job to `done` once a PR exists and the session is open).
+  the user the reason from `openmill ls`, and where to answer. `openmill show <id>` has the job's
+  `worker`, which is the machine, and `session`, which is the Rex session and tab. The details panel
+  in `openmill watch` has them too. Don't answer for them, and don't requeue the job unless they say
+  to. If the session is closed and there's no PR or a question is pending, requeueing reopens it, but
+  only from the job's own machine. If the session is open and there's a PR, requeueing clears the
+  question and moves the job to `done`.
 - `openmill needs-input` is for the agent working on a job. Don't run it to manage jobs.
 - If a `failed` or `needs_input` job's agent can't finish, such as after a usage limit, another agent
-  can continue in the same worktree with `openmill handoff <id> <agent>`. It also takes `--model` and
-  `--effort`, and drops any pending question. Ask the user first, and which agent to use.
+  can continue in the same worktree with `openmill handoff <id> <agent>`, run on the job's own
+  machine. It also takes `--model` and `--effort`, and drops any pending question. Ask the user first,
+  and which agent to use.
 - Ask before you run `openmill cancel` or `openmill add --force`. Force starts the job over with its
-  original prompt and forgets its PR, so don't use it to switch agents.
+  original prompt and forgets its PR, so don't use it to switch agents. It refuses a started job from
+  another machine. To move a job, cancel it, prune it, then add it on the new machine.
 
 For config or any other flag, run `openmill <command> --help`.

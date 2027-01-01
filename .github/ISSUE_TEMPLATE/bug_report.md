@@ -29,10 +29,11 @@ labels: bug
 
 ```
 
-## Server log
+## Worker log
 
-<!-- Relevant lines from ~/.openmill/server.log. Restart the server with OPENMILL_DEBUG=1 for more
-detail. Remove tokens, private repo names, and anything else you don't want public. -->
+<!-- Relevant lines from ~/.openmill/worker.log. Run openmill worker stop, then any command with
+OPENMILL_DEBUG=1, for more detail. For a shared server, add ~/.openmill/server.log from its host.
+Remove tokens, private repo names, and anything else you don't want public. -->
 
 ```text
 

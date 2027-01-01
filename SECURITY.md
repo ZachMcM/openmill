@@ -11,10 +11,16 @@ attacker could do with the bug.
 
 ## Trust model
 
-openmill runs completely on your machine.
+openmill runs on your machine, and on a [server you set up over SSH](docs/servers.md) if you add
+one.
 
-- **No network listener.** The server listens on a Unix socket at `~/.openmill/server.sock` with
-  mode `0600` and never binds a TCP port. Any process running as your user can talk to it.
+- **No network listener.** The worker listens on a Unix socket at `~/.openmill/worker.sock`, and a
+  shared server on `~/.openmill/server.sock` on its host. Both have mode `0600`, and neither binds a
+  TCP port. Any process running as your user can talk to them.
+- **Shared servers.** Workers reach a shared server through your own SSH login. The server has no
+  logins of its own, so anyone who can use that account can read and change every job on it,
+  including inline prompts. They can also queue work for connected machines, which run it with your
+  access. Only share a server with people you trust that much.
 - **Your credentials.** openmill runs `git`, `gh`, and `rex` as you. Agents have the same access you
   do, including push access to your repos and any MCP servers you configured for them.
 - **Agent approvals.** Claude Code runs in its `auto` permission mode. Codex runs in its workspace
