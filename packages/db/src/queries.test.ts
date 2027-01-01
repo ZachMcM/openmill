@@ -9,8 +9,11 @@ import {
   insertRun,
   latestRuns,
   listDependencies,
+  listObservations,
+  listRunsForJobs,
   saveObservation,
   setDependencies,
+  setPendingAction,
   updateJob,
   updateObservation,
   updateRun,
@@ -198,5 +201,33 @@ test("upserts PR observations", () => {
     heldThreads: [],
     latestReviewId: null,
     readyNotifiedSha: "def",
+  });
+});
+
+test("batches runs and observations by job keys and sets pendingAction without bumping updatedAt", () => {
+  const a = addJob("a", { state: "cancelled" });
+  const b = addJob("b");
+  const runA = insertRun(db, { jobKey: a.key, agent: "codex" });
+  const runB = insertRun(db, { jobKey: b.key, agent: "claude" });
+
+  saveObservation(db, {
+    jobKey: b.key,
+    prUrl: "https://example.com/pr/2",
+    polledAt: new Date(1_765_000_000_000),
+    state: "OPEN",
+    headSha: "sha-b",
+    checks: { state: null, checks: [] },
+    unresolvedThreads: [],
+  });
+
+  expect(listRunsForJobs(db, [])).toEqual([]);
+  expect(listRunsForJobs(db, [a.key, b.key]).map((run) => run.id)).toEqual([runA.id, runB.id]);
+  expect(listObservations(db, [])).toEqual([]);
+  expect(listObservations(db, [a.key, b.key]).map((obs) => obs.jobKey)).toEqual([b.key]);
+
+  setPendingAction(db, a.key, "prune");
+  expect(getJob(db, a.key)).toMatchObject({
+    pendingAction: "prune",
+    updatedAt: a.updatedAt,
   });
 });
