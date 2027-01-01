@@ -6,17 +6,13 @@ import {
   notificationFor,
   type JobState,
   type NotificationEvent,
+  type StateJob,
+  type StatePatchJobRequest,
+  type StateRun,
+  type StateRunResult,
 } from "@openmill/core";
-import {
-  getJob,
-  updateJob,
-  updateRun,
-  type Job,
-  type NewJob,
-  type Run,
-  type RunResultRecord,
-} from "@openmill/db";
 import type { DiscoveredPr } from "../github/discover.ts";
+import { ApiClientError } from "../http/transport.ts";
 import { notificationPayload } from "../notifier/index.ts";
 import { liveSession, runnerFor, type SessionState } from "../runner/types.ts";
 import { removalRisk, removeWorktree, withRepoLock } from "../sys/git.ts";
@@ -26,77 +22,88 @@ import { busy } from "./turns.ts";
 export const SESSION_OPEN_REASON =
   "someone is still using the job's session; follow-ups start when it settles";
 
+type JobPatchFields = Omit<StatePatchJobRequest, "workerId" | "state">;
+
 interface Transition {
   from?: readonly JobState[];
   to: JobState;
-  fields?: Partial<NewJob>;
+  fields?: JobPatchFields;
 }
 
-export function transition(
+export async function transition(
   ctx: MillDeps,
   key: number,
   { from, to, fields = {} }: Transition,
-): Job | undefined {
-  const job = getJob(ctx.db, key);
-  const state = job?.state as JobState | undefined;
+): Promise<StateJob | undefined> {
+  const job = ctx.state.getJob(key);
 
-  if (!job || !state || (from && !from.includes(state)) || !canTransition(state, to)) {
+  if (!job || (from && !from.includes(job.state)) || !canTransition(job.state, to)) {
     return undefined;
   }
 
   // A question never carries over to a new run, or past the end of its own.
-  const dropsQuestion = state === "queued" || to === "failed" || FINISHED_STATES.includes(to);
+  const dropsQuestion = job.state === "queued" || to === "failed" || FINISHED_STATES.includes(to);
 
-  updateJob(ctx.db, key, {
-    ...(dropsQuestion ? { pendingInputReason: null } : {}),
-    waitReason: null,
-    ...fields,
-    state: to,
-  });
-  ctx.onChange();
+  try {
+    await ctx.state.patchJob(key, {
+      ...(dropsQuestion ? { pendingInputReason: null } : {}),
+      waitReason: null,
+      ...fields,
+      state: to,
+    });
+  } catch (error) {
+    if (error instanceof ApiClientError && (error.status === 404 || error.status === 409)) {
+      return undefined;
+    }
+
+    throw error;
+  }
 
   return job;
 }
 
-export function inSession(job: Job): boolean {
+export function inSession(job: StateJob): boolean {
   return (
-    SESSION_STATES.includes(job.state as JobState) &&
+    SESSION_STATES.includes(job.state) &&
     !(job.state === "needs_input" && job.blockedReason !== null && job.pendingInputReason === null)
   );
 }
 
 // Whether the user has been asked the agent's question. A question asked since then clears
 // blockedReason, so it isn't mistaken for the one being answered.
-export function awaitsAnswer(job: Job): boolean {
+export function awaitsAnswer(job: StateJob): boolean {
   return (
     job.state === "needs_input" && job.pendingInputReason !== null && job.blockedReason !== null
   );
 }
 
 // Whether openmill stopped because the session was open. An agent's question can read the same.
-export function awaitsOpenSession(job: Job): boolean {
+export function awaitsOpenSession(job: StateJob): boolean {
   return job.blockedReason === SESSION_OPEN_REASON && job.pendingInputReason === null;
 }
 
 // The fields to set when a needs_input job moves on.
-export function answeredFields(job: Job): Partial<NewJob> {
+export function answeredFields(job: StateJob): JobPatchFields {
   return { blockedReason: null, ...(awaitsAnswer(job) ? { pendingInputReason: null } : {}) };
 }
 
 // Whether openmill can start its own work on the job.
-export function canStartWork(job: Job | undefined): boolean {
+export function canStartWork(job: StateJob | undefined): boolean {
   return job?.state === "done" && job.pendingInputReason === null;
 }
 
-export function inEditTurn(job: Job, run: Run | undefined): boolean {
+export function inEditTurn(job: StateJob, run: StateRun | undefined): boolean {
   return (
-    SESSION_STATES.includes(job.state as JobState) &&
+    SESSION_STATES.includes(job.state) &&
     (run === undefined ? job.prUrl !== null : run.endedAt !== null)
   );
 }
 
-export function finish(ctx: MillDeps, key: number, prUrl: string): boolean {
-  const previous = transition(ctx, key, { to: "done", fields: { prUrl, blockedReason: null } });
+export async function finish(ctx: MillDeps, key: number, prUrl: string): Promise<boolean> {
+  const previous = await transition(ctx, key, {
+    to: "done",
+    fields: { prUrl, blockedReason: null },
+  });
 
   if (previous && previous.prUrl === null) {
     send(ctx, "pr_opened", key, null);
@@ -105,61 +112,81 @@ export function finish(ctx: MillDeps, key: number, prUrl: string): boolean {
   return previous !== undefined;
 }
 
-export function fail(ctx: MillDeps, key: number, run: Run | undefined, reason: string): void {
-  const job = getJob(ctx.db, key);
+export async function fail(
+  ctx: MillDeps,
+  key: number,
+  run: StateRun | undefined,
+  reason: string,
+): Promise<void> {
+  const job = ctx.state.getJob(key);
 
-  if (!job || !SESSION_STATES.includes(job.state as JobState)) {
+  if (!job || !SESSION_STATES.includes(job.state)) {
     return;
   }
 
   if (run) {
-    endRun(ctx, run, { status: "failed", reason });
+    await endRun(ctx, run, { status: "failed", reason });
   }
 
-  const previous = transition(ctx, key, {
+  const previous = await transition(ctx, key, {
     from: SESSION_STATES,
     to: "failed",
     fields: { blockedReason: null },
   });
 
   if (previous) {
-    notify(ctx, key, previous.state as JobState, "failed", reason);
+    notify(ctx, key, previous.state, "failed", reason);
   }
 }
 
-export function needsInput(ctx: MillDeps, key: number, reason: string, exhausted = false): void {
+export async function needsInput(
+  ctx: MillDeps,
+  key: number,
+  reason: string,
+  exhausted = false,
+): Promise<void> {
   if (
-    canStartWork(getJob(ctx.db, key)) &&
-    transition(ctx, key, { from: ["done"], to: "needs_input", fields: { blockedReason: reason } })
+    canStartWork(ctx.state.getJob(key)) &&
+    (await transition(ctx, key, {
+      from: ["done"],
+      to: "needs_input",
+      fields: { blockedReason: reason },
+    }))
   ) {
     notify(ctx, key, "done", "needs_input", reason, exhausted);
   }
 }
 
-export function awaitPush(ctx: MillDeps, key: number): void {
-  if (transition(ctx, key, { from: ["running"], to: "awaiting_push" })) {
+export async function awaitPush(ctx: MillDeps, key: number): Promise<void> {
+  if (await transition(ctx, key, { from: ["running"], to: "awaiting_push" })) {
     notify(ctx, key, "running", "awaiting_push", null);
   }
 }
 
 // Why a job is waiting or failed, if openmill knows.
-export function stopReason(job: Job, run: Run | undefined): string | null {
+export function stopReason(job: StateJob, run: StateRun | undefined): string | null {
   const runReason =
     job.state === "needs_input" || job.state === "failed" ? (run?.result?.reason ?? null) : null;
 
   return job.blockedReason ?? job.waitReason ?? runReason;
 }
 
-export function endRun(ctx: MillDeps, run: Run, result: RunResultRecord): void {
-  updateRun(ctx.db, run.id, { endedAt: run.endedAt ?? new Date(), result });
+export async function endRun(
+  ctx: MillDeps,
+  run: StateRun,
+  result: StateRunResult,
+): Promise<StateRun> {
+  return ctx.state.patchRun(run.id, { endedAt: run.endedAt ?? Date.now(), result });
 }
 
-export async function findPr(ctx: MillDeps, job: Job): Promise<DiscoveredPr | undefined> {
-  return ctx.github.findPr(job.repoPath, job.branchName, job.createdAt).catch((error: unknown) => {
-    ctx.log(`gh pr list for ${job.id} failed: ${String(error)}`);
+export async function findPr(ctx: MillDeps, job: StateJob): Promise<DiscoveredPr | undefined> {
+  return ctx.github
+    .findPr(job.repoPath, job.branchName, new Date(job.createdAt))
+    .catch((error: unknown) => {
+      ctx.log(`gh pr list for ${job.id} failed: ${String(error)}`);
 
-    return undefined;
-  });
+      return undefined;
+    });
 }
 
 export function notify(
@@ -183,7 +210,7 @@ export function send(
   key: number,
   reason: string | null,
 ): void {
-  const job = getJob(ctx.db, key);
+  const job = ctx.state.getJob(key);
 
   if (!job) {
     return;
@@ -200,7 +227,7 @@ export function hasOpenWork(session: SessionState): boolean {
   return busy(session) || session.pendingRequestCount > 0 || session.pendingBackgroundTasks > 0;
 }
 
-export async function sessionBusy(ctx: MillDeps, job: Job): Promise<boolean> {
+export async function sessionBusy(ctx: MillDeps, job: StateJob): Promise<boolean> {
   if (!job.threadId) {
     return false;
   }
@@ -213,20 +240,20 @@ export async function sessionBusy(ctx: MillDeps, job: Job): Promise<boolean> {
   return session !== undefined && hasOpenWork(session);
 }
 
-export async function sessionGone(ctx: MillDeps, job: Job): Promise<boolean> {
+export async function sessionGone(ctx: MillDeps, job: StateJob): Promise<boolean> {
   return (
     job.threadId !== null &&
     (await ctx.runners[job.runner]?.show(job.threadId).catch(() => undefined)) === "gone"
   );
 }
 
-export async function closeSession(ctx: MillDeps, job: Job): Promise<void> {
+export async function closeSession(ctx: MillDeps, job: StateJob): Promise<void> {
   if (job.threadId) {
     await ctx.runners[job.runner]?.close?.(job.threadId);
   }
 }
 
-async function sessionRisk(ctx: MillDeps, job: Job): Promise<string | undefined> {
+async function sessionRisk(ctx: MillDeps, job: StateJob): Promise<string | undefined> {
   if (!job.threadId) {
     return undefined;
   }
@@ -247,7 +274,7 @@ async function sessionRisk(ctx: MillDeps, job: Job): Promise<string | undefined>
 // Returns why the worktree and branch were kept, or undefined once they're removed.
 export async function removeWorktreeIfSafe(
   ctx: MillDeps,
-  job: Job,
+  job: StateJob,
   pushedSha?: string,
 ): Promise<string | undefined> {
   const inUse = await sessionRisk(ctx, job);

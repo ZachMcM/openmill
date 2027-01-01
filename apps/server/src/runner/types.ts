@@ -18,7 +18,7 @@ export interface WorktreeSetup {
   // The repo's rex_worktree_setup command, which only ever comes from the user's own config.
   worktreeSetup?: string;
   // Called after the command succeeds, before the session opens.
-  onWorktreeSetup?: () => void;
+  onWorktreeSetup?: () => void | Promise<void>;
 }
 
 export interface StartSessionInput extends WorktreeSetup {
@@ -37,7 +37,7 @@ export interface StartSessionInput extends WorktreeSetup {
   takeover: boolean;
   isCurrent: () => boolean;
   // Called before the session opens. Null means the agent picks its own conversation ID.
-  onAgentSession: (agentSessionId: string | null) => void;
+  onAgentSession: (agentSessionId: string | null) => void | Promise<void>;
   agent?: string;
   model?: string;
   effort?: string;

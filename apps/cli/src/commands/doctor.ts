@@ -148,8 +148,8 @@ async function checkServer(paths: Paths): Promise<Check[]> {
 
   return [
     server,
-    { level: "info", label: "socket", detail: paths.socket },
-    { level: "info", label: "log", detail: paths.log },
+    { level: "info", label: "socket", detail: paths.workerSocket },
+    { level: "info", label: "log", detail: paths.workerLog },
   ];
 }
 

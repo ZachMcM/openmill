@@ -22,12 +22,17 @@ export function adoptStateJob(db: Db, request: StateAdoptRequest): AdoptResult {
   const requestedDeps = validateDeps(request.dependsOn ?? []);
 
   return db.transaction((tx) => {
-    const existing = listJobs(tx).filter((job) => job.repoId === request.repoId);
+    const allJobs = listJobs(tx);
+    const existing = allJobs.filter((job) => job.repoId === request.repoId);
+    const sameCheckout = allJobs.filter(
+      (job) => job.repoId === request.repoId || job.repoPath === request.repoPath,
+    );
 
-    assertNotAlreadyTracked(existing, request.branch, request.pr);
+    assertNotAlreadyTracked(sameCheckout, request.branch, request.pr);
 
     const byId = new Map(existing.map((job) => [job.id, job]));
-    const id = resolveAdoptedId(requestedId, request.branch, request.pr, byId);
+    const sameCheckoutById = new Map(sameCheckout.map((job) => [job.id, job]));
+    const id = resolveAdoptedId(requestedId, request.branch, request.pr, sameCheckoutById);
     const dependsOn = resolveAdoptedDependencies(requestedDeps, existing, request.pr);
     const graph = repoGraph(tx, request.repoId);
 
@@ -58,6 +63,15 @@ export function adoptStateJob(db: Db, request: StateAdoptRequest): AdoptResult {
 
     if (!resolvedWorktree) {
       throw new StateApiError(400, "worktreePath or worktreesDir is required");
+    }
+
+    const worktreeOwner = allJobs.find((job) => job.worktreePath === resolvedWorktree);
+
+    if (worktreeOwner) {
+      throw new StateApiError(
+        409,
+        `worktree ${resolvedWorktree} is already used by job ${worktreeOwner.id} (${worktreeOwner.state})`,
+      );
     }
 
     const state: JobState = request.pr ? "done" : "needs_input";

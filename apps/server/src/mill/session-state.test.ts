@@ -20,9 +20,9 @@ import type { NotificationPayload } from "../notifier/types.ts";
 import type { SessionState } from "../runner/types.ts";
 import { isTracked } from "../runner/session-watcher.ts";
 import type { MillDeps } from "./context.ts";
-import { showJob } from "./actions.ts";
+import { showJobById } from "./actions.ts";
 import { SESSION_OPEN_REASON } from "./lifecycle.ts";
-import { makeMillDeps } from "./test-helpers.ts";
+import { TEST_WORKER_ID, makeMillDeps } from "./test-helpers.ts";
 import { applyGoneSession, applySession } from "./session-state.ts";
 
 let db: Db;
@@ -77,6 +77,7 @@ function addFailedJob(run: Partial<NewRun> = {}) {
     branchName: "openmill/job-1",
     worktreePath: "/worktrees/job-1",
     runner: "rex",
+    workerId: TEST_WORKER_ID,
     state: "failed",
     threadId: "t-1",
     prUrl: null,
@@ -108,12 +109,14 @@ describe("failed session recovery", () => {
       branchName: "openmill/job-2",
       worktreePath: "/worktrees/job-2",
       runner: "rex",
+      workerId: TEST_WORKER_ID,
       state: "failed",
       threadId: null,
     });
+    const ctx = makeDeps();
 
-    expect(isTracked(withThread)).toBe(true);
-    expect(isTracked(withoutThread)).toBe(false);
+    expect(isTracked(ctx.state.getJob(withThread.key)!)).toBe(true);
+    expect(isTracked(ctx.state.getJob(withoutThread.key)!)).toBe(false);
   });
 
   it("moves a failed job back to running with a fresh open run when the session resumes", async () => {
@@ -238,6 +241,7 @@ function addSessionJob(state: "running" | "needs_input") {
     branchName: "openmill/job-1",
     worktreePath: "/worktrees/job-1",
     runner: "rex",
+    workerId: TEST_WORKER_ID,
     state,
     interactive: true,
     threadId: "t-1",
@@ -384,6 +388,7 @@ function addAwaitingPushJob(worktreePath: string, startSha: string) {
     branchName: "openmill/job-1",
     worktreePath,
     runner: "rex",
+    workerId: TEST_WORKER_ID,
     state: "awaiting_push",
     threadId: "t-1",
     prUrl: PR_URL,
@@ -407,8 +412,11 @@ function manualTurn(overrides: Partial<SessionState> = {}): SessionState {
   return { ...doneSession, statusUpdatedAt: NEXT_TURN_AT, ...overrides };
 }
 
+function runGit(cwd: string, ...args: string[]) {
+  return execFileSync("git", args, { cwd });
+}
+
 describe("a turn the user starts on a done job", () => {
-  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd });
   const endedRun = { startedAt: ACTED_AT, statusAt: ACTED_AT, endedAt: ACTED_AT } as const;
 
   function addDoneJob(worktreePath: string, run?: Partial<NewRun>) {
@@ -421,6 +429,7 @@ describe("a turn the user starts on a done job", () => {
       branchName: "openmill/job-1",
       worktreePath,
       runner: "rex",
+      workerId: TEST_WORKER_ID,
       state: "done",
       threadId: "t-1",
       prUrl: PR_URL,
@@ -458,9 +467,9 @@ describe("a turn the user starts on a done job", () => {
     expect(getJob(db, job.key)?.state).toBe("awaiting_push");
 
     if (next === "push") {
-      git(worktreePath, "push", "origin", "openmill/job-1");
+      runGit(worktreePath, "push", "origin", "openmill/job-1");
     } else {
-      git(worktreePath, "reset", "--hard", "origin/openmill/job-1");
+      runGit(worktreePath, "reset", "--hard", "origin/openmill/job-1");
     }
 
     await applySession(ctx, job.key, manualTurn({ statusUpdatedAt: LATER_AT }));
@@ -489,7 +498,7 @@ describe("a turn the user starts on a done job", () => {
 
     await applySession(ctx, job.key, manualTurn({ status: "running" }));
     await applySession(ctx, job.key, manualTurn());
-    git(worktreePath, "push", "origin", "openmill/job-1");
+    runGit(worktreePath, "push", "origin", "openmill/job-1");
     await applySession(ctx, job.key, manualTurn());
 
     expect(getJob(db, job.key)).toMatchObject({ state: "done", prBaseBranch: null });
@@ -504,16 +513,19 @@ describe("a turn the user starts on a done job", () => {
     await applySession(ctx, job.key, manualTurn({ status: "running" }));
     await applySession(ctx, job.key, manualTurn());
 
-    expect(showJob(db, job)).toMatchObject({
+    expect(await showJobById(ctx, job.id, job.repoId)).toMatchObject({
       state: "needs_input",
       reason: "the agent stopped with uncommitted changes",
       lastResult: { status: "done" },
     });
-    expect(isTracked(getJob(db, job.key)!)).toBe(true);
+    expect(isTracked(ctx.state.getJob(job.key)!)).toBe(true);
 
     await applySession(ctx, job.key, manualTurn({ status: "running", statusUpdatedAt: LATER_AT }));
 
-    expect(showJob(db, job)).toMatchObject({ state: "running", reason: null });
+    expect(await showJobById(ctx, job.id, job.repoId)).toMatchObject({
+      state: "running",
+      reason: null,
+    });
   });
 
   it("still waits for the push when the session closes", async () => {
@@ -525,7 +537,7 @@ describe("a turn the user starts on a done job", () => {
     await applyGoneSession(ctx, job.key, "t-1");
     expect(getJob(db, job.key)?.state).toBe("awaiting_push");
 
-    git(worktreePath, "push", "origin", "openmill/job-1");
+    runGit(worktreePath, "push", "origin", "openmill/job-1");
     await applyGoneSession(ctx, job.key, "t-1");
     expect(getJob(db, job.key)?.state).toBe("done");
   });
@@ -724,6 +736,7 @@ describe("awaiting_push", () => {
 
     updateJob(db, job.key, { prBaseBranch: "parent", restack });
     updateRun(db, latestRun(db, job.key)!.id, { kind: "restack", restack });
+    await ctx.state.refresh();
 
     if (origin === "past") {
       git("push", "origin", `${commitTree(pushedSha, "suggestion")}:refs/heads/openmill/job-1`);

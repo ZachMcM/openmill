@@ -2,7 +2,7 @@ import { validator } from "hono/validator";
 import type { z } from "zod";
 import { gitRoot } from "../sys/git.ts";
 
-type ErrorStatus = 400 | 404 | 409;
+type ErrorStatus = 400 | 404 | 409 | 503;
 
 export class ApiError extends Error {
   readonly status: ErrorStatus;

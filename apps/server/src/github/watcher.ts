@@ -1,4 +1,5 @@
 import {
+  FINISHED_STATES,
   WATCHED_STATES,
   diffObservation,
   isTrusted,
@@ -6,27 +7,18 @@ import {
   parsePrUrl,
   resolveRepoConfig,
   stackedOn,
-  type JobState,
   type PrAuthor,
   type PrEvent,
   type PrObservation,
   type PrRef,
   type PrSnapshot,
-  type PrState,
+  type StateJob,
 } from "@openmill/core";
-import {
-  getJob,
-  getObservation,
-  listJobs,
-  saveObservation,
-  updateObservation,
-  type Db,
-  type Job,
-} from "@openmill/db";
+import type { ConfigReader } from "../sys/config-store.ts";
+import type { WorkerStateSync } from "../worker/state-sync.ts";
+import type { GitHub } from "./client.ts";
 import { FastLane, type LaneTarget } from "./fast-lane.ts";
 import { DEFAULT_PAUSE, classifyError, ssoMessage } from "./limits.ts";
-import type { GitHub } from "./client.ts";
-import type { ConfigReader } from "../sys/config-store.ts";
 import { appendPage, pageQuery, parseWatchResponse, watchQuery } from "./pr-query.ts";
 
 const LOW_BUDGET = 0.1;
@@ -34,17 +26,24 @@ const SAFETY_NET_INTERVAL = 120_000;
 const CHECK_WINDOW = 2_000;
 
 interface Target {
-  job: Job;
+  job: StateJob;
   ref: PrRef;
+  localRepoPath: string;
+  owned: boolean;
 }
 
 export interface WatcherOptions {
-  db: Db;
+  state: WorkerStateSync;
   github: GitHub;
   config: ConfigReader;
-  onChange: (job: Job, events: PrEvent[], observation: PrObservation) => void;
-  onTitle: (job: Job, title: string) => void;
-  onMergeable: (job: Job, mergeable: boolean | null) => void;
+  onChange: (
+    job: StateJob,
+    events: PrEvent[],
+    observation: PrObservation,
+    hadOpenRun: boolean,
+  ) => void | Promise<void>;
+  onTitle: (job: StateJob, title: string) => void | Promise<void>;
+  onMergeable: (job: StateJob, mergeable: boolean | null) => void | Promise<void>;
   log: (message: string) => void;
   debug: (message: string) => void;
 }
@@ -102,8 +101,10 @@ export class PrWatcher {
     this.timer = setTimeout(() => this.poll(), delay);
   }
 
-  check(job: Job, mergeable?: boolean | null): void {
-    if (mergeable !== undefined) {
+  check(job: StateJob, mergeable?: boolean | null): void {
+    const owned = job.workerId === this.options.state.workerId;
+
+    if (owned && mergeable !== undefined) {
       this.recordMergeable(job, mergeable);
     }
 
@@ -128,10 +129,10 @@ export class PrWatcher {
     );
   }
 
-  async refresh(job: Job): Promise<PrObservation | undefined> {
-    const ref = job.prUrl ? parsePrUrl(job.prUrl) : undefined;
+  async refresh(job: StateJob): Promise<PrObservation | undefined> {
+    const target = this.targetFor(job);
 
-    return ref ? (await this.pollRepo([{ job, ref }])).get(job.key) : undefined;
+    return target ? (await this.pollRepo([target])).get(job.key) : undefined;
   }
 
   async close(): Promise<void> {
@@ -145,49 +146,101 @@ export class PrWatcher {
     await Promise.all([this.polling, this.lane.close(), ...this.fetching]);
   }
 
-  private fetch(job: Job): void {
-    const ref = job.prUrl ? parsePrUrl(job.prUrl) : undefined;
+  private track<T>(task: Promise<T>): void {
+    const tracked = task.then(
+      () => {},
+      () => {},
+    );
 
-    if (!ref || Date.now() < this.waitUntil) {
+    this.fetching.add(tracked);
+    void tracked.finally(() => this.fetching.delete(tracked));
+  }
+
+  private fetch(job: StateJob): void {
+    const target = this.targetFor(job);
+
+    if (!target || Date.now() < this.waitUntil) {
       return;
     }
 
     this.fetchedAt.set(job.key, Date.now());
-    const fetching = this.pollRepo([{ job, ref }])
-      .then(() => {})
-      .catch((error: unknown) =>
-        this.repoFailed(`${ref.host}/${ref.owner}/${ref.name}`, [{ job, ref }], error),
-      )
-      .finally(() => this.fetching.delete(fetching));
-
-    this.fetching.add(fetching);
+    this.track(
+      this.pollRepo([target]).catch((error: unknown) =>
+        this.repoFailed(
+          `${target.ref.host}/${target.ref.owner}/${target.ref.name}`,
+          [target],
+          error,
+        ),
+      ),
+    );
   }
 
-  private recordMergeable(job: Job, mergeable: boolean | null): void {
-    if (getObservation(this.options.db, job.key)?.prUrl === job.prUrl) {
-      updateObservation(this.options.db, job.key, { mergeable });
+  private recordMergeable(job: StateJob, mergeable: boolean | null): void {
+    const { state, onMergeable, log } = this.options;
+    const stored = state.getObservation(job.key);
+
+    this.track(
+      (async () => {
+        if (stored?.prUrl === job.prUrl && stored.mergeable !== mergeable) {
+          await state.updateObservation(job.key, { mergeable });
+        }
+
+        await onMergeable(job, mergeable);
+      })().catch((error: unknown) =>
+        log(`recording mergeable state for ${job.id} failed: ${String(error)}`),
+      ),
+    );
+  }
+
+  private localRepoPaths(): Map<string, string> {
+    const paths = new Map<string, string>();
+    const owned = this.options.state.ownedJobs();
+
+    // Prefer an active checkout if a repo has historical rows pointing elsewhere.
+    for (const job of owned) {
+      if (!FINISHED_STATES.includes(job.state)) {
+        paths.set(job.repoId, job.repoPath);
+      }
     }
 
-    this.options.onMergeable(job, mergeable);
+    for (const job of owned) {
+      if (!paths.has(job.repoId)) {
+        paths.set(job.repoId, job.repoPath);
+      }
+    }
+
+    return paths;
+  }
+
+  private targetFor(job: StateJob, localPaths = this.localRepoPaths()): Target | undefined {
+    const ref = WATCHED_STATES.includes(job.state) && job.prUrl ? parsePrUrl(job.prUrl) : undefined;
+
+    if (!ref) {
+      return undefined;
+    }
+
+    const owned = job.workerId === this.options.state.workerId;
+    const localRepoPath = owned ? job.repoPath : localPaths.get(job.repoId);
+
+    return localRepoPath ? { job, ref, localRepoPath, owned } : undefined;
   }
 
   private targets(): Target[] {
-    return listJobs(this.options.db).flatMap((job) => {
-      const ref =
-        WATCHED_STATES.includes(job.state as JobState) && job.prUrl
-          ? parsePrUrl(job.prUrl)
-          : undefined;
+    const localPaths = this.localRepoPaths();
 
-      return ref ? [{ job, ref }] : [];
+    return this.options.state.jobs().flatMap((job) => {
+      const target = this.targetFor(job, localPaths);
+
+      return target ? [target] : [];
     });
   }
 
   private laneTargets(): LaneTarget[] {
-    const { db } = this.options;
-    const jobs = listJobs(db);
+    const { state } = this.options;
+    const jobs = state.jobs();
 
-    return this.targets().map(({ job, ref }) => {
-      const stored = getObservation(db, job.key);
+    return this.targets().map(({ job, ref, owned }) => {
+      const stored = state.getObservation(job.key);
       const observation = stored?.prUrl === job.prUrl ? stored : undefined;
 
       return {
@@ -196,6 +249,7 @@ export class PrWatcher {
         headSha: observation?.headSha,
         statuses: observation?.checks.checks.some((check) => check.kind === "status") ?? false,
         dependents: jobs.some((other) => stackedOn(other, job)),
+        sibling: !owned,
       };
     });
   }
@@ -214,7 +268,7 @@ export class PrWatcher {
     const { github } = this.options;
     const [first] = targets as [Target, ...Target[]];
     const { host, owner, name } = first.ref;
-    const cwd = first.job.repoPath;
+    const cwd = first.localRepoPath;
     const response = parseWatchResponse(
       await github.graphql(cwd, host, watchQuery(targets.map(({ ref }) => ref.number)), {
         owner,
@@ -229,7 +283,8 @@ export class PrWatcher {
 
     const observations = new Map<number, PrObservation>();
 
-    for (const { job, ref } of targets) {
+    for (const target of targets) {
+      const { job, ref } = target;
       const pr = response.prs.get(ref.number);
 
       if (!pr) {
@@ -250,7 +305,7 @@ export class PrWatcher {
         pages.push(...appendPage(pr.snapshot, json));
       }
 
-      const observation = this.record(job, pr.title, pr.snapshot);
+      const observation = await this.record(target, pr.title, pr.snapshot);
 
       if (observation) {
         observations.set(job.key, observation);
@@ -261,7 +316,7 @@ export class PrWatcher {
   }
 
   private async repoFailed(repo: string, targets: Target[], error: unknown): Promise<void> {
-    const { job, ref } = targets[0] as Target;
+    const { localRepoPath, ref } = targets[0] as Target;
     const limit = classifyError(String(error));
 
     if (limit?.kind === "sso") {
@@ -283,7 +338,7 @@ export class PrWatcher {
     }
 
     const resetAt = await this.options.github
-      .graphqlResetAt(job.repoPath, ref.host)
+      .graphqlResetAt(localRepoPath, ref.host)
       .catch(() => new Date(Date.now() + 60 * 60 * 1000));
 
     this.waitFor(resetAt, "GitHub rate limited the watcher");
@@ -294,17 +349,23 @@ export class PrWatcher {
     this.options.log(`PR watcher waiting until ${resetAt.toISOString()}: ${why}`);
   }
 
-  private record(job: Job, title: string, snapshot: PrSnapshot): PrObservation | undefined {
-    const { db, config, debug, onChange, onTitle } = this.options;
-    const current = getJob(db, job.key);
+  private async record(
+    { job, localRepoPath, owned }: Target,
+    title: string,
+    snapshot: PrSnapshot,
+  ): Promise<PrObservation | undefined> {
+    const { state, config, debug, onChange, onTitle } = this.options;
+    const current = state.getJob(job.key);
 
     if (!current || current.prUrl !== job.prUrl || job.prUrl === null) {
       return undefined;
     }
 
-    onTitle(current, title);
+    if (!owned) {
+      return this.recordSibling(current, snapshot);
+    }
 
-    const trustedBots = resolveRepoConfig(config.get(), job.repoPath).trusted_bots;
+    const trustedBots = resolveRepoConfig(config.get(), localRepoPath).trusted_bots;
 
     for (const item of [...snapshot.threads, ...snapshot.reviews]) {
       if (!isTrusted(item.author, trustedBots)) {
@@ -323,22 +384,60 @@ export class PrWatcher {
     }
 
     const observation = observe(snapshot, trustedBots);
-    const stored = getObservation(db, job.key);
+    const stored = state.getObservation(job.key);
     const same = stored?.prUrl === job.prUrl ? stored : undefined;
-    const previous: PrObservation | undefined = same && { ...same, state: same.state as PrState };
+    const previous: PrObservation | undefined = same && { ...same };
     const events = diffObservation(previous, observation);
+    const runBefore = state.latestRun(job.key);
+    const hadOpenRun = runBefore !== undefined && runBefore.endedAt === null;
 
-    saveObservation(db, {
-      jobKey: job.key,
+    await state.saveObservation(job.key, {
       prUrl: job.prUrl,
-      polledAt: new Date(),
-      ...observation,
+      polledAt: Date.now(),
+      state: observation.state,
+      headSha: observation.headSha,
+      checks: observation.checks,
+      unresolvedThreads: observation.unresolvedThreads,
+      heldThreads: observation.heldThreads,
+      latestReviewId: observation.latestReviewId,
+      threadComments: observation.threadComments,
+      changesRequestedReviewId: observation.changesRequestedReviewId,
       readyNotifiedSha: same?.readyNotifiedSha ?? null,
       mergeable: same?.mergeable ?? null,
+      prTitle: title,
     });
 
+    await onTitle(current, title);
+
     if (events.length > 0) {
-      onChange(current, events, observation);
+      await onChange(current, events, observation, hadOpenRun);
+    }
+
+    return observation;
+  }
+
+  private async recordSibling(
+    current: StateJob,
+    snapshot: PrSnapshot,
+  ): Promise<PrObservation | undefined> {
+    if (!current.prUrl) {
+      return undefined;
+    }
+
+    const observation = observe(snapshot, []);
+    const shouldReport =
+      (observation.state === "MERGED" && current.state !== "merged") ||
+      (observation.state === "CLOSED" && current.state !== "closed") ||
+      (observation.state === "OPEN" && current.state === "closed");
+
+    if (shouldReport) {
+      await this.options.state.saveObservation(current.key, {
+        prUrl: current.prUrl,
+        polledAt: Date.now(),
+        state: observation.state,
+        headSha: observation.headSha,
+        checks: observation.checks,
+      });
     }
 
     return observation;

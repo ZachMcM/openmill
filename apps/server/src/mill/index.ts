@@ -4,7 +4,6 @@ import {
   jobsToStart,
   prioritize,
   resolveRepoConfig,
-  waitingUpdates,
   type AddBatchRequest,
   type AddBatchResult,
   type AddRequest,
@@ -19,7 +18,6 @@ import {
   type JobList,
   type JobListQuery,
   type JobSelector,
-  type JobState,
   type NeedsInputRequest,
   type NeedsInputResult,
   type Paths,
@@ -27,38 +25,36 @@ import {
   type PruneResult,
   type RequeueResult,
   type SchedulableJob,
+  type StateJob,
+  type StateJobListQuery,
+  type WorkerStatus,
 } from "@openmill/core";
-import {
-  getJob,
-  latestRun,
-  listDependencies,
-  listJobs,
-  setSessionLabel,
-  updateJob,
-  type Db,
-  type Job,
-} from "@openmill/db";
 import type { GitHub } from "../github/client.ts";
 import { PrWatcher } from "../github/watcher.ts";
 import { repoRoot } from "../http/validate.ts";
 import { createNotify, type Notify } from "../notifier/index.ts";
 import { SessionWatcher } from "../runner/session-watcher.ts";
 import { unavailableRunnerReason, type Runners } from "../runner/types.ts";
+import type { JobsStreamOptions, StateClient } from "../state/client.ts";
 import { resolveWorkerName, type ConfigReader } from "../sys/config-store.ts";
-import type { EventBus } from "../sys/events.ts";
-import { resolveRepoId } from "../sys/git.ts";
+import { listJobBranchIds, resolveRepoId } from "../sys/git.ts";
+import {
+  createPendingActionHandler,
+  type PendingActionHandler,
+} from "../worker/pending-actions.ts";
+import { WorkerStateSync } from "../worker/state-sync.ts";
 import {
   awaitsHandOff,
-  cancelJob,
+  cancelJobById,
   detectHandFinished,
-  handoffJob,
+  handoffJobById,
   listJobsView,
-  requeueJob,
-  resolveJob,
-  showJob,
+  pruneJobsAction,
+  requeueJobById,
+  showJobById,
+  toStateListQuery,
 } from "./actions.ts";
 import { addBatch, addJob } from "./add.ts";
-import { suggestJobId } from "./job-id.ts";
 import { adoptJob } from "./adopt.ts";
 import type { MillDeps } from "./context.ts";
 import type { RefreshPr } from "./finish-run.ts";
@@ -68,31 +64,32 @@ import { createLaunchTracker } from "./launches.ts";
 import { fail } from "./lifecycle.ts";
 import { applyMergeable, applyPrEvents } from "./pr-events.ts";
 import { savePrTitle } from "./pr-title.ts";
-import { pruneJobs } from "./prune.ts";
-import { backfillLegacyJobs, recoverLaunch } from "./recover.ts";
-import { crossGroupBlocks, graphFor, launch } from "./session.ts";
+import { recoverLaunch } from "./recover.ts";
+import { graphFor, launch } from "./session.ts";
 import { applyGoneSession, applySession } from "./session-state.ts";
 import { recheckAt } from "./turns.ts";
 
 const HAND_OFF_CHECK_MS = 60_000;
 
 export interface MillOptions {
-  db: Db;
+  state?: WorkerStateSync;
+  stateClient?: StateClient;
   paths: Paths;
   config: ConfigReader;
   workerId: string;
   runners: Runners;
   github: GitHub;
-  events: EventBus;
   notifier?: Notify;
   log?: (message: string) => void;
   debug?: (message: string) => void;
 }
 
 export class Mill {
+  readonly state: WorkerStateSync;
   private readonly ctx: MillDeps;
   private readonly config: ConfigReader;
   private readonly followups: FollowupRunner;
+  private readonly pendingActions: PendingActionHandler;
   private readonly watcher: PrWatcher;
   private readonly sessions: SessionWatcher;
   private readonly handOffCheckedAt = new Map<number, number>();
@@ -102,31 +99,50 @@ export class Mill {
   private closed = false;
 
   constructor({
+    state,
+    stateClient,
     config,
     workerId,
     log = () => {},
     debug = () => {},
-    events,
     ...options
   }: MillOptions) {
     this.config = config;
+    this.state =
+      state ??
+      new WorkerStateSync({
+        workerId,
+        workerName: () => resolveWorkerName(config.get()),
+        log,
+      });
+
+    if (stateClient) {
+      this.state.attach(stateClient);
+    }
+
+    this.state.setHandlers({
+      onConnect: () => this.reconcile(),
+      onUpdate: () => this.handleStateUpdate(),
+    });
+
     this.ctx = {
       ...options,
+      state: this.state,
       workerId,
       log,
       notifier:
         options.notifier ??
         createNotify({ config, log, notifierApp: options.paths.notifierApp, iconPath }),
       launches: createLaunchTracker(),
-      onChange: () => events.emit(),
       onSchedule: () => this.schedule(),
     };
 
     const refreshPr: RefreshPr = (job) => this.watcher.refresh(job);
 
     this.followups = createFollowupRunner(this.ctx, config);
+    this.pendingActions = createPendingActionHandler(this.ctx, this.followups);
     this.sessions = new SessionWatcher({
-      db: options.db,
+      jobs: () => this.state.ownedJobs(),
       runners: options.runners,
       onSession: async (job, session) => {
         if (session === "gone") {
@@ -138,20 +154,20 @@ export class Mill {
         // Waking the session watcher from its own check would make it check forever.
         this.advanceJobs();
       },
-      recheckAt: (job, session, now) => recheckAt(latestRun(this.ctx.db, job.key), session, now),
+      recheckAt: (job, session, now) => recheckAt(this.state.latestRun(job.key), session, now),
       log,
     });
     this.watcher = new PrWatcher({
-      db: options.db,
+      state: this.state,
       github: options.github,
       config,
-      onChange: (job, prEvents, observation) => {
-        applyPrEvents(this.ctx, job.key, prEvents, observation);
+      onChange: async (job, prEvents, observation, hadOpenRun) => {
+        await applyPrEvents(this.ctx, job, prEvents, observation, hadOpenRun);
         this.schedule();
       },
       onTitle: (job, title) => savePrTitle(this.ctx, job, title),
-      onMergeable: (job, mergeable) => {
-        applyMergeable(this.ctx, job.key, mergeable);
+      onMergeable: async (job, mergeable) => {
+        await applyMergeable(this.ctx, job.key, mergeable);
         this.schedule();
       },
       log,
@@ -159,8 +175,24 @@ export class Mill {
     });
   }
 
+  connect(client: StateClient): Promise<void> {
+    return this.state.connect(client);
+  }
+
   async suggestId({ repo, target }: Pick<AddRequest, "repo" | "target">): Promise<string> {
-    return suggestJobId(this.ctx.db, await repoRoot(repo), target);
+    const repoPath = await repoRoot(repo);
+    const [repoId, existingBranchIds] = await Promise.all([
+      resolveRepoId(repoPath),
+      listJobBranchIds(repoPath),
+    ]);
+    const { id } = await this.state.client().jobs.suggestId({
+      repoId,
+      repoPath,
+      target,
+      existingBranchIds,
+    });
+
+    return id;
   }
 
   private currentConfig(): Promise<Config> {
@@ -186,55 +218,56 @@ export class Mill {
   list(query: JobListQuery): Promise<JobList> {
     this.checkHandOffs();
 
-    return listJobsView(this.ctx.db, query);
+    return listJobsView(this.ctx, query);
   }
 
-  view(query: JobListQuery): Promise<JobList> {
-    return listJobsView(this.ctx.db, query);
+  show(id: string, selector?: JobSelector): Promise<JobDetail> {
+    return showJobById(this.ctx, id, selector);
   }
 
-  resolve(id: string, selector?: JobSelector): Promise<Job> {
-    return resolveJob(this.ctx.db, id, selector);
+  cancel(id: string, selector?: JobSelector): Promise<CancelResult> {
+    return cancelJobById(this.ctx, this.pendingActions, id, selector);
   }
 
-  show(job: Job): JobDetail {
-    return showJob(this.ctx.db, job);
+  async requeue(id: string, selector?: JobSelector): Promise<RequeueResult> {
+    return requeueJobById(this.ctx, id, selector, await this.currentConfig());
   }
 
-  cancel(job: Job): Promise<CancelResult> {
-    return cancelJob(this.ctx, job);
+  handoff(id: string, request: HandoffRequest, selector?: JobSelector): Promise<HandoffResult> {
+    return handoffJobById(this.ctx, id, request, selector);
   }
 
-  async requeue(job: Job): Promise<RequeueResult> {
-    return requeueJob(this.ctx, job, await this.currentConfig());
+  prune(request: PruneRequest): Promise<PruneResult> {
+    return pruneJobsAction(this.ctx, this.pendingActions, request);
   }
 
-  handoff(job: Job, request: HandoffRequest): Promise<HandoffResult> {
-    return handoffJob(this.ctx, job, request);
+  resolveListQuery(query: JobListQuery): Promise<StateJobListQuery> {
+    return toStateListQuery(query);
   }
 
-  async prune({ states, before, repo, dryRun }: PruneRequest): Promise<PruneResult> {
-    const root = repo === undefined ? undefined : await repoRoot(repo);
-    const filter = {
-      states,
-      before: before === undefined ? undefined : new Date(before),
-      repo: root === undefined ? undefined : await resolveRepoId(root),
-      repoPath: root,
-    };
-    const result = await pruneJobs(this.ctx, this.followups, filter, dryRun);
-
-    this.schedule();
-
-    return result;
+  streamEvents(query: StateJobListQuery, options: JobsStreamOptions): Promise<void> {
+    return this.state.client().events.stream(query, options);
   }
 
-  status(): { pid: number; running: number; queued: number } {
-    const jobs = listJobs(this.ctx.db);
+  async status(version: string): Promise<WorkerStatus> {
+    const config = this.config.get();
+    const owned = this.state.ownedJobs();
+    const serverStatus = await this.state
+      .client()
+      .status()
+      .catch(() => undefined);
 
     return {
+      version,
       pid: process.pid,
-      running: countRunning(jobs),
-      queued: jobs.filter((job) => job.state === "queued").length,
+      workerId: this.ctx.workerId,
+      workerName: resolveWorkerName(config),
+      activeServer: config.activeServer,
+      serverConnected: this.state.isConnected(),
+      running: serverStatus?.running ?? countRunning(owned),
+      queued: serverStatus?.queued ?? owned.filter((job) => job.state === "queued").length,
+      serverVersion: serverStatus?.version ?? null,
+      workers: serverStatus?.workers ?? [],
     };
   }
 
@@ -243,74 +276,82 @@ export class Mill {
     this.sessions.wake();
   }
 
+  private handleStateUpdate(): void {
+    if (this.closed) {
+      return;
+    }
+
+    this.pendingActions.processPending();
+    this.schedule();
+  }
+
   private advanceJobs(): void {
     if (this.closed) {
       return;
     }
 
-    const { db } = this.ctx;
     const config = this.config.get();
-    const jobs = listJobs(db);
-    const allByKey = new Map(jobs.map((job) => [job.key, job]));
-    const repos = Map.groupBy(jobs, (job) => job.repoId);
-    const edges = listDependencies(db);
-    const runningByPath = new Map<string, number>();
+    const allJobs = this.state.jobs();
+    const ownedJobs = this.state.ownedJobs();
 
-    for (const job of jobs) {
-      if (job.state === "running") {
-        runningByPath.set(job.repoPath, (runningByPath.get(job.repoPath) ?? 0) + 1);
-      }
-    }
+    const allByRepo = Map.groupBy(allJobs, (job) => job.repoId);
+    const ownedByRepo = Map.groupBy(ownedJobs, (job) => job.repoId);
+    const edges = this.state.dependencies();
+    const isBusy = (job: StateJob) =>
+      job.state === "running" || this.ctx.launches.isLaunching(job.key);
+    const eligible: StateJob[] = [];
 
-    const eligible: Job[] = [];
-
-    for (const [, repoJobs] of repos) {
-      const graph = graphFor(repoJobs, edges);
-      const byId = new Map(repoJobs.map((job) => [job.id, job]));
-      const repoByKey = new Map(repoJobs.map((job) => [job.key, job]));
+    for (const [repoId, repoOwned] of ownedByRepo) {
+      const repoAll = allByRepo.get(repoId) ?? repoOwned;
+      const graph = graphFor(repoAll, edges);
+      const byId = new Map(repoAll.map((job) => [job.id, job]));
       const states = new Map<string, SchedulableJob>(
-        repoJobs.map((job) => [
+        repoAll.map((job) => [
           job.id,
           {
             id: job.id,
-            state: job.state as JobState,
+            state: job.state,
             blockedReason: job.blockedReason,
             prUrl: job.prUrl,
           },
         ]),
       );
-      const externalBlocks = crossGroupBlocks(repoByKey, allByKey, edges);
+      const eligibleOwned = jobsToStart(graph, states, Number.POSITIVE_INFINITY)
+        .map((id) => byId.get(id))
+        .filter(
+          (job): job is StateJob =>
+            job !== undefined &&
+            job.workerId === this.ctx.workerId &&
+            job.pendingAction === null &&
+            !this.ctx.launches.isLaunching(job.key),
+        );
 
-      for (const [id, update] of waitingUpdates(graph, states, externalBlocks)) {
-        updateJob(db, (byId.get(id) as Job).key, update);
-        states.set(id, { ...(states.get(id) as SchedulableJob), ...update });
-      }
-
-      for (const id of jobsToStart(graph, states, repoJobs.length)) {
-        eligible.push(byId.get(id) as Job);
-      }
+      eligible.push(...eligibleOwned);
     }
 
-    const candidates: Job[] = [];
+    const candidates: StateJob[] = [];
+    const busy = ownedJobs.filter(isBusy);
+    const busyByPath = Map.groupBy(busy, (job) => job.repoPath);
 
-    for (const [repoPath, pathJobs] of Map.groupBy(eligible, (job) => job.repoPath)) {
-      const pathSlots =
-        resolveRepoConfig(config, repoPath).concurrency - (runningByPath.get(repoPath) ?? 0);
+    for (const [path, jobs] of Map.groupBy(eligible, (job) => job.repoPath)) {
+      const slots =
+        resolveRepoConfig(config, path).concurrency - (busyByPath.get(path)?.length ?? 0);
 
-      candidates.push(...prioritize(pathJobs, pathSlots));
+      candidates.push(...prioritize(jobs, slots));
     }
 
-    for (const job of prioritize(candidates, config.concurrency - countRunning(jobs))) {
+    const globalSlots = config.concurrency - busy.length;
+
+    for (const job of prioritize(candidates, globalSlots)) {
       launch(this.ctx, job.key, config, () => this.sessions.wake());
     }
 
     this.followups.run();
     this.watcher.wake();
-    this.scheduleHandOffCheck(jobs);
-    this.ctx.onChange();
+    this.scheduleHandOffCheck(ownedJobs);
   }
 
-  private scheduleHandOffCheck(jobs: Job[]): void {
+  private scheduleHandOffCheck(jobs: StateJob[]): void {
     const waiting = jobs.some(awaitsHandOff);
 
     if (!waiting) {
@@ -327,7 +368,7 @@ export class Mill {
     this.handOffTimer = setTimeout(() => {
       this.handOffTimer = undefined;
       this.checkHandOffs();
-      this.scheduleHandOffCheck(listJobs(this.ctx.db));
+      this.scheduleHandOffCheck(this.state.ownedJobs());
     }, HAND_OFF_CHECK_MS);
   }
 
@@ -338,7 +379,7 @@ export class Mill {
     }
 
     const now = Date.now();
-    const candidates = listJobs(this.ctx.db).filter(awaitsHandOff);
+    const candidates = this.state.ownedJobs().filter(awaitsHandOff);
     const keys = new Set(candidates.map((job) => job.key));
     const due = candidates.filter(
       (job) => now - (this.handOffCheckedAt.get(job.key) ?? -Infinity) >= HAND_OFF_CHECK_MS,
@@ -370,24 +411,23 @@ export class Mill {
       });
   }
 
-  async prepare(): Promise<void> {
-    await backfillLegacyJobs(this.ctx.db, this.ctx.workerId, resolveWorkerName(this.config.get()));
-  }
-
-  start(): void {
-    const { db } = this.ctx;
-
-    for (const job of listJobs(db)) {
-      if (job.state === "running") {
+  async reconcile(): Promise<void> {
+    for (const job of this.state.ownedJobs()) {
+      if (job.state === "running" && !this.ctx.launches.isLaunching(job.key)) {
         if (this.ctx.runners[job.runner] === undefined) {
-          fail(this.ctx, job.key, latestRun(db, job.key), unavailableRunnerReason(job.runner));
+          await fail(
+            this.ctx,
+            job.key,
+            this.state.latestRun(job.key),
+            unavailableRunnerReason(job.runner),
+          );
         } else if (job.threadId === null) {
           recoverLaunch(this.ctx, job, () => this.sessions.wake());
         }
       }
 
       if (
-        !FINISHED_STATES.includes(job.state as JobState) &&
+        !FINISHED_STATES.includes(job.state) &&
         job.threadId !== null &&
         job.sessionLabel === null
       ) {
@@ -395,17 +435,17 @@ export class Mill {
       }
     }
 
+    this.pendingActions.processPending();
     this.schedule();
     this.watcher.poll();
     void this.sessions.poll();
   }
 
-  async reconcile(): Promise<void> {
-    await this.prepare();
-    this.start();
-  }
-
-  private backfillSessionLabel(key: number, runnerName: Job["runner"], threadId: string): void {
+  private backfillSessionLabel(
+    key: number,
+    runnerName: StateJob["runner"],
+    threadId: string,
+  ): void {
     const runner = this.ctx.runners[runnerName];
 
     if (!runner?.describeSession) {
@@ -414,19 +454,15 @@ export class Mill {
 
     const task = runner
       .describeSession(threadId)
-      .then((label) => {
+      .then(async (label) => {
         if (!label) {
           return;
         }
 
-        const current = getJob(this.ctx.db, key);
+        const current = this.state.getJob(key);
 
         if (current?.threadId === threadId && current.sessionLabel === null) {
-          setSessionLabel(this.ctx.db, key, label);
-
-          if (!this.closed) {
-            this.ctx.onChange();
-          }
+          await this.state.patchJob(key, { sessionLabel: label });
         }
       })
       .catch((error: unknown) =>
@@ -443,16 +479,18 @@ export class Mill {
     this.closed = true;
     clearTimeout(this.handOffTimer);
     await Promise.all([
+      this.state.close(),
       this.watcher.close(),
       this.sessions.close(),
       this.handOffCheck,
       this.ctx.launches.drain(),
+      this.pendingActions.drain(),
       this.followups.close(),
       Promise.allSettled(this.backfills),
     ]);
   }
 }
 
-function countRunning(jobs: Job[]): number {
+function countRunning(jobs: readonly StateJob[]): number {
   return jobs.filter((job) => job.state === "running").length;
 }

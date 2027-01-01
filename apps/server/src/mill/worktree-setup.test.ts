@@ -18,7 +18,7 @@ import { setUpWorktree } from "../runner/rex/worktree.ts";
 import { gitDirs, openNewBranch } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
 import { launch } from "./session.ts";
-import { makeMillDeps } from "./test-helpers.ts";
+import { TEST_WORKER_ID, makeMillDeps } from "./test-helpers.ts";
 
 const BRANCH = "openmill/job-1";
 
@@ -83,6 +83,7 @@ beforeEach(() => {
     branchName: BRANCH,
     worktreePath: worktree,
     runner: "rex",
+    workerId: TEST_WORKER_ID,
     agent: "claude",
     state: "queued",
   });
@@ -102,6 +103,7 @@ async function run(command: string): Promise<Job | undefined> {
   };
 
   updateJob(db, job.key, { state: "queued" });
+  await ctx.state.refresh();
   launch(ctx, job.key, config);
   await ctx.launches.drain();
 

@@ -1,5 +1,5 @@
 import { resolvePaths } from "@openmill/core";
-import { runServerForeground } from "@openmill/server";
+import { runStateServerForeground } from "@openmill/server";
 import type { Client } from "@openmill/server/client";
 import { Command } from "commander";
 import pc from "picocolors";
@@ -34,7 +34,7 @@ export function serverCommand(): Command {
     console.log(
       `${pc.green("running")} ${status.version} (pid ${status.pid}), ${status.running} running jobs, ${status.queued} queued`,
     );
-    console.log(pc.dim(`socket ${resolvePaths().socket}`));
+    console.log(pc.dim(`socket ${resolvePaths().workerSocket}`));
   });
 
   server.command("stop").action(async () => {
@@ -50,9 +50,9 @@ export function serverCommand(): Command {
 
   server
     .command("run", { hidden: true })
-    .description("run the server in the foreground")
+    .description("run the state server in the foreground")
     .action(async () => {
-      await runServerForeground({
+      await runStateServerForeground({
         version: pkg.version,
         log: (message) => console.error(message),
       });

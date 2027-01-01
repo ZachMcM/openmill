@@ -27,8 +27,8 @@ import type { NotificationPayload } from "../notifier/types.ts";
 import type { Runner, SessionLookup, SessionState, StartSessionInput } from "../runner/types.ts";
 import { validateRexSettings } from "../runner/rex/agents.ts";
 import { SessionWatcher } from "../runner/session-watcher.ts";
-import { createEventBus } from "../sys/events.ts";
-import { cancelJob, handoffJob, requeueJob, showJob } from "./actions.ts";
+import { createPendingActionHandler } from "../worker/pending-actions.ts";
+import { cancelJobById, handoffJobById, requeueJobById, showJobById } from "./actions.ts";
 import { addBatch, addJob } from "./add.ts";
 import type { MillDeps } from "./context.ts";
 import { Mill } from "./index.ts";
@@ -36,7 +36,7 @@ import { SESSION_OPEN_REASON, removeWorktreeIfSafe } from "./lifecycle.ts";
 import { applyPrEvents } from "./pr-events.ts";
 import { savePrTitle } from "./pr-title.ts";
 import { launch } from "./session.ts";
-import { makeMillDeps, makeRunner } from "./test-helpers.ts";
+import { TEST_WORKER_ID, makeMillDeps, makeRunner } from "./test-helpers.ts";
 import { applyGoneSession, applySession } from "./session-state.ts";
 
 const PR_URL = "https://github.com/org/repo/pull/42";
@@ -94,6 +94,7 @@ function addStarted(job: Partial<NewJob> = {}, run: Partial<NewRun> = {}): Job {
     branchName: BRANCH,
     worktreePath: worktree,
     runner: "rex",
+    workerId: TEST_WORKER_ID,
     state: "running",
     threadId: "block-1",
     ...job,
@@ -226,7 +227,7 @@ describe("timed statuses", () => {
     const fetched = Promise.withResolvers<void>();
     const ctx = makeMillDeps({ db, onSchedule: fetched.resolve });
     const watcher = new SessionWatcher({
-      db,
+      jobs: () => ctx.state.ownedJobs(),
       runners: { rex: makeRunner({ show: async () => session }) },
       onSession: async ({ key }, seen) => applySession(ctx, key, seen as SessionState),
       recheckAt: () => undefined,
@@ -241,7 +242,7 @@ describe("timed statuses", () => {
     await watcher.poll();
     expect(getJob(db, job.key)?.state).toBe("awaiting_push");
 
-    applyPrEvents(ctx, job.key, ["head_moved"], {
+    await applyPrEvents(ctx, job.key, ["head_moved"], {
       state: "OPEN",
       headSha: git(worktree, "rev-parse", "HEAD"),
       checks: { state: null, checks: [] },
@@ -275,13 +276,14 @@ describe("timed statuses", () => {
   it("looks again at an unchanged idle session once 15 seconds have passed", async () => {
     addStarted({ state: "failed" });
 
+    const ctx = makeDeps({});
     const updatedAt = Date.now();
     const seen: SessionLookup[] = [];
     const runner = makeRunner({
       show: async () => makeSession({ status: "idle", statusUpdatedAt: new Date(updatedAt) }),
     });
     const watcher = new SessionWatcher({
-      db,
+      jobs: () => ctx.state.ownedJobs(),
       runners: { rex: runner },
       onSession: async (_job, session) => {
         seen.push(session);
@@ -390,7 +392,11 @@ async function showWorking(): Promise<SessionState> {
 }
 
 function cancel(id: string, runner: Runner) {
-  return cancelJob(makeDeps({ rex: runner }), addStarted({ id }));
+  const job = addStarted({ id });
+  const ctx = makeDeps({ rex: runner });
+  const pendingActions = createPendingActionHandler(ctx, { forget: () => {} });
+
+  return cancelJobById(ctx, pendingActions, job.id, job.repoId);
 }
 
 describe("cancel", () => {
@@ -501,29 +507,29 @@ describe("add --force", () => {
   });
 });
 
+function makeSwitching(overrides: Partial<Runner> = {}) {
+  const closed: string[] = [];
+  const started: StartSessionInput[] = [];
+  const ctx = makeDeps({
+    rex: makeRunner({
+      validateSettings: validateRexSettings,
+      close: async (threadId) => void closed.push(threadId),
+      findTranscript: async ({ agentSessionId }) => `/transcripts/${agentSessionId}.jsonl`,
+      start: async (input) => {
+        started.push(input);
+
+        return { threadId: "block-2" };
+      },
+      ...overrides,
+    }),
+  });
+
+  return { ctx, closed, started };
+}
+
 describe("handoff", () => {
   const claude = { agent: "claude", model: "opus", effort: "high" };
   const trigger = { reviewId: null, threads: [], checks: ["lint"], headSha: "abc" };
-
-  function makeSwitching(overrides: Partial<Runner> = {}) {
-    const closed: string[] = [];
-    const started: StartSessionInput[] = [];
-    const ctx = makeDeps({
-      rex: makeRunner({
-        validateSettings: validateRexSettings,
-        close: async (threadId) => void closed.push(threadId),
-        findTranscript: async ({ agentSessionId }) => `/transcripts/${agentSessionId}.jsonl`,
-        start: async (input) => {
-          started.push(input);
-
-          return { threadId: "block-2" };
-        },
-        ...overrides,
-      }),
-    });
-
-    return { ctx, closed, started };
-  }
 
   it("starts another agent on a failed follow-up, and remembers the takeover if its launch fails", async () => {
     const job = addStarted(
@@ -550,7 +556,7 @@ describe("handoff", () => {
       },
     });
 
-    await handoffJob(failing.ctx, job, { agent: "codex", effort: "low" });
+    await handoffJobById(failing.ctx, job.id, { agent: "codex", effort: "low" }, job.repoId);
     expect(failing.closed).toEqual(["block-1"]);
     expect(getJob(db, job.key)).toMatchObject({
       state: "queued",
@@ -563,7 +569,11 @@ describe("handoff", () => {
       baseBranch: "origin/main",
       worktreePath: worktree,
     });
-    expect(showJob(db, job)).toMatchObject({ agent: "codex", model: null, effort: "low" });
+    expect(await showJobById(failing.ctx, job.id, job.repoId)).toMatchObject({
+      agent: "codex",
+      model: null,
+      effort: "low",
+    });
 
     launch(failing.ctx, job.key, CONFIG);
     await failing.ctx.launches.drain();
@@ -574,7 +584,7 @@ describe("handoff", () => {
 
     const { ctx, started } = makeSwitching();
 
-    await requeueJob(ctx, getJob(db, job.key)!, CONFIG);
+    await requeueJobById(ctx, job.id, job.repoId, CONFIG);
     launch(ctx, job.key, CONFIG);
     await ctx.launches.drain();
 
@@ -599,13 +609,13 @@ describe("handoff", () => {
     // Sending would resume whatever conversation the agent had here before the switch.
     const { ctx, closed, started } = makeSwitching();
 
-    await handoffJob(ctx, job, { agent: "codex" });
+    await handoffJobById(ctx, job.id, { agent: "codex" }, job.repoId);
     launch(ctx, job.key, CONFIG);
     await ctx.launches.drain();
     await applyGoneSession(ctx, job.key, "block-2");
     expect(getJob(db, job.key)).toMatchObject({ state: "failed", threadId: "block-2" });
 
-    await requeueJob(ctx, getJob(db, job.key)!, CONFIG);
+    await requeueJobById(ctx, job.id, job.repoId, CONFIG);
     launch(ctx, job.key, CONFIG);
     await ctx.launches.drain();
     expect(closed).toEqual(["block-1", "block-2"]);
@@ -631,7 +641,7 @@ describe("handoff", () => {
     });
     const { ctx } = makeSwitching();
 
-    expect(await handoffJob(ctx, job, { agent: "codex" })).toEqual({
+    expect(await handoffJobById(ctx, job.id, { agent: "codex" }, job.repoId)).toEqual({
       state: "queued",
       transcriptMissing: false,
     });
@@ -666,7 +676,7 @@ describe("handoff", () => {
     await applySession(ctx, job.key, makeSession({ status: "error", error: "usage limit" }));
     expect(getJob(db, job.key)?.state).toBe("failed");
 
-    await handoffJob(ctx, job, { agent: "codex" });
+    await handoffJobById(ctx, job.id, { agent: "codex" }, job.repoId);
     launch(ctx, job.key, CONFIG);
     await ctx.launches.drain();
     expect(started[0]?.message).toMatch(/reason: usage limit[^]*what was in progress/);
@@ -684,7 +694,9 @@ describe("handoff", () => {
     );
     const { ctx, closed } = makeSwitching({ findTranscript: async () => undefined });
 
-    await expect(handoffJob(ctx, job, { agent: "codex" })).rejects.toThrow(/transcript/);
+    await expect(handoffJobById(ctx, job.id, { agent: "codex" }, job.repoId)).rejects.toThrow(
+      /transcript/,
+    );
     expect(closed).toEqual([]);
   });
 
@@ -695,7 +707,7 @@ describe("handoff", () => {
       { endedAt: new Date() },
     );
 
-    await handoffJob(makeSwitching().ctx, job, { agent: "pi" });
+    await handoffJobById(makeSwitching().ctx, job.id, { agent: "pi" }, job.repoId);
     expect(getJob(db, job.key)).toMatchObject({ agent: "pi", agentSessionId: null, takeover });
   });
 
@@ -705,7 +717,7 @@ describe("handoff", () => {
     // Reopening would bring back a session that never got the prompt.
     const { ctx } = makeSwitching({ show: async () => "gone" });
 
-    expect(await requeueJob(ctx, job, CONFIG)).toEqual({ state: "queued" });
+    expect(await requeueJobById(ctx, job.id, job.repoId, CONFIG)).toEqual({ state: "queued" });
     expect(getJob(db, job.key)).toMatchObject({ ...claude, takeover });
   });
 
@@ -716,7 +728,7 @@ describe("handoff", () => {
     );
     const { ctx, closed } = makeSwitching();
 
-    await handoffJob(ctx, job, { agent: "claude", model: "sonnet" });
+    await handoffJobById(ctx, job.id, { agent: "claude", model: "sonnet" }, job.repoId);
     expect(closed).toEqual(["block-1"]);
     expect(getJob(db, job.key)).toMatchObject({
       ...claude,
@@ -745,13 +757,21 @@ describe("handoff", () => {
     const done = addStarted({ ...claude, id: "job-3", state: "done", prUrl: PR_URL });
     const old = addStarted({ id: "job-4", state: "failed", runner: "t3" }, { endedAt: new Date() });
 
-    await expect(handoffJob(ctx, failed, { agent: "claude" })).rejects.toThrow(/already uses/);
-    await expect(handoffJob(unready.ctx, failed, { agent: "codex" })).rejects.toThrow(/too old/);
-    await expect(handoffJob(untraced.ctx, finished, { agent: "codex" })).rejects.toThrow(
-      /transcript .* can't be found/,
+    await expect(
+      handoffJobById(ctx, failed.id, { agent: "claude" }, failed.repoId),
+    ).rejects.toThrow(/already uses/);
+    await expect(
+      handoffJobById(unready.ctx, failed.id, { agent: "codex" }, failed.repoId),
+    ).rejects.toThrow(/too old/);
+    await expect(
+      handoffJobById(untraced.ctx, finished.id, { agent: "codex" }, finished.repoId),
+    ).rejects.toThrow(/transcript .* can't be found/);
+    await expect(handoffJobById(ctx, done.id, { agent: "codex" }, done.repoId)).rejects.toThrow(
+      /job-3 is done/,
     );
-    await expect(handoffJob(ctx, done, { agent: "codex" })).rejects.toThrow(/job-3 is done/);
-    await expect(handoffJob(ctx, old, { agent: "codex" })).rejects.toThrow(/T3 Code/);
+    await expect(handoffJobById(ctx, old.id, { agent: "codex" }, old.repoId)).rejects.toThrow(
+      /T3 Code/,
+    );
 
     expect([...closed, ...unready.closed, ...untraced.closed]).toEqual([]);
 
@@ -773,9 +793,9 @@ describe("handoff", () => {
       },
     });
 
-    await expect(handoffJob(switching.ctx, resumed, { agent: "codex" })).rejects.toThrow(
-      /changed while it was being handed off/,
-    );
+    await expect(
+      handoffJobById(switching.ctx, resumed.id, { agent: "codex" }, resumed.repoId),
+    ).rejects.toThrow(/changed while it was being handed off/);
     expect(switching.closed).toEqual([]);
     expect(getJob(db, resumed.key)?.state).toBe("running");
 
@@ -794,9 +814,9 @@ describe("handoff", () => {
       }),
     });
 
-    await expect(handoffJob(busyRunner.ctx, busyJob, { agent: "codex" })).rejects.toThrow(
-      /running again/,
-    );
+    await expect(
+      handoffJobById(busyRunner.ctx, busyJob.id, { agent: "codex" }, busyJob.repoId),
+    ).rejects.toThrow(/running again/);
     expect(busyRunner.closed).toEqual([]);
     expect(getJob(db, busyJob.key)?.state).toBe("needs_input");
   });
@@ -835,7 +855,7 @@ describe("session labels", () => {
     });
     expect(latestRun(db, job.key)?.threadId).toBe("block-2");
 
-    savePrTitle(ctx, updated, "Add profiles");
+    await savePrTitle(ctx, ctx.state.getJob(job.key)!, "Add profiles");
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(getJob(db, job.key)).toMatchObject({
       prTitle: "Add profiles",
@@ -888,12 +908,12 @@ describe("session labels", () => {
       }),
     });
 
-    savePrTitle(ctx, job, "First title");
+    await savePrTitle(ctx, ctx.state.getJob(job.key)!, "First title");
     await firstEntered.promise;
 
-    const afterFirst = getJob(db, job.key)!;
+    const afterFirst = ctx.state.getJob(job.key)!;
 
-    savePrTitle(ctx, afterFirst, "Second title");
+    await savePrTitle(ctx, afterFirst, "Second title");
     second.resolve("openmill / #42 Second title");
     await new Promise((resolve) => setTimeout(resolve, 10));
     first.resolve("openmill / #42 First title");
@@ -923,7 +943,7 @@ describe("session labels", () => {
       }),
     });
 
-    await expect(requeueJob(liveCtx, job, CONFIG)).rejects.toMatchObject({
+    await expect(requeueJobById(liveCtx, job.id, job.repoId, CONFIG)).rejects.toMatchObject({
       status: 409,
       message: expect.stringContaining("openmill / repo/job-1"),
     });
@@ -939,7 +959,7 @@ describe("session labels", () => {
       }),
     });
 
-    expect(await requeueJob(goneCtx, job, CONFIG)).toEqual({
+    expect(await requeueJobById(goneCtx, job.id, job.repoId, CONFIG)).toEqual({
       state: "needs_input",
       reopened: true,
       sessionLabel: "openmill / repo/job-1",
@@ -1000,7 +1020,7 @@ describe("session labels", () => {
       }),
     });
 
-    expect(await requeueJob(ctx, withQuestion, CONFIG)).toEqual({
+    expect(await requeueJobById(ctx, withQuestion.id, withQuestion.repoId, CONFIG)).toEqual({
       state: "needs_input",
       reopened: true,
       sessionLabel: "openmill / #42 Add OAuth",
@@ -1013,7 +1033,9 @@ describe("session labels", () => {
     });
 
     // Once the reopened session is live, requeue clears the question and moves to done.
-    expect(await requeueJob(ctx, getJob(db, withQuestion.key)!, CONFIG)).toEqual({ state: "done" });
+    expect(await requeueJobById(ctx, withQuestion.id, withQuestion.repoId, CONFIG)).toEqual({
+      state: "done",
+    });
     expect(getJob(db, withQuestion.key)).toMatchObject({
       state: "done",
       pendingInputReason: null,
@@ -1021,7 +1043,9 @@ describe("session labels", () => {
     });
 
     // A PR job with no pending question moves straight to done without reopening.
-    expect(await requeueJob(ctx, withoutQuestion, CONFIG)).toEqual({ state: "done" });
+    expect(await requeueJobById(ctx, withoutQuestion.id, withoutQuestion.repoId, CONFIG)).toEqual({
+      state: "done",
+    });
     expect(reopened).toBe(1);
   });
 
@@ -1052,7 +1076,6 @@ describe("session labels", () => {
         }),
       }),
       config: { get: () => CONFIG },
-      events: createEventBus(),
     });
 
     await mill.reconcile();
@@ -1084,27 +1107,28 @@ describe("worktree cleanup", () => {
       }),
     });
 
-    await expect(removeWorktreeIfSafe(ctx, job)).rejects.toThrow("no server");
+    const stateJob = ctx.state.getJob(job.key)!;
+
+    await expect(removeWorktreeIfSafe(ctx, stateJob)).rejects.toThrow("no server");
     expect(existsSync(worktree)).toBe(true);
 
     fail = false;
-    expect(await removeWorktreeIfSafe(ctx, job)).toBeUndefined();
+    expect(await removeWorktreeIfSafe(ctx, stateJob)).toBeUndefined();
     expect(existsSync(worktree)).toBe(false);
   });
 });
 
+async function reconcileRunner(runner: Runner): Promise<void> {
+  const mill = new Mill({
+    ...makeDeps({ rex: runner }),
+    config: { get: () => CONFIG },
+  });
+
+  await mill.reconcile();
+  await mill.close();
+}
+
 describe("launches cut short by a crash", () => {
-  async function reconcile(runner: Runner): Promise<void> {
-    const mill = new Mill({
-      ...makeDeps({ rex: runner }),
-      config: { get: () => CONFIG },
-      events: createEventBus(),
-    });
-
-    await mill.reconcile();
-    await mill.close();
-  }
-
   it("attaches the session the runner had already created", async () => {
     addStarted({ id: "other", threadId: "block-other" });
 
@@ -1115,7 +1139,7 @@ describe("launches cut short by a crash", () => {
     const run = insertRun(db, { jobKey: job.key, deliveredAt: new Date() });
     const owned: string[] = [];
 
-    await reconcile(
+    await reconcileRunner(
       makeRunner({
         show: async () => makeSession({ status: "running" }),
         findSession: async ({ ownedThreadIds }) => {
@@ -1143,13 +1167,13 @@ describe("launches cut short by a crash", () => {
   it("fails the job when there is no session, or the lookup fails", async () => {
     const missing = addStarted({ threadId: null });
 
-    await reconcile(makeRunner({ findSession: async () => undefined }));
+    await reconcileRunner(makeRunner({ findSession: async () => undefined }));
     expect(getJob(db, missing.key)?.state).toBe("failed");
     expect(latestRun(db, missing.key)?.result?.reason).toMatch(/stopped before/);
 
     const unknown = addStarted({ id: "job-2", threadId: null });
 
-    await reconcile(
+    await reconcileRunner(
       makeRunner({
         findSession: async () => {
           throw new Error("no server");
@@ -1164,7 +1188,7 @@ describe("launches cut short by a crash", () => {
     const job = addStarted({ threadId: null }, { deliveredAt: null });
     let searched = false;
 
-    await reconcile(
+    await reconcileRunner(
       makeRunner({
         findSession: async () => {
           searched = true;
@@ -1186,7 +1210,6 @@ it("sends reconcile failures to the injected notifier, not the desktop", async (
   const mill = new Mill({
     ...makeDeps({}),
     config: { get: () => CONFIG },
-    events: createEventBus(),
     notifier: (payload) => sent.push(payload),
   });
 

@@ -2,32 +2,22 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_CONFIG } from "@openmill/core";
-import {
-  getJob,
-  insertJob,
-  insertRun,
-  openDb,
-  updateJob,
-  type Db,
-  type Job,
-  type RestackRecord,
-  type Run,
-} from "@openmill/db";
+import { DEFAULT_CONFIG, type StateJob, type StateRestack, type StateRun } from "@openmill/core";
+import { getJob, insertJob, insertRun, openDb, updateJob, type Db, type Job } from "@openmill/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { MillDeps } from "./context.ts";
 import { completeFollowup, createFollowupRunner } from "./followups.ts";
 import { markDependents } from "./pr-events.ts";
-import { makeMillDeps } from "./test-helpers.ts";
 import { applyGoneSession } from "./session-state.ts";
+import { TEST_WORKER_ID, makeMillDeps } from "./test-helpers.ts";
 
 let db: Db;
 let root: string;
 let repo: string;
 let ctx: MillDeps;
 let retargets: string[];
-let parent: Job;
-let child: Job;
+let parent: StateJob;
+let child: StateJob;
 
 function run(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
@@ -41,7 +31,7 @@ function commit(cwd: string, file: string, text: string, message: string): strin
   return run(cwd, "rev-parse", "HEAD");
 }
 
-function addStackedJob(id: string, base: string): Job {
+async function addStackedJob(id: string, base: string): Promise<StateJob> {
   const worktreePath = join(root, id);
 
   run(repo, "worktree", "add", "-q", worktreePath, "-b", id, base);
@@ -56,13 +46,16 @@ function addStackedJob(id: string, base: string): Job {
     branchName: id,
     worktreePath,
     runner: "rex",
+    workerId: TEST_WORKER_ID,
     baseBranch: `origin/${base}`,
     prBaseBranch: base,
     prUrl: `https://github.com/org/repo/pull/${id}`,
     state: "done",
   });
 
-  return jobOf(key);
+  await ctx.state.refresh();
+
+  return ctx.state.getJob(key) as StateJob;
 }
 
 function jobOf(key: number): Job {
@@ -85,16 +78,19 @@ function pushParent(): void {
   run(parent.worktreePath, "push", "-q", "--force", "origin", "parent");
 }
 
-function setRestack(restack: RestackRecord): void {
+async function setRestack(restack: StateRestack): Promise<void> {
   updateJob(db, child.key, { restack });
+  await ctx.state.refresh();
 }
 
-async function tick(duringRestack: () => void = () => {}): Promise<void> {
+async function tick(duringRestack: () => void | Promise<void> = () => {}): Promise<void> {
+  await ctx.state.refresh();
+
   const runner = createFollowupRunner(ctx, { get: () => DEFAULT_CONFIG });
 
   // run() reads each job's restack before its first await, so this lands before the fetch.
   runner.run();
-  duringRestack();
+  await duringRestack();
   await runner.close();
 }
 
@@ -102,7 +98,7 @@ function childCommits(base: string): string[] {
   return run(repo, "log", "--format=%s", `${base}..${remoteHead("child")}`).split("\n");
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   db = openDb(":memory:");
   root = realpathSync(mkdtempSync(join(tmpdir(), "openmill-restack-")));
   repo = join(root, "repo");
@@ -123,8 +119,8 @@ beforeEach(() => {
   run(repo, "remote", "add", "origin", join(root, "origin.git"));
   commit(repo, "init.txt", "init\n", "init");
   run(repo, "push", "-q", "origin", "main");
-  parent = addStackedJob("parent", "main");
-  child = addStackedJob("child", "parent");
+  parent = await addStackedJob("parent", "main");
+  child = await addStackedJob("child", "parent");
 });
 
 afterEach(() => {
@@ -134,10 +130,10 @@ afterEach(() => {
 
 describe("restacking a child", () => {
   it("clears a restack the branch already satisfies without pushing or marking dependents", async () => {
-    const grandchild = addStackedJob("grandchild", "child");
+    const grandchild = await addStackedJob("grandchild", "child");
     const before = remoteHead("child");
 
-    setRestack({ base: "parent", cut: "0".repeat(40), targetSha: "1".repeat(40) });
+    await setRestack({ base: "parent", cut: "0".repeat(40), targetSha: "1".repeat(40) });
     await tick();
 
     expect(jobOf(child.key)).toMatchObject({ state: "done", restack: null, nextRun: null });
@@ -146,7 +142,7 @@ describe("restacking a child", () => {
   });
 
   it("retargets the PR when the branch already contains the new base", async () => {
-    setRestack({ base: "main", cut: remoteHead("parent") });
+    await setRestack({ base: "main", cut: remoteHead("parent") });
     await tick();
 
     expect(jobOf(child.key)).toMatchObject({ prBaseBranch: "main", restack: null, nextRun: null });
@@ -163,7 +159,7 @@ describe("restacking a child", () => {
     const next = commit(parent.worktreePath, "parent.txt", "third\n", "parent 2");
 
     pushParent();
-    setRestack({ base: "parent", cut: staleCut, targetSha: next });
+    await setRestack({ base: "parent", cut: staleCut, targetSha: next });
     await tick();
 
     expect(jobOf(child.key)).toMatchObject({ state: "done", restack: null, nextRun: null });
@@ -178,7 +174,7 @@ describe("restacking a child", () => {
     const squashed = commit(repo, "parent.txt", "reviewed\n", "squashed parent");
 
     run(repo, "push", "-q", "origin", "main");
-    setRestack({ base: "main", cut });
+    await setRestack({ base: "main", cut });
     await tick();
 
     expect(jobOf(child.key)).toMatchObject({ state: "done", restack: null, nextRun: null });
@@ -190,7 +186,7 @@ describe("restacking a child", () => {
     const cut = commit(parent.worktreePath, "child.txt", "theirs\n", "parent 2");
 
     pushParent();
-    setRestack({ base: "parent", cut: "0".repeat(40), targetSha: cut });
+    await setRestack({ base: "parent", cut: "0".repeat(40), targetSha: cut });
     await tick();
 
     expect(jobOf(child.key)).toMatchObject({
@@ -211,6 +207,7 @@ describe("a gated restack the user pushes", () => {
     run(repo, "push", "-q", "origin", "main");
     updateJob(db, child.key, { state: "awaiting_push", threadId: "t-1", restack });
     insertRun(db, { jobKey: child.key, kind: "restack", gate: "closed", startSha, restack });
+    await ctx.state.refresh();
     run(child.worktreePath, "rebase", "-q", "--onto", target, cut);
     run(child.worktreePath, "push", "-q", "--force", "origin", "child");
 
@@ -237,7 +234,7 @@ describe("a gated restack the user pushes", () => {
   });
 
   it("lands when the parent was rewritten both before the rebase and before the push", async () => {
-    const grandchild = addStackedJob("grandchild", "child");
+    const grandchild = await addStackedJob("grandchild", "child");
     const cut = remoteHead("parent");
     const startSha = remoteHead("child");
     const restack = { base: "parent", cut, targetSha: rewriteParent("second\n") };
@@ -254,6 +251,7 @@ describe("a gated restack the user pushes", () => {
       restack: { ...restack, targetSha },
     });
     insertRun(db, { jobKey: child.key, kind: "restack", gate: "closed", startSha, restack });
+    await ctx.state.refresh();
     run(child.worktreePath, "push", "-q", "--force", "origin", "child");
     await applyGoneSession(ctx, child.key, "t-1");
 
@@ -270,12 +268,12 @@ describe("a gated restack the user pushes", () => {
 });
 
 describe("a parent that moves twice", () => {
-  it("keeps the child's original cut across overlapping updates", () => {
-    markDependents(ctx, parent, { base: "parent", cut: "p1", targetSha: "p2" });
-    markDependents(ctx, parent, { base: "parent", cut: "p2", targetSha: "p3" });
+  it("keeps the child's original cut across overlapping updates", async () => {
+    await markDependents(ctx, parent, { base: "parent", cut: "p1", targetSha: "p2" });
+    await markDependents(ctx, parent, { base: "parent", cut: "p2", targetSha: "p3" });
     expect(jobOf(child.key).restack).toEqual({ base: "parent", cut: "p1", targetSha: "p3" });
 
-    markDependents(ctx, parent, { base: "main", cut: "p3" });
+    await markDependents(ctx, parent, { base: "main", cut: "p3" });
     expect(jobOf(child.key).restack).toEqual({ base: "main", cut: "p1" });
   });
 
@@ -284,14 +282,14 @@ describe("a parent that moves twice", () => {
     const p2 = rewriteParent("second\n");
 
     pushParent();
-    markDependents(ctx, parent, { base: "parent", cut: p1, targetSha: p2 });
+    await markDependents(ctx, parent, { base: "parent", cut: p1, targetSha: p2 });
 
     let p3 = "";
 
-    await tick(() => {
+    await tick(async () => {
       p3 = rewriteParent("third\n");
       pushParent();
-      markDependents(ctx, parent, { base: "parent", cut: p2, targetSha: p3 });
+      await markDependents(ctx, parent, { base: "parent", cut: p2, targetSha: p3 });
     });
 
     expect(jobOf(child.key)).toMatchObject({ state: "done", restack: null, nextRun: null });
@@ -303,12 +301,12 @@ describe("a parent that moves twice", () => {
     const p2 = rewriteParent("second\n");
 
     pushParent();
-    markDependents(ctx, parent, { base: "parent", cut: p1, targetSha: p2 });
+    await markDependents(ctx, parent, { base: "parent", cut: p1, targetSha: p2 });
 
     const p3 = rewriteParent("third\n");
 
-    await tick(() => {
-      markDependents(ctx, parent, { base: "parent", cut: p2, targetSha: p3 });
+    await tick(async () => {
+      await markDependents(ctx, parent, { base: "parent", cut: p2, targetSha: p3 });
     });
     expect(jobOf(child.key).restack).toEqual({ base: "parent", cut: p2, targetSha: p3 });
 
@@ -324,9 +322,9 @@ describe("a parent that moves twice", () => {
     const p2 = rewriteParent("second\n");
 
     pushParent();
-    markDependents(ctx, parent, { base: "parent", cut: p1, targetSha: p2 });
-    await tick(() => {
-      markDependents(ctx, parent, { base: "main", cut: p2 });
+    await markDependents(ctx, parent, { base: "parent", cut: p1, targetSha: p2 });
+    await tick(async () => {
+      await markDependents(ctx, parent, { base: "main", cut: p2 });
     });
     expect(jobOf(child.key).restack).toEqual({ base: "main", cut: p2 });
     expect(retargets).toEqual([]);
@@ -349,12 +347,12 @@ describe("a parent that moves twice", () => {
     pushParent();
     run(child.worktreePath, "rebase", "-q", "--onto", p2, p1);
     run(child.worktreePath, "push", "-q", "--force", "origin", "child");
-    setRestack({ base: "main", cut: p1 });
+    await setRestack({ base: "main", cut: p1 });
     await completeFollowup(ctx, child.key, {
       kind: "restack",
       startSha,
       restack: { base: "parent", cut: p1, targetSha: p2 },
-    } as Run);
+    } as StateRun);
 
     expect(jobOf(child.key).restack).toEqual({ base: "main", cut: p2 });
   });

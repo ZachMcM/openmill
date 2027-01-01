@@ -69,7 +69,7 @@ export async function setUpWorktree(
       return false;
     }
 
-    onWorktreeSetup?.();
+    await onWorktreeSetup?.();
   }
 
   await rm(marker, { force: true });

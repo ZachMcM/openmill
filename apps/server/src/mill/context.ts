@@ -1,12 +1,12 @@
-import { prLabel, type Paths } from "@openmill/core";
-import type { Db, Job, Run } from "@openmill/db";
+import { prLabel, type Paths, type StateJob, type StateRun } from "@openmill/core";
 import type { GitHub } from "../github/client.ts";
 import type { Notify } from "../notifier/index.ts";
 import type { Runners, SessionRef } from "../runner/types.ts";
+import type { WorkerStateSync } from "../worker/state-sync.ts";
 import type { LaunchTracker } from "./launches.ts";
 
 export interface MillDeps {
-  readonly db: Db;
+  readonly state: WorkerStateSync;
   readonly paths: Paths;
   readonly workerId: string;
   readonly runners: Runners;
@@ -14,11 +14,10 @@ export interface MillDeps {
   readonly notifier: Notify;
   readonly launches: LaunchTracker;
   readonly log: (message: string) => void;
-  readonly onChange: () => void;
   readonly onSchedule: () => void;
 }
 
-export function sessionRef(job: Job, threadId: string, run: Run | undefined): SessionRef {
+export function sessionRef(job: StateJob, threadId: string, run: StateRun | undefined): SessionRef {
   return {
     threadId,
     repoPath: job.repoPath,

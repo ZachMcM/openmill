@@ -1,5 +1,4 @@
-import type { NotificationEvent } from "@openmill/core";
-import type { Job } from "@openmill/db";
+import type { NotificationEvent, StateJob } from "@openmill/core";
 import type { ConfigReader } from "../sys/config-store.ts";
 import { createDesktop } from "./desktop.ts";
 import type { NotificationPayload } from "./types.ts";
@@ -15,7 +14,7 @@ export interface NotifyOptions {
 
 export function notificationPayload(
   event: NotificationEvent,
-  job: Job,
+  job: Pick<StateJob, "id" | "prUrl" | "threadLink" | "sessionLabel">,
   reason: string | null,
 ): NotificationPayload {
   return {

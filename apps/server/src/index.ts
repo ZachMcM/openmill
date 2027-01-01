@@ -1,8 +1,8 @@
 export {
-  runServerForeground,
-  startServer,
-  type RunningServer,
-  type ServerOptions,
+  runWorkerForeground,
+  startWorker,
+  type RunningWorker,
+  type WorkerOptions,
 } from "./daemon.ts";
 export {
   runStateServerForeground,

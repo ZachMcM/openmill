@@ -4,7 +4,9 @@ import type {
   StateAddBatchRequest,
   StateAddRequest,
   StateAdoptRequest,
+  StateCreateRunRequest,
   StateJobListQuery,
+  StateJobQuery,
   StatePatchJobRequest,
   StatePatchRunRequest,
   StatePruneRequest,
@@ -41,8 +43,11 @@ export interface WorkerEventsQuery {
 
 type SseTransport = (url: URL, options: SseStreamOptions) => Promise<void>;
 
-function jobRequest(id: string, repoId?: string) {
-  return { param: { id }, query: { repoId } };
+function jobRequest(id: string, selector?: string | StateJobQuery) {
+  const query: StateJobQuery =
+    typeof selector === "string" ? { repoId: selector } : (selector ?? {});
+
+  return { param: { id }, query };
 }
 
 function createTransport(options: StateClientOptions): {
@@ -72,17 +77,17 @@ export function createStateClient(options: StateClientOptions) {
     shutdown: () => unwrapResponse(api.shutdown.$post()),
     jobs: {
       list: (query: StateJobListQuery = {}) => unwrapResponse(api.jobs.$get({ query })),
-      get: (id: string, repoId?: string) =>
-        unwrapResponse(api.jobs[":id"].$get(jobRequest(id, repoId))),
+      get: (id: string, selector?: string | StateJobQuery) =>
+        unwrapResponse(api.jobs[":id"].$get(jobRequest(id, selector))),
       add: (json: StateAddRequest) => unwrapResponse(api.jobs.$post({ json })),
       addBatch: (json: StateAddBatchRequest) => unwrapResponse(api.jobs.batch.$post({ json })),
       adopt: (json: StateAdoptRequest) => unwrapResponse(api.jobs.adopt.$post({ json })),
       suggestId: (json: StateSuggestIdRequest) =>
         unwrapResponse(api.jobs["suggest-id"].$post({ json })),
-      cancel: (id: string, repoId?: string) =>
-        unwrapResponse(api.jobs[":id"].cancel.$post(jobRequest(id, repoId))),
-      requeue: (id: string, repoId?: string) =>
-        unwrapResponse(api.jobs[":id"].requeue.$post(jobRequest(id, repoId))),
+      cancel: (id: string, selector?: string | StateJobQuery) =>
+        unwrapResponse(api.jobs[":id"].cancel.$post(jobRequest(id, selector))),
+      requeue: (id: string, selector?: string | StateJobQuery) =>
+        unwrapResponse(api.jobs[":id"].requeue.$post(jobRequest(id, selector))),
       prune: (json: StatePruneRequest = {}) => unwrapResponse(api.jobs.prune.$post({ json })),
     },
     events: {
@@ -108,6 +113,10 @@ export function createStateClient(options: StateClientOptions) {
         ),
       patchJob: (jobKey: number, json: StatePatchJobRequest) =>
         unwrapResponse(api.worker.jobs[":key"].$patch({ param: { key: String(jobKey) }, json })),
+      createRun: (jobKey: number, json: StateCreateRunRequest) =>
+        unwrapResponse(
+          api.worker.jobs[":key"].runs.$post({ param: { key: String(jobKey) }, json }),
+        ),
       patchRun: (runId: number, json: StatePatchRunRequest) =>
         unwrapResponse(api.worker.runs[":id"].$patch({ param: { id: String(runId) }, json })),
       saveObservation: (jobKey: number, json: StateSaveObservationRequest) =>

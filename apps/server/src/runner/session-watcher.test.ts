@@ -1,37 +1,59 @@
-import { insertJob, openDb, type Db, type NewJob } from "@openmill/db";
+import type { StateJob } from "@openmill/core";
 import { expect, it, vi } from "vitest";
 import { makeRunner } from "../mill/test-helpers.ts";
 import { SessionWatcher } from "./session-watcher.ts";
 import type { Runner, SessionLookup, SessionState, WatchListener } from "./types.ts";
 
-function addJob(db: Db, overrides: Partial<NewJob> = {}): void {
-  insertJob(db, {
+function makeJob(overrides: Partial<StateJob> = {}): StateJob {
+  return {
+    key: 1,
     id: "job-1",
     repoId: "/repo",
     repoPath: "/repo",
     targetKind: "prompt",
     targetRef: "fix the bug",
+    interactive: false,
+    baseBranch: null,
+    prBaseBranch: null,
+    requestedBase: null,
     branchName: "openmill/job-1",
     worktreePath: "/worktree",
     runner: "rex",
+    agent: null,
+    model: null,
+    effort: null,
     state: "running",
+    blockedReason: null,
+    pendingInputReason: null,
+    waitReason: null,
+    prUrl: null,
+    prTitle: null,
     threadId: "block-1",
+    sessionLabel: null,
+    threadLink: null,
+    agentSessionId: null,
+    rexSessionId: null,
+    nextRun: null,
+    takeover: null,
+    restack: null,
+    workerId: "test-worker",
+    workerName: "test-host",
+    pendingAction: null,
+    createdAt: 0,
+    updatedAt: 0,
     ...overrides,
-  });
+  };
 }
 
 it("checks once more after wakes that arrive during a check", async () => {
-  const db = openDb(":memory:");
-
-  addJob(db);
-
+  const jobs = [makeJob()];
   const firstCheck = Promise.withResolvers<SessionLookup>();
   const show = vi
     .fn<Runner["show"]>()
     .mockReturnValueOnce(firstCheck.promise)
     .mockResolvedValue("gone");
   const watcher = new SessionWatcher({
-    db,
+    jobs: () => jobs,
     runners: { rex: { show } as unknown as Runner },
     onSession: async () => {},
     recheckAt: () => undefined,
@@ -56,20 +78,16 @@ it("checks once more after wakes that arrive during a check", async () => {
     expect(show).toHaveBeenCalledTimes(2);
   } finally {
     await watcher.close();
-    db.close();
     vi.useRealTimers();
   }
 });
 
 it("polls often until events connect, and again when they stop or a read fails", async () => {
-  const db = openDb(":memory:");
-
-  addJob(db);
-
+  const jobs = [makeJob()];
   const show = vi.fn<Runner["show"]>().mockResolvedValue("gone");
   let listener!: WatchListener;
   const watcher = new SessionWatcher({
-    db,
+    jobs: () => jobs,
     runners: {
       rex: {
         show,
@@ -109,21 +127,16 @@ it("polls often until events connect, and again when they stop or a read fails",
     expect(await readsWithin(5_000)).toBe(3);
   } finally {
     await watcher.close();
-    db.close();
     vi.useRealTimers();
   }
 });
 
 it("sees a short turn on a done job while another job in its repo is active", async () => {
-  const db = openDb(":memory:");
-
-  addJob(db);
-  addJob(db, { id: "job-2", state: "done", threadId: "block-2" });
-
+  const jobs = [makeJob(), makeJob({ key: 2, id: "job-2", state: "done", threadId: "block-2" })];
   let status: SessionState["status"] = "done";
   const seen: string[] = [];
   const watcher = new SessionWatcher({
-    db,
+    jobs: () => jobs,
     runners: {
       rex: makeRunner({
         show: async (threadId) => ({
@@ -156,19 +169,15 @@ it("sees a short turn on a done job while another job in its repo is active", as
     expect(seen).toEqual(["done", "running", "done"]);
   } finally {
     await watcher.close();
-    db.close();
     vi.useRealTimers();
   }
 });
 
 it("keeps checking a done job until its leftover question is dealt with", async () => {
-  const db = openDb(":memory:");
-
-  addJob(db, { state: "done", pendingInputReason: "Which one?" });
-
+  const jobs = [makeJob({ state: "done", pendingInputReason: "Which one?" })];
   const onSession = vi.fn<() => Promise<void>>().mockResolvedValue();
   const watcher = new SessionWatcher({
-    db,
+    jobs: () => jobs,
     runners: { rex: makeRunner({ show: async () => "gone" }) },
     onSession,
     recheckAt: () => undefined,
@@ -183,7 +192,6 @@ it("keeps checking a done job until its leftover question is dealt with", async 
     expect(onSession.mock.calls.length).toBeGreaterThan(1);
   } finally {
     await watcher.close();
-    db.close();
     vi.useRealTimers();
   }
 });

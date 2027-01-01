@@ -1,5 +1,4 @@
-import type { RunnerName } from "@openmill/core";
-import type { Job } from "@openmill/db";
+import type { RunnerName, StateJob } from "@openmill/core";
 import type { ApiError } from "../http/validate.ts";
 import { errorDetail } from "../sys/exec.ts";
 import { findBranchWorktree, git, removalRisk, removeWorktree, withRepoLock } from "../sys/git.ts";
@@ -7,7 +6,7 @@ import type { MillDeps } from "./context.ts";
 import { closeSession } from "./lifecycle.ts";
 
 export interface Requeue {
-  job: Job;
+  job: StateJob;
   runner: RunnerName;
   conflict: (message: string) => ApiError;
 }
@@ -20,9 +19,10 @@ function switchesRunner({ job, runner }: Requeue): boolean {
 
 function needsRelease(ctx: MillDeps, requeue: Requeue): boolean {
   return (
-    switchesRunner(requeue) ||
-    ctx.launches.isLaunching(requeue.job.key) ||
-    ctx.runners[requeue.job.runner]?.close !== undefined
+    requeue.job.workerId === ctx.workerId &&
+    (switchesRunner(requeue) ||
+      ctx.launches.isLaunching(requeue.job.key) ||
+      ctx.runners[requeue.job.runner]?.close !== undefined)
   );
 }
 
@@ -92,7 +92,7 @@ async function releaseBlocker(ctx: MillDeps, requeue: Requeue): Promise<string |
   return withRepoLock(job.repoPath, async () => (await branchHold(job)).reason);
 }
 
-async function branchHold(job: Job): Promise<{ holder?: string; reason?: string }> {
+async function branchHold(job: StateJob): Promise<{ holder?: string; reason?: string }> {
   const { repoPath, worktreePath, branchName } = job;
 
   await git(repoPath, ["worktree", "prune"]);
@@ -106,7 +106,7 @@ async function branchHold(job: Job): Promise<{ holder?: string; reason?: string 
   };
 }
 
-function freeBranch(job: Job): Promise<string | undefined> {
+function freeBranch(job: StateJob): Promise<string | undefined> {
   const { repoPath, worktreePath, branchName } = job;
 
   return withRepoLock(repoPath, async () => {

@@ -19,14 +19,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DiscoveredPr } from "../github/discover.ts";
 import type { NotificationPayload } from "../notifier/types.ts";
 import type { SessionLookup, SessionState } from "../runner/types.ts";
-import { cancelJob, detectHandFinished, requeueJob, showJob } from "./actions.ts";
+import { createPendingActionHandler } from "../worker/pending-actions.ts";
+import { cancelJobById, detectHandFinished, requeueJobById, showJobById } from "./actions.ts";
 import type { MillDeps } from "./context.ts";
 import { createFollowupRunner } from "./followups.ts";
 import { requestInput } from "./input-request.ts";
 import { SESSION_OPEN_REASON } from "./lifecycle.ts";
 import { applyMergeable, applyPrEvents } from "./pr-events.ts";
 import { applyGoneSession, applySession } from "./session-state.ts";
-import { makeMillDeps, makeRunner } from "./test-helpers.ts";
+import { TEST_WORKER_ID, makeMillDeps, makeRunner } from "./test-helpers.ts";
 
 const PR_URL = "https://github.com/org/repo/pull/42";
 const OPEN_PR: DiscoveredPr = { url: PR_URL, title: "Add OAuth", state: "OPEN" };
@@ -108,6 +109,7 @@ function addJob(job: Partial<NewJob> = {}, run: Partial<NewRun> = {}): Job {
     branchName: BRANCH,
     worktreePath: worktree,
     runner: "rex",
+    workerId: TEST_WORKER_ID,
     state: "running",
     threadId: "t-1",
     ...job,
@@ -236,7 +238,7 @@ describe("asking a question", () => {
       prUrl: PR_URL,
       prTitle: "Add OAuth",
     });
-    expect(showJob(db, job).reason).toBe(QUESTION);
+    expect((await showJobById(ctx, job.id, job.repoId)).reason).toBe(QUESTION);
     expect(events()).toEqual(["needs_input"]);
 
     await applySession(ctx, job.key, session({ status: "running", statusUpdatedAt: REPLY_AT }));
@@ -254,11 +256,12 @@ describe("asking a question", () => {
     await applySession(makeDeps(), job.key, session());
     expect(getJob(db, job.key)).toMatchObject({ state: "needs_input", prUrl: null });
 
-    const moved = await detectHandFinished(makeDeps(OPEN_PR), [getJob(db, job.key)!]);
+    const handOffCtx = makeDeps(OPEN_PR);
+    const moved = await detectHandFinished(handOffCtx, [handOffCtx.state.getJob(job.key)!]);
 
     expect(moved.has(job.key)).toBe(true);
     expect(getJob(db, job.key)).toMatchObject({ state: "needs_input", prUrl: PR_URL });
-    expect(showJob(db, job).reason).toBe(QUESTION);
+    expect((await showJobById(handOffCtx, job.id, job.repoId)).reason).toBe(QUESTION);
     expect(events()).toEqual(["needs_input"]);
   });
 
@@ -307,7 +310,7 @@ describe("asking a question", () => {
     }
 
     expect(getJob(db, job.key)?.state).toBe("needs_input");
-    expect(showJob(db, job).reason).toBe(QUESTION);
+    expect((await showJobById(ctx, job.id, job.repoId)).reason).toBe(QUESTION);
     expect(events()).toEqual(["needs_input"]);
   });
 
@@ -416,7 +419,7 @@ describe("asking a question", () => {
 
     await ask(ctx, conflictReason("main"));
     await applySession(ctx, job.key, session());
-    applyMergeable(ctx, job.key, true);
+    await applyMergeable(ctx, job.key, true);
 
     expect(getJob(db, job.key)?.state).toBe("needs_input");
   });
@@ -456,7 +459,9 @@ describe("dropping a question", () => {
 
     await ask(ctx);
     await applySession(ctx, job.key, session({ status: "running", pendingRequestCount: 1 }));
-    expect(await requeueJob(ctx, getJob(db, job.key)!, DEFAULT_CONFIG)).toEqual({ state: "done" });
+    expect(await requeueJobById(ctx, job.id, job.repoId, DEFAULT_CONFIG)).toEqual({
+      state: "done",
+    });
     expect(getJob(db, job.key)?.pendingInputReason).toBeNull();
   });
 
@@ -465,7 +470,9 @@ describe("dropping a question", () => {
     const ctx = makeDeps(OPEN_PR);
 
     await ask(ctx);
-    expect(await requeueJob(ctx, getJob(db, job.key)!, DEFAULT_CONFIG)).toEqual({ state: "done" });
+    expect(await requeueJobById(ctx, job.id, job.repoId, DEFAULT_CONFIG)).toEqual({
+      state: "done",
+    });
     expect(getJob(db, job.key)?.pendingInputReason).toBeNull();
   });
 
@@ -475,7 +482,7 @@ describe("dropping a question", () => {
     await ask(makeDeps());
     await applySession(makeDeps(), job.key, session());
 
-    expect(await requeueJob(makeDeps(OPEN_PR), getJob(db, job.key)!, DEFAULT_CONFIG)).toEqual({
+    expect(await requeueJobById(makeDeps(OPEN_PR), job.id, job.repoId, DEFAULT_CONFIG)).toEqual({
       state: "done",
     });
     expect(getJob(db, job.key)).toMatchObject({
@@ -492,9 +499,9 @@ describe("dropping a question", () => {
 
     await ask(ctx);
     await applySession(ctx, job.key, session());
-    expect(showJob(db, job).reason).toBe(QUESTION);
+    expect((await showJobById(ctx, job.id, job.repoId)).reason).toBe(QUESTION);
 
-    applyPrEvents(ctx, job.key, [state], {
+    await applyPrEvents(ctx, job.key, [state], {
       state: "CLOSED",
       headSha: "abc",
       checks: { state: null, checks: [] },
@@ -505,15 +512,16 @@ describe("dropping a question", () => {
       changesRequestedReviewId: null,
     });
     expect(getJob(db, job.key)).toMatchObject({ state, pendingInputReason: null });
-    expect(showJob(db, job).reason).toBeNull();
+    expect((await showJobById(ctx, job.id, job.repoId)).reason).toBeNull();
   });
 
   it("drops one that was never asked when the job is cancelled", async () => {
     const job = addJob();
     const ctx = makeDeps();
+    const pendingActions = createPendingActionHandler(ctx, { forget: () => {} });
 
     await ask(ctx);
-    await cancelJob(ctx, job);
+    await cancelJobById(ctx, pendingActions, job.id, job.repoId);
 
     expect(getJob(db, job.key)).toMatchObject({ state: "cancelled", pendingInputReason: null });
   });

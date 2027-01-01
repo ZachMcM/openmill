@@ -1,10 +1,24 @@
 import { z } from "zod";
 import { AGENTS, RUNNERS, type RecordedRunner, type RunnerName } from "./config.ts";
 import type { FollowupTrigger } from "./followups.ts";
+import type { WorkerPresence } from "./state-api.ts";
 import { FINISHED_STATES, JOB_STATES, type JobState } from "./states.ts";
 import { ID_SOURCES, type TargetKind } from "./targets.ts";
 
 export const PROTOCOL_VERSION = 1;
+
+export interface WorkerStatus {
+  version: string;
+  pid: number;
+  workerId: string;
+  workerName: string;
+  activeServer: string;
+  serverConnected: boolean;
+  running: number;
+  queued: number;
+  serverVersion: string | null;
+  workers: WorkerPresence[];
+}
 
 export const PENDING_ACTIONS = ["cancel", "prune"] as const;
 

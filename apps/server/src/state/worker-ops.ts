@@ -4,6 +4,7 @@ import {
   type ClaimLaunchResult,
   type DeleteJobResult,
   type JobState,
+  type StateCreateRunRequest,
   type StateJob,
   type StatePatchJobRequest,
   type StatePatchRunRequest,
@@ -177,7 +178,7 @@ export function claimWorkerLaunch(db: Db, jobKey: number, workerId: string): Cla
 
     const updated = getJob(tx, jobKey) as Job;
     const parent = liveStackParent(graph, updated.id, (id) => findJob(tx, updated.repoId, id));
-    const resumed = job.threadId !== null && (next === null || next.resume);
+    const resumed = job.threadId !== null && !job.takeover && (next === null || next.resume);
 
     return {
       job: serializeJob(updated),
@@ -277,6 +278,41 @@ export function patchWorkerJob(db: Db, jobKey: number, patch: StatePatchJobReque
     recomputeRepoWaiting(tx, current.repoId);
 
     return serializeJob(getJob(tx, jobKey) as Job);
+  });
+}
+
+export function createWorkerRun(db: Db, jobKey: number, input: StateCreateRunRequest): StateRun {
+  return db.transaction((tx) => {
+    const job = getJob(tx, jobKey);
+
+    if (!job) {
+      throw new StateApiError(404, `no job with key ${jobKey}`);
+    }
+
+    if (job.workerId !== input.workerId) {
+      throw new StateApiError(409, `job ${job.id} belongs to another worker`);
+    }
+
+    const run = insertRun(tx, {
+      jobKey,
+      agent: input.agent ?? null,
+      model: input.model ?? null,
+      effort: input.effort ?? null,
+      kind: input.kind ?? "feature",
+      trigger: input.trigger ?? null,
+      gate: input.gate ?? null,
+      startSha: input.startSha ?? null,
+      restack: input.restack ?? null,
+      threadId: input.threadId ?? null,
+      ...(input.statusAt !== undefined
+        ? { statusAt: input.statusAt === null ? null : new Date(input.statusAt) }
+        : {}),
+      ...(input.deliveredAt !== undefined
+        ? { deliveredAt: input.deliveredAt === null ? null : new Date(input.deliveredAt) }
+        : {}),
+    });
+
+    return serializeRun(run);
   });
 }
 

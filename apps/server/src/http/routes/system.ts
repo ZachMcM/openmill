@@ -3,7 +3,7 @@ import type { Mill } from "../../mill/index.ts";
 
 export function systemRoutes(mill: Mill, version: string, onShutdown: () => void) {
   return new Hono()
-    .get("/status", (c) => c.json({ ...mill.status(), version }))
+    .get("/status", async (c) => c.json(await mill.status(version)))
     .post("/shutdown", (c) => {
       setImmediate(onShutdown);
 

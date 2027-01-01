@@ -1,5 +1,4 @@
-import type { JobState, RecordedRunner } from "@openmill/core";
-import { listJobs, type Db, type Job } from "@openmill/db";
+import type { JobState, RecordedRunner, StateJob } from "@openmill/core";
 import {
   justWentIdle,
   type Runner,
@@ -29,17 +28,17 @@ const ACTIVE_STATES: readonly JobState[] = ["running", "needs_input", "awaiting_
 const RECHECKED_STATES: readonly JobState[] = ["running", "awaiting_push"];
 
 // A done job's leftover question holds up its follow-ups, so a failed try at clearing it is repeated.
-function isRechecked(job: Job): boolean {
+function isRechecked(job: StateJob): boolean {
   return (
-    RECHECKED_STATES.includes(job.state as JobState) ||
+    RECHECKED_STATES.includes(job.state) ||
     (job.state === "done" && job.pendingInputReason !== null)
   );
 }
 
-export type TrackedJob = Job & { threadId: string };
+export type TrackedJob = StateJob & { threadId: string };
 
 export interface SessionWatcherOptions {
-  db: Db;
+  jobs: () => readonly StateJob[];
   runners: Runners;
   onSession: (job: TrackedJob, session: SessionLookup) => Promise<void>;
   // When to check an unchanged session again because a time limit passes. Must be after now.
@@ -53,8 +52,8 @@ interface GroupCheck {
   recheckAt: number;
 }
 
-export function isTracked(job: Job): job is TrackedJob {
-  return job.threadId !== null && TRACKED_STATES.includes(job.state as JobState);
+export function isTracked(job: StateJob): job is TrackedJob {
+  return job.threadId !== null && TRACKED_STATES.includes(job.state);
 }
 
 // Jobs in a repo are checked together. An active job can lead to a restack of the done ones, which
@@ -64,8 +63,8 @@ function pollKey(job: TrackedJob): string {
 }
 
 // done jobs only change when someone picks the session up by hand, so they poll slowly.
-function isActive(job: Job): boolean {
-  return ACTIVE_STATES.includes(job.state as JobState);
+function isActive(job: StateJob): boolean {
+  return ACTIVE_STATES.includes(job.state);
 }
 
 export class SessionWatcher {
@@ -119,9 +118,9 @@ export class SessionWatcher {
   }
 
   private trackedJobs(): TrackedJob[] {
-    const { db, runners } = this.options;
+    const { jobs, runners } = this.options;
 
-    return listJobs(db)
+    return jobs()
       .filter(isTracked)
       .filter((job) => runners[job.runner] !== undefined);
   }

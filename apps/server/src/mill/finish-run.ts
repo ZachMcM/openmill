@@ -7,8 +7,9 @@ import {
   type BranchState,
   type FollowupOutcome,
   type PrObservation,
+  type StateJob,
+  type StateRun,
 } from "@openmill/core";
-import { getJob, updateRun, type Job, type Run } from "@openmill/db";
 import type { SessionLookup } from "../runner/types.ts";
 import { branchState, git, withRepoLock } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
@@ -22,7 +23,7 @@ const UNCOMMITTED_REASON = "the agent stopped with uncommitted changes";
 
 const EXITED_REASON = "the agent exited";
 
-export type RefreshPr = (job: Job) => Promise<PrObservation | undefined>;
+export type RefreshPr = (job: StateJob) => Promise<PrObservation | undefined>;
 
 export function interactiveReadyReason(runner: string): string {
   return `interactive session ready in ${runner}`;
@@ -30,18 +31,18 @@ export function interactiveReadyReason(runner: string): string {
 
 export async function finishRun(
   ctx: MillDeps,
-  job: Job,
-  run: Run | undefined,
+  job: StateJob,
+  run: StateRun | undefined,
   session: SessionLookup,
   refreshPr: RefreshPr,
 ): Promise<void> {
   if (session !== "gone" && session.status === "error") {
-    fail(ctx, job.key, run, session.error ?? "the agent reported an error");
+    await fail(ctx, job.key, run, session.error ?? "the agent reported an error");
 
     return;
   }
 
-  if (askUser(ctx, job, run)) {
+  if (await askUser(ctx, job, run)) {
     if (job.prUrl === null) {
       await adoptBranchPr(ctx, job);
     }
@@ -51,7 +52,7 @@ export async function finishRun(
 
   const stopShort = async (reason: string) => {
     if (session !== "gone") {
-      waitForInput(ctx, job, run, reason);
+      await waitForInput(ctx, job, run, reason);
 
       return;
     }
@@ -59,7 +60,7 @@ export async function finishRun(
     const exited = await exitReason(ctx, job, run);
 
     if (onSameSession(ctx, job)) {
-      fail(ctx, job.key, run, exited);
+      await fail(ctx, job.key, run, exited);
     }
   };
 
@@ -71,9 +72,13 @@ export async function finishRun(
     }
 
     if (outcome === "done") {
-      transition(ctx, job.key, { from: ["running"], to: "done", fields: { blockedReason: null } });
+      await transition(ctx, job.key, {
+        from: ["running"],
+        to: "done",
+        fields: { blockedReason: null },
+      });
     } else if (outcome === "awaiting_push") {
-      awaitPush(ctx, job.key);
+      await awaitPush(ctx, job.key);
     } else {
       await stopShort(UNCOMMITTED_REASON);
     }
@@ -91,7 +96,7 @@ export async function finishRun(
     }
 
     if (job.interactive && session !== "gone") {
-      pauseForInput(ctx, job, run, interactiveReadyReason(RUNNER_LABELS[job.runner]));
+      await pauseForInput(ctx, job, run, interactiveReadyReason(RUNNER_LABELS[job.runner]));
     } else {
       await stopShort(NO_DRAFT_REASON);
     }
@@ -110,21 +115,25 @@ export async function finishRun(
   const finished = outcome === "done" || nothingToFix;
 
   // The refresh can find the PR merged or closed.
-  if (!onSameSession(ctx, job) || getJob(ctx.db, job.key)?.state !== "running") {
+  if (!onSameSession(ctx, job) || ctx.state.getJob(job.key)?.state !== "running") {
     return;
   }
 
   if (finished) {
-    endRun(ctx, run, { status: "done" });
+    await endRun(ctx, run, { status: "done" });
     await completeFollowup(ctx, job.key, run);
   } else if (outcome === "awaiting_push") {
-    awaitPush(ctx, job.key);
+    await awaitPush(ctx, job.key);
   } else {
     await stopShort(UNPUSHED_REASON);
   }
 }
 
-async function exitReason(ctx: MillDeps, job: Job, run: Run | undefined): Promise<string> {
+async function exitReason(
+  ctx: MillDeps,
+  job: StateJob,
+  run: StateRun | undefined,
+): Promise<string> {
   const reason =
     job.threadId === null
       ? undefined
@@ -139,51 +148,51 @@ async function exitReason(ctx: MillDeps, job: Job, run: Run | undefined): Promis
   return reason ?? EXITED_REASON;
 }
 
-export async function adoptBranchPr(ctx: MillDeps, job: Job): Promise<boolean> {
+export async function adoptBranchPr(ctx: MillDeps, job: StateJob): Promise<boolean> {
   const pr = await findPr(ctx, job);
 
   return pr !== undefined && onSameSession(ctx, job) && (await adoptPr(ctx, job, pr));
 }
 
 // add --force can drop the session and re-queue the job while a check awaits git or GitHub.
-function onSameSession(ctx: MillDeps, job: Job): boolean {
-  return getJob(ctx.db, job.key)?.threadId === job.threadId;
+function onSameSession(ctx: MillDeps, job: StateJob): boolean {
+  return ctx.state.getJob(job.key)?.threadId === job.threadId;
 }
 
-function pauseForInput(
+async function pauseForInput(
   ctx: MillDeps,
-  job: Job,
-  run: Run | undefined,
+  job: StateJob,
+  run: StateRun | undefined,
   reason: string,
   blockedReason: string | null = null,
-): boolean {
+): Promise<boolean> {
   const openRun = run && !run.endedAt ? run : undefined;
 
   if (
-    !transition(ctx, job.key, {
+    !(await transition(ctx, job.key, {
       from: ["running"],
       to: "needs_input",
       fields: { blockedReason, waitReason: openRun ? null : reason },
-    })
+    }))
   ) {
     return false;
   }
 
   if (openRun) {
-    updateRun(ctx.db, openRun.id, { result: { status: "needs_input", reason } });
+    await ctx.state.patchRun(openRun.id, { result: { status: "needs_input", reason } });
   }
 
   return true;
 }
 
-export function waitForInput(
+export async function waitForInput(
   ctx: MillDeps,
-  job: Job,
-  run: Run | undefined,
+  job: StateJob,
+  run: StateRun | undefined,
   reason: string,
   blockedReason: string | null = null,
-): boolean {
-  const paused = pauseForInput(ctx, job, run, reason, blockedReason);
+): Promise<boolean> {
+  const paused = await pauseForInput(ctx, job, run, reason, blockedReason);
 
   if (paused) {
     notify(ctx, job.key, "running", "needs_input", reason);
@@ -193,16 +202,16 @@ export function waitForInput(
 }
 
 // Hands the user the question the agent recorded with needs-input, if there is one.
-function askUser(ctx: MillDeps, job: Job, run: Run | undefined): boolean {
-  const reason = getJob(ctx.db, job.key)?.pendingInputReason;
+async function askUser(ctx: MillDeps, job: StateJob, run: StateRun | undefined): Promise<boolean> {
+  const reason = ctx.state.getJob(job.key)?.pendingInputReason;
 
-  return !!reason && waitForInput(ctx, job, run, reason, reason);
+  return !!reason && (await waitForInput(ctx, job, run, reason, reason));
 }
 
 async function readOutcome(
   ctx: MillDeps,
-  job: Job,
-  run: Run | undefined,
+  job: StateJob,
+  run: StateRun | undefined,
   decide: (branch: BranchState) => FollowupOutcome,
 ): Promise<FollowupOutcome> {
   try {
@@ -221,8 +230,8 @@ async function readOutcome(
 // Runs before the job is done, so the replies the agent left can't trigger another follow-up.
 export async function refreshAfterRun(
   ctx: MillDeps,
-  job: Job,
-  run: Run,
+  job: StateJob,
+  run: StateRun,
   refreshPr: RefreshPr,
 ): Promise<PrObservation | undefined> {
   if (!run.trigger) {
@@ -233,7 +242,7 @@ export async function refreshAfterRun(
     const observation = await refreshPr(job);
 
     if (observation) {
-      updateRun(ctx.db, run.id, { trigger: recordReplies(run.trigger, observation) });
+      await ctx.state.patchRun(run.id, { trigger: recordReplies(run.trigger, observation) });
     }
 
     return observation;

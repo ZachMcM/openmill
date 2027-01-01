@@ -1,5 +1,4 @@
-import { fastLaneInterval, type PrRef } from "@openmill/core";
-import type { Job } from "@openmill/db";
+import { fastLaneInterval, type PrRef, type StateJob } from "@openmill/core";
 import { z } from "zod";
 import type { GitHub } from "./client.ts";
 import { classifyResponse, ssoMessage } from "./limits.ts";
@@ -9,17 +8,18 @@ const CONCURRENCY = 8;
 const SSO_RECHECK = 5 * 60_000;
 
 export interface LaneTarget {
-  job: Job;
+  job: StateJob;
   ref: PrRef;
   headSha: string | undefined;
   statuses: boolean;
   dependents: boolean;
+  sibling?: boolean;
 }
 
 export interface FastLaneOptions {
   github: Pick<GitHub, "token">;
   targets: () => LaneTarget[];
-  onCheck: (job: Job, mergeable?: boolean | null) => void;
+  onCheck: (job: StateJob, mergeable?: boolean | null) => void;
   log: (message: string) => void;
   debug: (message: string) => void;
 }
@@ -108,12 +108,13 @@ export class FastLane {
         const { host, owner, name, number } = target.ref;
         const repo = `${apiBase(host)}/repos/${owner}/${name}`;
         const head = this.heads.get(target.job.key) ?? target.headSha;
-        const commits = head
-          ? [
-              `${repo}/commits/${head}/check-runs`,
-              ...(target.statuses ? [`${repo}/commits/${head}/status`] : []),
-            ]
-          : [];
+        const commits =
+          !target.sibling && head
+            ? [
+                `${repo}/commits/${head}/check-runs`,
+                ...(target.statuses ? [`${repo}/commits/${head}/status`] : []),
+              ]
+            : [];
 
         return [
           { target, url: `${repo}/pulls/${number}`, pulls: true },
@@ -201,7 +202,7 @@ export class FastLane {
       this.heads.set(target.job.key, pr.head.sha);
     }
 
-    this.options.onCheck(target.job, pr?.mergeable);
+    this.options.onCheck(target.job, target.sibling ? undefined : pr?.mergeable);
   }
 
   private async rejected(url: string, host: string, response: Response): Promise<void> {
