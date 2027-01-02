@@ -3,6 +3,8 @@ import {
   RUNNER_LABELS,
   isRunner,
   savedExecution,
+  type Config,
+  resolveRepoConfig,
   type ExecutionOverrides,
   type HandoffResult,
   type RunnerName,
@@ -88,6 +90,7 @@ export async function rerunWith(
   ctx: MillDeps,
   job: StateJob,
   overrides: ExecutionOverrides,
+  config: Config,
 ): Promise<HandoffResult> {
   const runner = overrides.runner ?? supportedRunner(job);
 
@@ -102,8 +105,11 @@ export async function rerunWith(
     throw conflict(`${job.id} has no run to hand off; reply in its session (${session})`);
   }
 
-  const saved = savedExecution(job) ?? { runner, agent: null, model: null, effort: null };
-  const settings = resolveRunnerSettings(ctx.runners, saved, [overrides]);
+  const base =
+    runner !== job.runner
+      ? resolveRepoConfig(config, job.repoPath)
+      : (savedExecution(job) ?? { runner, agent: null, model: null, effort: null });
+  const settings = resolveRunnerSettings(ctx.runners, base, [overrides]);
 
   if (!settings.ok) {
     throw new ApiError(400, settings.error);

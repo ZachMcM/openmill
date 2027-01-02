@@ -12,7 +12,6 @@ import {
   type CancelResult,
   type Config,
   type HandoffRequest,
-  type HandoffResult,
   type JobDetail,
   type JobList,
   type JobListQuery,
@@ -246,8 +245,8 @@ export class Mill {
     return requeueJobById(this.ctx, id, selector, await this.currentConfig());
   }
 
-  handoff(id: string, request: HandoffRequest, selector?: JobSelector): Promise<HandoffResult> {
-    return handoffJobById(this.ctx, id, request, selector);
+  async handoff(id: string, request: HandoffRequest, selector?: JobSelector) {
+    return handoffJobById(this.ctx, id, request, selector, await this.currentConfig());
   }
 
   prune(request: PruneRequest): Promise<PruneResult> {

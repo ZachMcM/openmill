@@ -59,7 +59,7 @@ looks up the pane on its configured server and saves the session ID on the job. 
 share one lookup. Renaming the session or moving the pane later doesn't change the saved ID.
 
 openmill creates the worktree and runs the repo's
-[`rex_worktree_setup`](./configuration.md#rex-worktree-setup) command in it, if you set one. The
+[`worktree_setup`](./configuration.md#worktree-setup) command in it, if you set one. The
 command has 5 minutes, and other jobs in the repo can start while it runs. If it fails, the job
 fails and no agent starts. If it succeeds, openmill starts the agent in a background tab in the
 saved session. If the job has no saved session or that session no longer exists, the runner uses the

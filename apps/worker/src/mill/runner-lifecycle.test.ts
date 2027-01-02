@@ -73,7 +73,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const CONFIG: Config = { ...DEFAULT_CONFIG, runner: "rex", agent: "claude" };
+const CONFIG: Config = { ...DEFAULT_CONFIG, runners: { rex: { agent: "claude" } } };
 
 function makeDeps(runners: MillDeps["runners"], { pr }: { pr?: DiscoveredPr } = {}): MillDeps {
   return makeMillDeps({
@@ -557,15 +557,20 @@ describe("handoff", () => {
       close: async (id) => void closed.push(id),
     });
 
-    await handoffJobById(ctx, job.id, { runner: "rex", agent: "claude" }, job.repoId);
+    await handoffJobById(ctx, job.id, { runner: "rex" }, job.repoId, {
+      ...CONFIG,
+      runners: { rex: { agent: "claude", model: "global", effort: "low" } },
+      repos: { [repo]: { runners: { rex: { model: "local" } } } },
+    });
     expect(closed).toEqual(["block-1"]);
     expect(getJob(db, job.key)).toMatchObject({
       runner: "rex",
       threadId: null,
       threadLink: null,
       agentSessionId: null,
-      model: null,
-      effort: null,
+      agent: "claude",
+      model: "local",
+      effort: "low",
       takeover: { transcript: "/old/transcript" },
     });
     launch(ctx, job.key, CONFIG);

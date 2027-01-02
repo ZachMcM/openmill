@@ -4,12 +4,11 @@ import {
   isAgent,
   supportedAgentVersion,
   unsupportedAgent,
-  type AgentName,
   type RunnerName,
 } from "@openmill/core";
 import { requireRex } from "@openmill/worker";
 import pc from "picocolors";
-import { AGENT_OPTIONS, RUNNER_OPTIONS } from "./config-prompts.ts";
+import { agentOptions, RUNNER_OPTIONS } from "./config-prompts.ts";
 import { run } from "./system.ts";
 import { answer } from "./ui.ts";
 
@@ -37,12 +36,12 @@ export async function verifyAgent(agent: string): Promise<string> {
   return supportedAgentVersion(agent, result.stdout);
 }
 
-export async function selectAgent(current?: string | null): Promise<AgentName> {
+export async function selectAgent(runner: RunnerName, current?: string | null): Promise<string> {
   return answer(
-    await p.select<AgentName>({
+    await p.select<string>({
       message: "Which agent should jobs use by default?",
-      options: AGENT_OPTIONS,
-      initialValue: isAgent(current) ? current : undefined,
+      options: agentOptions(runner),
+      initialValue: current ?? undefined,
     }),
   );
 }
@@ -128,13 +127,17 @@ export function pickRunner(first: RunnerName, interactive: boolean): Promise<Pic
   });
 }
 
-export function pickAgent(first: AgentName, interactive: boolean): Promise<Picked<AgentName>> {
+export function pickAgent(
+  runner: RunnerName,
+  first: string,
+  interactive: boolean,
+): Promise<Picked<string>> {
   return pickUsable(first, interactive, {
     retry: "Choose another agent",
     verb: "install or update",
     label: (agent) => agent,
     verify: verifyAgent,
-    select: selectAgent,
+    select: (current) => selectAgent(runner, current),
   });
 }
 

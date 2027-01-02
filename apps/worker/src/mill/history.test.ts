@@ -184,7 +184,7 @@ it("defers colliding dependency components together so blocked children never la
         }),
       },
     }),
-    config: { get: () => ({ ...DEFAULT_CONFIG, agent: "claude" }) },
+    config: { get: () => ({ ...DEFAULT_CONFIG, runners: { rex: { agent: "claude" } } }) },
   });
 
   await mill.reconcile();
@@ -411,7 +411,7 @@ it("prepare backfills legacy metadata without starting queued jobs until start r
         }),
       },
     }),
-    config: { get: () => ({ ...DEFAULT_CONFIG, agent: "claude" }) },
+    config: { get: () => ({ ...DEFAULT_CONFIG, runners: { rex: { agent: "claude" } } }) },
   });
 
   expect(getJob(db, job.key)).toMatchObject({
@@ -506,7 +506,7 @@ it("enforces per-checkout concurrency limits rather than using the oldest row's 
       get: () => ({
         ...DEFAULT_CONFIG,
         concurrency: 4,
-        agent: "claude",
+        runners: { rex: { agent: "claude" } },
         repos: {
           [cloneA]: { concurrency: 3 },
           [cloneB]: { concurrency: 1 },
@@ -582,7 +582,7 @@ it("keeps jobs blocked when a persisted dependency points outside their repoId g
         }),
       },
     }),
-    config: { get: () => ({ ...DEFAULT_CONFIG, agent: "claude" }) },
+    config: { get: () => ({ ...DEFAULT_CONFIG, runners: { rex: { agent: "claude" } } }) },
   });
 
   mill.schedule();

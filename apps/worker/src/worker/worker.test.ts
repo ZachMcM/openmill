@@ -24,7 +24,7 @@ import { createClient } from "../http/client.ts";
 import { attachSession } from "../mill/session-attachment.ts";
 import { launch } from "../mill/session.ts";
 import { makeMillDeps, makeRunner, makeStateSync } from "../mill/test-helpers.ts";
-import { writeConfigValue } from "../sys/config-store.ts";
+import { writeRunnerConfigValue, writeConfigValue } from "../sys/config-store.ts";
 import { findLiveDaemonOwner, stopLocalServer } from "./local-server.ts";
 import { WorkerStateSync } from "./state-sync.ts";
 
@@ -166,9 +166,9 @@ describe("Worker over StateClient", () => {
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
 
     // Configure local execution defaults for each worker.
-    await writeConfigValue(resolvePaths(homeA).config, "agent", "codex");
+    await writeRunnerConfigValue(resolvePaths(homeA).config, "rex", "agent", "codex");
     await writeConfigValue(resolvePaths(homeA).config, "workerName", "mac-studio");
-    await writeConfigValue(resolvePaths(homeB).config, "agent", "claude");
+    await writeRunnerConfigValue(resolvePaths(homeB).config, "rex", "agent", "claude");
     await writeConfigValue(resolvePaths(homeB).config, "workerName", "linux-box");
 
     const stateServer = await startStateServer({ version: "0.9.0-test", home: serverHome });
@@ -1071,7 +1071,7 @@ describe("Worker over StateClient", () => {
     const { repoA } = createSharedRepos(root);
 
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-    await writeConfigValue(resolvePaths(root).config, "agent", "claude");
+    await writeRunnerConfigValue(resolvePaths(root).config, "rex", "agent", "claude");
 
     const readyGate = Promise.withResolvers<void>();
     const readyStarted = Promise.withResolvers<void>();
@@ -1139,7 +1139,7 @@ describe("Worker over StateClient", () => {
     const { repoA } = createSharedRepos(root);
 
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-    await writeConfigValue(resolvePaths(root).config, "agent", "claude");
+    await writeRunnerConfigValue(resolvePaths(root).config, "rex", "agent", "claude");
 
     let interrupts = 0;
     const live = new Set<string>();
@@ -1233,7 +1233,7 @@ describe("Worker over StateClient", () => {
     const { repoA } = createSharedRepos(root);
 
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-    await writeConfigValue(resolvePaths(root).config, "agent", "claude");
+    await writeRunnerConfigValue(resolvePaths(root).config, "rex", "agent", "claude");
 
     let closedSession = false;
     let merged = false;

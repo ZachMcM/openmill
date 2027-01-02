@@ -11,7 +11,14 @@ export interface ExecutionSettings {
 // A missing key inherits, and null clears an inherited value.
 export type ExecutionOverrides = Partial<ExecutionSettings>;
 
-type ExecutionBase = ExecutionOverrides & Pick<ExecutionSettings, "runner">;
+export interface RunnerConfig {
+  agent?: string | null;
+  model?: string | null;
+  effort?: string | null;
+}
+
+export type RunnerConfigs = Partial<Record<RunnerName, RunnerConfig>>;
+type ExecutionBase = ExecutionOverrides & { runner: RunnerName; runners?: RunnerConfigs };
 
 // What re-adding an unstarted job starts from, or undefined when it was saved for a runner or agent
 // that can't be used any more.
@@ -32,12 +39,22 @@ export function savedExecution({
 // Applies layers from lowest to highest precedence. An agent belongs to its runner, and a model and
 // effort belong to their agent, so a layer that changes one drops what it inherited below it.
 export function resolveExecution(
-  { runner, agent = null, model = null, effort = null }: ExecutionBase,
+  base: ExecutionBase,
   ...layers: readonly ExecutionOverrides[]
 ): ExecutionSettings {
-  let settings: ExecutionSettings = { runner, agent, model, effort };
+  const defaults = (runner: RunnerName): ExecutionSettings => {
+    const { agent = null, model = null, effort = null } = base.runners?.[runner] ?? {};
+
+    return { runner, agent, model, effort };
+  };
+  // A queued job's saved settings take precedence until it switches runners.
+  let settings = applyLayer(defaults(base.runner), base);
 
   for (const layer of layers) {
+    if (layer.runner !== undefined && layer.runner !== settings.runner) {
+      settings = defaults(layer.runner);
+    }
+
     settings = applyLayer(settings, layer);
   }
 
@@ -45,10 +62,9 @@ export function resolveExecution(
 }
 
 function applyLayer(inherited: ExecutionSettings, layer: ExecutionOverrides): ExecutionSettings {
-  const { runner = inherited.runner } = layer;
-  const sameRunner = runner === inherited.runner;
-  const { agent = sameRunner ? inherited.agent : null } = layer;
-  const sameAgent = sameRunner && agent === inherited.agent;
+  const { runner } = inherited;
+  const { agent = inherited.agent } = layer;
+  const sameAgent = agent === inherited.agent;
   const {
     model = sameAgent ? inherited.model : null,
     effort = sameAgent ? inherited.effort : null,

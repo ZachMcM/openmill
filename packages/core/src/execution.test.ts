@@ -60,3 +60,24 @@ it("treats setting an agent where there was none as a change", () => {
     effort: null,
   });
 });
+
+it("switches to the requested runner's defaults even on a saved job", () => {
+  const runners = {
+    rex: { agent: "codex", model: "gpt" },
+    other: { model: "direct", effort: "low" },
+  };
+
+  expect(resolveExecution({ ...base, runners })).toEqual(base);
+  expect(resolveExecution({ ...base, runners }, { runner: other }, { model: null })).toEqual({
+    runner: other,
+    agent: null,
+    model: null,
+    effort: "low",
+  });
+  expect(resolveExecution({ runner: other, runners }, { runner: "rex" })).toEqual({
+    runner: "rex",
+    agent: "codex",
+    model: "gpt",
+    effort: null,
+  });
+});

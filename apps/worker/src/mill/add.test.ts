@@ -24,7 +24,7 @@ import { ApiError } from "../http/errors.ts";
 import { addBatch, addJob } from "./add.ts";
 import { TEST_WORKER_ID, makeMillDeps, makeRunner } from "./test-helpers.ts";
 
-const CONFIG: Config = { ...DEFAULT_CONFIG, agent: "claude" };
+const CONFIG: Config = { ...DEFAULT_CONFIG, runners: { rex: { agent: "claude" } } };
 
 let db: Db;
 const tempDirs: string[] = [];
@@ -512,7 +512,7 @@ describe("addBatch", () => {
     );
     expect(listJobs(db)).toEqual([]);
 
-    const codex: Config = { ...DEFAULT_CONFIG, agent: "codex" };
+    const codex: Config = { ...DEFAULT_CONFIG, runners: { rex: { agent: "codex" } } };
 
     await addJob(ctx, promptReq(repo, { id: "job", effort: "high" }), codex);
     expect(stored()).toMatchObject({ runner: "rex", agent: "codex", model: null });
@@ -545,8 +545,8 @@ describe("addBatch", () => {
     });
     const config: Config = {
       ...DEFAULT_CONFIG,
-      agent: "codex",
-      repos: { [app]: { runner: "rex", agent: "claude", model: "opus", effort: "high" } },
+      runners: { rex: { agent: "codex" } },
+      repos: { [app]: { runners: { rex: { agent: "claude", model: "opus", effort: "high" } } } },
     };
 
     await addBatch(
@@ -596,8 +596,8 @@ describe("addBatch", () => {
     const ctx = makeMillDeps({ db });
     const config: Config = {
       ...DEFAULT_CONFIG,
-      model: "global",
-      repos: { [repo]: { runner: "rex", agent: "claude", model: "opus", effort: "high" } },
+      runners: { rex: { model: "global" } },
+      repos: { [repo]: { runners: { rex: { agent: "claude", model: "opus", effort: "high" } } } },
     };
 
     await addBatch(
@@ -632,10 +632,7 @@ describe("addBatch", () => {
     const ctx = makeMillDeps({ db });
     const config: Config = {
       ...DEFAULT_CONFIG,
-      runner: "rex",
-      agent: "claude",
-      model: "opus",
-      effort: "high",
+      runners: { rex: { agent: "claude", model: "opus", effort: "high" } },
     };
 
     await addJob(ctx, promptReq(repo, { id: "job", model: null }), config);

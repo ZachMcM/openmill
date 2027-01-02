@@ -441,9 +441,9 @@ function planRepoBatch(
     }
 
     // A queued job keeps the settings it was added with, even if the config has changed since.
-    const base =
-      (action === "updated" && ownedJob && savedExecution(ownedJob)) ||
-      resolveRepoConfig(config, item.repoPath);
+    const repo = resolveRepoConfig(config, item.repoPath);
+    const saved = action === "updated" && ownedJob && savedExecution(ownedJob);
+    const base = saved ? { ...saved, runners: repo.runners } : repo;
     const settings = resolveRunnerSettings(ctx.runners, base, [...defaults, item.request]);
 
     if (!settings.ok) {

@@ -244,11 +244,16 @@ need to be running, and other machines on the same server aren't affected. Pass 
 target per-repo overrides under `repos[<absolute-path>]`.
 
 ```sh
-openmill config list [--repo <path>]
-openmill config get <key> [--repo <path>]
-openmill config set <key> <value> [--repo <path>]
-openmill config unset <key> [--repo <path>]
+openmill config list [--repo <path>] [--runner <name>]
+openmill config get <key> [--repo <path>] [--runner <name>]
+openmill config set <key> <value> [--repo <path>] [--runner <name>]
+openmill config unset <key> [--repo <path>] [--runner <name>]
 ```
+
+Use `--runner <name>` to inspect or edit `agent`, `model` and `effort` in `runners.<name>`
+without changing the default runner. Omit it to use the repo or global default. The repo-only
+`worktree_setup` command applies across runners when openmill creates the worktree. The old
+`rex_worktree_setup` spelling still works with a warning.
 
 `config list --repo` says where each value comes from, including when the repo's own agent clears a
 global one. For `agent`, `model`, and `effort`, `config set <key> default` saves `null`, which
@@ -288,9 +293,9 @@ built-in default, a global override, or a repo override. `openmill prompt set` a
 
 ### `openmill runner [rex]`
 
-Show or change where new jobs run by default. With no argument, it prints the global runner, agent,
-model, and effort. Repos with their own `runner` or `agent` keep them. Change those with `openmill
-config set <key> <value> --repo <path>`.
+With no argument, `openmill runner` prints the default runner and its settings, followed by
+other configured runners. Pass `--repo <path>` to show or change a repo's default. Switching
+runners keeps the settings saved for each one.
 
 | Flag             | Description                                                                                     |
 | ---------------- | ----------------------------------------------------------------------------------------------- |

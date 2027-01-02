@@ -10,7 +10,8 @@ import {
   setActiveServer,
   unsetConfigValue,
   writeConfigValue,
-  writeRepoConfigValue,
+  writeRunnerConfigValue,
+  unsetRunnerConfigValue,
   writeRunnerSettings,
   writeServerProfiles,
   writeSetupFields,
@@ -37,11 +38,13 @@ function stored(): Record<string, unknown> {
 it("keeps null through a write and read, and removes it when unset", async () => {
   save({ runner: "rex", model: "opus" });
 
-  await writeRepoConfigValue(path, "/work/app", "model", null);
-  expect(stored().repos).toEqual({ "/work/app": { model: null } });
-  expect((await readConfig(path)).repos).toEqual({ "/work/app": { model: null } });
+  await writeRunnerConfigValue(path, "rex", "model", null, "/work/app");
+  expect(stored().repos).toEqual({ "/work/app": { runners: { rex: { model: null } } } });
+  expect((await readConfig(path)).repos).toEqual({
+    "/work/app": { runners: { rex: { model: null } } },
+  });
 
-  await writeRepoConfigValue(path, "/work/app", "model", undefined);
+  await unsetRunnerConfigValue(path, "rex", "model", "/work/app");
   expect(stored()).not.toHaveProperty("repos");
 });
 
@@ -49,12 +52,13 @@ it("removes settings that belong to a replaced agent", async () => {
   const rex = { runner: "rex", agent: "claude", model: "opus", effort: "high" };
 
   save(rex);
+  await writeRunnerConfigValue(path, "rex", "agent", " claude ");
   await writeSetupFields(path, { runner: "rex", agent: "claude" });
   await writeSetupFields(path, { setupComplete: true });
-  expect(stored()).toMatchObject(rex);
+  expect(stored().runners).toEqual({ rex: { agent: "claude", model: "opus", effort: "high" } });
 
   await writeSetupFields(path, { runner: "rex", agent: "codex" });
-  expect(stored()).toMatchObject({ runner: "rex", agent: "codex" });
+  expect(stored().runners).toEqual({ rex: { agent: "codex" } });
   expect(stored()).not.toHaveProperty("model");
   expect(stored()).not.toHaveProperty("effort");
 });
@@ -66,20 +70,25 @@ it("removes only the settings saved for the agent that a config edit replaces", 
 
   save({
     ...rex,
-    repos: { [app]: { agent: "claude", model: "sonnet", effort: "low", base: "dev" } },
+    repos: {
+      [app]: { agent: "claude", model: "sonnet", effort: "low", base: "dev" },
+    },
   });
 
-  await writeConfigValue(path, "model", "haiku");
-  expect(stored()).toMatchObject({ model: "haiku", effort: "high" });
+  await writeRunnerConfigValue(path, "rex", "model", "haiku");
+  expect(stored().runners).toMatchObject({ rex: { model: "haiku", effort: "high" } });
 
-  await writeRepoConfigValue(path, app, "agent", undefined);
-  expect(await repo()).toEqual({ model: "sonnet", effort: "low", base: "dev" });
+  await unsetRunnerConfigValue(path, "rex", "agent", app);
+  expect(await repo()).toEqual({
+    runners: { rex: { model: "sonnet", effort: "low" } },
+    base: "dev",
+  });
 
-  await writeRepoConfigValue(path, app, "agent", "codex");
-  expect(await repo()).toEqual({ agent: "codex", base: "dev" });
+  await writeRunnerConfigValue(path, "rex", "agent", "codex", app);
+  expect(await repo()).toEqual({ runners: { rex: { agent: "codex" } }, base: "dev" });
 
-  await writeConfigValue(path, "agent", null);
-  expect(stored()).toMatchObject({ runner: "rex", agent: null });
+  await writeRunnerConfigValue(path, "rex", "agent", null);
+  expect(stored().runners).toEqual({ rex: { agent: null } });
   expect(stored()).not.toHaveProperty("model");
   expect(stored()).not.toHaveProperty("effort");
 });
@@ -93,15 +102,14 @@ it("removes old T3 Code settings on the first write and keeps the ones saved aft
     repos: { "/work/app": { runner: "t3", agent: "codex", model: "gpt", base: "dev" } },
   });
 
-  await writeConfigValue(path, "agent", "claude");
-  await writeConfigValue(path, "model", "sonnet");
+  await writeRunnerConfigValue(path, "rex", "agent", "claude");
+  await writeRunnerConfigValue(path, "rex", "model", "sonnet");
 
   expect(stored()).toEqual({
     $schema: "./config.schema.json",
     setupComplete: true,
     runner: "rex",
-    agent: "claude",
-    model: "sonnet",
+    runners: { rex: { agent: "claude", model: "sonnet" } },
     prompts: { feature: "Mine." },
     repos: { "/work/app": { base: "dev" } },
   });
@@ -163,10 +171,36 @@ it("reloads config and fires onChange when config.json is modified on disk", asy
     await changed.promise;
     expect(store.get().concurrency).toBe(5);
 
-    await writeConfigValue(path, "agent", "codex");
-    expect((await store.refresh()).agent).toBe("codex");
-    expect(store.get().agent).toBe("codex");
+    await writeRunnerConfigValue(path, "rex", "agent", "codex");
+    expect((await store.refresh()).runners.rex?.agent).toBe("codex");
+    expect(store.get().runners.rex?.agent).toBe("codex");
   } finally {
     store.close();
   }
+});
+
+it("migrates both scopes on a runner switch and keeps explicit replacements", async () => {
+  save({
+    runner: "rex",
+    agent: "claude",
+    model: "opus",
+    repos: { "/repo": { model: "local", rex_worktree_setup: "install" } },
+  });
+  await writeRunnerSettings(path, { runner: "rex" }, "/repo");
+  expect(stored()).toEqual({
+    $schema: "./config.schema.json",
+    runner: "rex",
+    runners: { rex: { agent: "claude", model: "opus" } },
+    repos: {
+      "/repo": { runner: "rex", runners: { rex: { model: "local" } }, worktree_setup: "install" },
+    },
+  });
+  await writeRunnerSettings(path, { runner: "rex", agent: "codex", effort: "high" }, "/repo");
+  expect(stored().repos).toEqual({
+    "/repo": {
+      runner: "rex",
+      runners: { rex: { agent: "codex", effort: "high" } },
+      worktree_setup: "install",
+    },
+  });
 });

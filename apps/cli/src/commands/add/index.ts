@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import * as p from "@clack/prompts";
-import { fallbackIdPrefix } from "@openmill/core";
+import { fallbackIdPrefix, resolveExecution } from "@openmill/core";
 import { ApiClientError, type Client } from "@openmill/worker/client";
 import { Command } from "commander";
 import pc from "picocolors";
@@ -10,11 +10,12 @@ import {
   type ExecutionFlags,
 } from "../../lib/agent-option.ts";
 import { connect } from "../../lib/connect.ts";
-import { warnUnusableAgents } from "../../lib/settings.ts";
+import { readConfigSnapshot } from "../../lib/config-prompts.ts";
+import { settingsLabel, warnUnusableAgents } from "../../lib/settings.ts";
 import { collectOption, resolveTargetInput, type ResolvedTargetInput } from "../../lib/target.ts";
 import { answer, Cancelled, isInteractive, spin } from "../../lib/ui.ts";
 import { addBatchFromInput } from "./batch.ts";
-import { promptAdd, type AddOptions } from "./prompts.ts";
+import { savedForAdd, promptAdd, type AddOptions } from "./prompts.ts";
 
 interface AddCommandOptions extends Omit<AddOptions, "agent">, ExecutionFlags {
   batch?: string;
@@ -157,6 +158,22 @@ export function addCommand(): Command {
       const resolved = resolveTargetInput(target, options, process.cwd());
       const client = await connect();
       const label = resolved.id ?? fallbackIdPrefix(resolved.target.kind);
+
+      if (options.runner) {
+        const path = resolve(options.repo ?? process.cwd());
+        const [{ config, repo }, jobs] = await Promise.all([
+          readConfigSnapshot(path),
+          fetchActiveJobs(client, path),
+        ]);
+        const id =
+          resolved.id ?? (await client.jobs.suggestId({ repo: path, target: resolved.target })).id;
+        const saved = await savedForAdd(client, jobs, id);
+        const defaults = repo?.resolved ?? config;
+        const base = saved ? { ...saved, runners: defaults.runners } : defaults;
+
+        console.log(pc.dim(settingsLabel(resolveExecution(base, options))));
+      }
+
       const job = await spin(`queuing ${label}`, () => submit(client, resolved, options));
 
       console.log(`${pc.green(job.action)} ${pc.bold(job.id)}`);

@@ -18,7 +18,7 @@ export interface SessionState {
 }
 
 export interface WorktreeSetup {
-  // The repo's rex_worktree_setup command, which only ever comes from the user's own config.
+  // The repo's worktree_setup command, which only ever comes from the user's own config.
   worktreeSetup?: string;
   // Called after the command succeeds, before the session opens.
   onWorktreeSetup?: () => void | Promise<void>;

@@ -2,6 +2,8 @@ import {
   HAND_OFF_STATES,
   REQUEUEABLE_STATES,
   RUNNER_LABELS,
+  runnerManagesWorktree,
+  DEFAULT_CONFIG,
   resolveRepoConfig,
   type CancelResult,
   type Config,
@@ -176,7 +178,7 @@ export async function requeueJobById(
     ) {
       // The agent taking over never read its prompt, so reopening its session would leave it idle.
       if (current.takeover) {
-        await rerunWith(ctx, current, {});
+        await rerunWith(ctx, current, {}, config);
 
         return { state: "queued" };
       }
@@ -198,6 +200,7 @@ export async function handoffJobById(
   id: string,
   request: HandoffRequest,
   selector?: JobSelector,
+  config: Config = DEFAULT_CONFIG,
 ): Promise<HandoffResult> {
   const query = await resolveSelectorQuery(selector);
   const detail = await ctx.state.client().jobs.get(id, query);
@@ -245,7 +248,7 @@ export async function handoffJobById(
     );
   }
 
-  return rerunWith(ctx, current, request);
+  return rerunWith(ctx, current, request, config);
 }
 
 function canReopenNeedsInput(
@@ -294,7 +297,9 @@ async function reopenNeedsInput(
     const threadId = job.threadId;
     const replacement = await runner.reopen!({
       ...sessionRef(job, threadId, ctx.state.latestRun(job.key)),
-      worktreeSetup: resolveRepoConfig(config, job.repoPath).rex_worktree_setup,
+      worktreeSetup: runnerManagesWorktree(job.runner)
+        ? undefined
+        : resolveRepoConfig(config, job.repoPath).worktree_setup,
       isCurrent: () => canReopenNeedsInput(ctx.state.getJob(job.key), threadId),
     });
 

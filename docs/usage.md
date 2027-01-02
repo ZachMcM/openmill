@@ -14,6 +14,10 @@ openmill runner rex --agent claude   # check Rex and Claude Code, and make them 
 openmill config set agent codex      # change the default agent
 ```
 
+The CLI saves these defaults in `runners.rex`. Use `openmill config list --runner rex --repo .`
+to see which settings the repo inherits from the global `runners.<name>` block. To prepare new
+worktrees, run `openmill config set worktree_setup "pnpm install" --repo .`.
+
 These settings are the global defaults. You can override them for one repo or one job:
 
 ```sh

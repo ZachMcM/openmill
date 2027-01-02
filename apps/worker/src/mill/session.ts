@@ -163,7 +163,9 @@ async function startRun(
       () => {},
     );
   const setup = {
-    worktreeSetup: resolveRepoConfig(config, job.repoPath).rex_worktree_setup,
+    worktreeSetup: runnerManagesWorktree(job.runner)
+      ? undefined
+      : resolveRepoConfig(config, job.repoPath).worktree_setup,
     // Otherwise a long setup would use up the time the agent has to start.
     onWorktreeSetup: markDelivered,
   };

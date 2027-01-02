@@ -73,11 +73,14 @@ JSON
 The agent starts without your conversation, so put the context it needs in the prompt or file. Set
 an `id` when another job depends on it. `deps` can also name jobs openmill already has.
 
+Use `openmill config list --repo . --runner rex` to inspect inherited settings. Global and repo
+defaults live in `runners.<name>`. The repo's `worktree_setup` runs when openmill creates a worktree.
+
 Jobs use the agent, model, and effort the user configured. Leave them out unless the user asks for
 something else. Then pass only what they named, with `--agent`, `--model`, and `--effort`, or the
 same keys in batch JSON:
 
-- Every job needs an agent: `claude`, `codex`, `pi`, `grok`, or `agy`.
+- Rex jobs need an agent, one of `claude`, `codex`, `pi`, `grok`, or `agy`.
 - Another agent doesn't inherit the configured model or effort.
 - Model names are passed through unchecked, so don't guess one. If no agent is configured, ask the
   user which to use.
