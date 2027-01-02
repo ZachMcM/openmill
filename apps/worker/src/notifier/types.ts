@@ -7,7 +7,8 @@ export interface NotificationPayload {
   pr_url: string | null;
   thread_link?: string | null;
   session_label: string | null;
-  show: string;
+  // The command that opens the job's session, or shows the job if it has none.
+  open: string;
 }
 
 export const EVENT_LABELS: Record<NotificationEvent, string> = {

@@ -47,8 +47,8 @@ Package exports:
 
 `apps/cli/src/program.ts` only registers commands, and `index.ts` runs them. Each command lives in
 `src/commands/`, and shared helpers live in `src/lib/`. The commands are `add`, `adopt`, `ls`,
-`watch`, `show`, `cancel`, `requeue`, `handoff`, `needs-input`, `prune`, `config`, `prompt`, `runner`,
-`skill`, `server`, `worker`, `install`, `doctor`, `update`, and `uninstall`.
+`watch`, `show`, `attach`, `cancel`, `requeue`, `handoff`, `needs-input`, `prune`, `config`,
+`prompt`, `runner`, `skill`, `server`, `worker`, `install`, `doctor`, `update`, and `uninstall`.
 
 ## Commands
 

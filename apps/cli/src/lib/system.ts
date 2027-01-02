@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { constants } from "node:os";
 
 export async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -47,6 +48,44 @@ export function runInherited(command: string, args: string[]): Promise<number> {
     spawn(command, args, { stdio: "inherit" })
       .on("error", reject)
       .on("close", (code) => resolve(code ?? 1));
+  });
+}
+
+// Hands the terminal to another program until it exits, and returns its exit status.
+export function runAttached(
+  command: string,
+  args: string[],
+  { cwd }: { cwd?: string } = {},
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd, stdio: "inherit" });
+    const forward = (signal: NodeJS.Signals) => child.kill(signal);
+    const handlers = [
+      // The terminal sends these two to the child as well, which decides what they mean.
+      ["SIGINT", () => {}],
+      ["SIGQUIT", () => {}],
+      ["SIGTERM", forward],
+      ["SIGHUP", forward],
+    ] as const;
+
+    for (const [signal, handler] of handlers) {
+      process.on(signal, handler);
+    }
+
+    const cleanUp = () => {
+      for (const [signal, handler] of handlers) {
+        process.off(signal, handler);
+      }
+    };
+
+    child.once("error", (error) => {
+      cleanUp();
+      reject(new Error(`couldn't run ${command}: ${error.message}`));
+    });
+    child.once("close", (code, signal) => {
+      cleanUp();
+      resolve(code ?? (signal ? 128 + constants.signals[signal] : 1));
+    });
   });
 }
 

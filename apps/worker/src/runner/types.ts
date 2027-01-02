@@ -1,4 +1,9 @@
-import { RUNNER_LABELS, type ExecutionSettings, type RecordedRunner } from "@openmill/core";
+import {
+  RUNNER_LABELS,
+  type ExecutionSettings,
+  type RecordedRunner,
+  type SessionAttachTarget,
+} from "@openmill/core";
 import type { WorktreeOwner } from "../sys/git.ts";
 
 export interface SessionState {
@@ -77,6 +82,11 @@ export interface SessionRef {
   callerSessionId: string | null;
 }
 
+export interface AttachInput extends SessionRef {
+  threadLink: string | null;
+  sessionLabel: string | null;
+}
+
 export type TranscriptQuery = Pick<SessionRef, "agent" | "agentSessionId" | "worktreePath">;
 
 export interface ReopenInput extends SessionRef, WorktreeSetup {
@@ -144,6 +154,11 @@ export interface Runner {
   reopen?(input: ReopenInput): Promise<SessionReplacement | undefined>;
   // Returns a human-readable location label for an existing session, or null if unavailable.
   describeSession?(threadId: string): Promise<string | null>;
+  // Says how the user can open the session, or null to use the job's saved link or label.
+  // Must not change anything, and throws if the session is known to be closed.
+  attachTarget?(session: AttachInput): Promise<SessionAttachTarget | null>;
+  // Brings a session that is already open to the front. Returns false if it's gone.
+  focus?(threadId: string): Promise<boolean>;
   // Finds the file an agent saved a job's conversation in, for another agent to read.
   findTranscript?(session: TranscriptQuery): Promise<string | undefined>;
   show(threadId: string): Promise<SessionLookup>;

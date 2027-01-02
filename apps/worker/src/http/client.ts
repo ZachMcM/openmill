@@ -65,6 +65,16 @@ export function createClient(socketPath: string) {
         unwrapResponse(api.jobs["needs-input"].$post({ json })),
       get: (id: string, selector?: JobSelector) =>
         unwrapResponse(api.jobs[":id"].$get(jobRequest(id, selector))),
+      attach: (id: string, selector?: JobSelector, { focus = false } = {}) => {
+        const { param, query } = jobRequest(id, selector);
+
+        return unwrapResponse(
+          api.jobs[":id"].attach.$get({
+            param,
+            query: { ...query, focus: focus ? "true" : undefined },
+          }),
+        );
+      },
       cancel: (id: string, selector?: JobSelector) =>
         unwrapResponse(api.jobs[":id"].cancel.$post(jobRequest(id, selector))),
       requeue: (id: string, selector?: JobSelector) =>

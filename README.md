@@ -95,6 +95,7 @@ Watch jobs from the terminal:
 openmill ls
 openmill watch
 openmill show eng-142                # where it runs, its Rex tab, branch, and PR
+openmill attach eng-142              # open its agent's session
 openmill prune --dry-run
 ```
 

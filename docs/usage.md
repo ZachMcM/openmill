@@ -68,7 +68,9 @@ longer name is cut to fit.
 You can type to the agent at any time. openmill notices the new turn and waits for it to finish.
 
 - `openmill show <id>` prints the job's `worker`, the machine it runs on, and its `session`, which
-  is the Rex session and tab name. Go to that tab in Rex to talk to the agent.
+  is the Rex session and tab name.
+- `openmill attach <id>`, or `openmill open <id>`, selects that tab in Rex so you can talk to the
+  agent. Run it on the job's own machine.
 - `openmill cancel <id>` interrupts the agent's turn and leaves the agent open in its tab. If Pi is
   waiting for an answer, it closes the tab instead, because dismissing Pi's trust prompt would start
   the job. Cancelling at Antigravity's trust prompt also ends the agent.
@@ -90,7 +92,7 @@ Rex jobs start in the most automatic mode that still has a safety check, if the 
 
 When the agent still needs you, for a question, a permission, a sign-in, or a prompt to trust the
 repo, the job moves to `needs_input` and you get a notification. Answer in the job's tab, which
-`openmill show <id>` names.
+`openmill attach <id>` opens.
 
 Each job runs in a new worktree, which some agents ask you to trust:
 
@@ -263,8 +265,8 @@ openmill add --interactive --id billing-migration --deps eng-141
 ```
 
 openmill creates the stacked git worktree and starts a Rex tab without the automatic PR workflow
-instructions. Find the tab with `openmill show billing-migration` and work in it as usual. Once you
-open a draft PR on that branch, openmill picks it up automatically, watches CI and reviews, runs
+instructions. Open the tab with `openmill attach billing-migration` and work in it as usual. Once
+you open a draft PR on that branch, openmill picks it up automatically, watches CI and reviews, runs
 follow-ups, and unblocks any jobs that depend on `billing-migration`.
 
 ## Watching and managing jobs
@@ -282,6 +284,7 @@ openmill watch                          # live interactive terminal view over SS
 openmill show eng-142                   # Rex tab, worktree, branch, PR, and runner details
 openmill show eng-142 --runs            # also list every run, its trigger, and its result
 openmill show eng-142 --json            # job details and run history as JSON
+openmill attach eng-142                 # open the agent's session
 openmill cancel eng-142                 # cancel the job, and interrupt its turn
 openmill requeue eng-142                # retry a failed job, or settle or reopen a needs_input job
 openmill handoff eng-142 codex          # have another agent continue the job
@@ -300,8 +303,8 @@ the worker restarts. In a terminal, move through jobs with `↑`/`↓` or `j`/`k
 `enter` to show the job's details, `p` to open the PR, `r` to requeue, `c` to cancel (with
 confirmation), or `q` to exit.
 
-When a job is in `needs_input`, its reason says what it's waiting for. Find its tab with `openmill
-show <id>` and reply there. An agent can ask a question even after it opens its PR, and the job
+When a job is in `needs_input`, its reason says what it's waiting for. Open its tab with `openmill
+attach <id>` and reply there. An agent can ask a question even after it opens its PR, and the job
 waits for your answer. See [Questions from the agent](./how-it-works.md#questions-from-the-agent).
 
 `openmill prune` deletes finished jobs and removes the worktrees and branches of closed and

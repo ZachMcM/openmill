@@ -195,20 +195,19 @@ export async function requeueJobById(
   return { state };
 }
 
-export async function handoffJobById(
+// For commands that only work on the machine that runs the job.
+export async function resolveOwnedJob(
   ctx: MillDeps,
   id: string,
-  request: HandoffRequest,
-  selector?: JobSelector,
-  config: Config = DEFAULT_CONFIG,
-): Promise<HandoffResult> {
-  const query = await resolveSelectorQuery(selector);
-  const detail = await ctx.state.client().jobs.get(id, query);
+  selector: JobSelector | undefined,
+  command: string,
+): Promise<StateJob> {
+  const detail = await showJobById(ctx, id, selector);
 
   if (detail.workerId !== ctx.workerId) {
     throw new ApiError(
       409,
-      `${detail.id} belongs to worker ${detail.workerName ?? detail.workerId ?? "another worker"}; run handoff on that worker`,
+      `${detail.id} belongs to worker ${detail.workerName ?? detail.workerId ?? "another worker"}; run ${command} on that worker`,
     );
   }
 
@@ -220,6 +219,17 @@ export async function handoffJobById(
     throw new ApiError(404, `no job with id ${detail.id}`);
   }
 
+  return job;
+}
+
+export async function handoffJobById(
+  ctx: MillDeps,
+  id: string,
+  request: HandoffRequest,
+  selector?: JobSelector,
+  config: Config = DEFAULT_CONFIG,
+): Promise<HandoffResult> {
+  const job = await resolveOwnedJob(ctx, id, selector, "handoff");
   const moved = (await detectHandFinished(ctx, [job])).has(job.key);
   const current = ctx.state.getJob(job.key);
 

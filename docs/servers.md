@@ -113,8 +113,8 @@ If you cancel a job while its machine is offline, `prune` skips it until that wo
 stops the agent. Run `prune` again after that.
 
 Only a job's own worker launches it, sends follow-ups, and restacks it. If that machine is off, its
-jobs wait. [`openmill handoff`](./cli.md#openmill-handoff-id-agent) also has to run on the job's own
-machine.
+jobs wait. [`openmill handoff`](./cli.md#openmill-handoff-id-agent) and [`openmill
+attach`](./cli.md#openmill-attach-id) also have to run on the job's own machine.
 
 ## Stop and restart
 

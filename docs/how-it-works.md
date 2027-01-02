@@ -252,7 +252,7 @@ changes, or the branch has commits that aren't on `origin`, and logs the reason 
 openmill sends native desktop notifications when a PR is opened, checks pass, committed changes are
 waiting for a push, follow-up attempts are exhausted, or a job fails or needs input. On macOS,
 notifications come from `~/.openmill/Openmill.app` and clicking a banner opens the PR, if the job
-has one. Use `openmill show <id>` to find the tab. The machine that runs the job sends its
+has one. Use `openmill attach <id>` to open the tab. The machine that runs the job sends its
 notifications. On Linux, notifications use `notify-send -a openmill -i <icon>`. See
 [Installation](./installation.md) for setup details.
 
