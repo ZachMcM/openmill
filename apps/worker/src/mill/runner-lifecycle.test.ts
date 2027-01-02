@@ -37,6 +37,7 @@ import { applyPrEvents } from "./pr-events.ts";
 import { savePrTitle } from "./pr-title.ts";
 import { launch } from "./session.ts";
 import { TEST_WORKER_ID, makeMillDeps, makeRunner } from "./test-helpers.ts";
+import { createSessionHandler } from "./session-handler.ts";
 import { applyGoneSession, applySession } from "./session-state.ts";
 
 const PR_URL = "https://github.com/org/repo/pull/42";
@@ -432,21 +433,47 @@ describe("cancel", () => {
   });
 });
 
-describe("a closed tab", () => {
-  it("stops the turn it left behind, but not one in a settled job's session", async () => {
-    const settled = addStarted({ id: "settled", state: "done", threadId: "block-2" });
-    const running = addStarted();
-    const stopped: string[] = [];
-    const ctx = makeDeps({
+function stopHandler(stopTurn: (threadId: string) => void) {
+  return createSessionHandler(
+    makeDeps({
       rex: makeRunner({
-        stopTurn: async ({ threadId }) => void stopped.push(threadId),
+        show: showWorking,
+        stopTurn: async ({ threadId }) => stopTurn(threadId),
       }),
+    }),
+  );
+}
+
+describe("a closed tab", () => {
+  it("doesn't settle the job until the turn it left behind has stopped", async () => {
+    const job = addStarted();
+    let fail = true;
+    const watched = { key: job.key, threadId: "block-1" };
+    const handle = stopHandler(() => {
+      if (fail) {
+        throw new Error("no service");
+      }
     });
 
-    await applyGoneSession(ctx, settled.key, "block-2");
+    await expect(handle(watched, "gone")).rejects.toThrow("no service");
+    expect(getJob(db, job.key)?.state).toBe("running");
+
+    fail = false;
+    await handle(watched, "gone");
+    expect(getJob(db, job.key)?.state).not.toBe("running");
+  });
+
+  it("stops a settled job's turn only if the worker saw its tab open", async () => {
+    const job = addStarted({ state: "done" });
+    const stopped: string[] = [];
+    const watched = { key: job.key, threadId: "block-1" };
+    const handle = stopHandler((threadId) => void stopped.push(threadId));
+
+    await handle(watched, "gone");
     expect(stopped).toEqual([]);
 
-    await applyGoneSession(ctx, running.key, "block-1");
+    await handle(watched, await showWorking());
+    await handle(watched, "gone");
     expect(stopped).toEqual(["block-1"]);
   });
 });

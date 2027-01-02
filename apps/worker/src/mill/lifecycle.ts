@@ -253,30 +253,6 @@ export async function closeSession(ctx: MillDeps, job: StateJob): Promise<void> 
   }
 }
 
-// A turn can outlive the tab the user closed. Once the job has settled, the session may be one that
-// the user opened themselves.
-export async function stopLeftoverTurn(
-  ctx: MillDeps,
-  key: number,
-  threadId: string,
-): Promise<void> {
-  const job = ctx.state.getJob(key);
-
-  if (
-    job?.threadId !== threadId ||
-    (job.state !== "running" && job.state !== "needs_input") ||
-    ctx.launches.isLaunching(key)
-  ) {
-    return;
-  }
-
-  try {
-    await ctx.runners[job.runner]?.stopTurn?.({ ...job, threadId });
-  } catch (error) {
-    ctx.log(`stopping the turn ${job.id} left behind failed: ${String(error)}`);
-  }
-}
-
 async function sessionRisk(ctx: MillDeps, job: StateJob): Promise<string | undefined> {
   if (!job.threadId) {
     return undefined;

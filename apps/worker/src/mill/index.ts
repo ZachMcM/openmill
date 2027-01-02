@@ -66,7 +66,7 @@ import { savePrTitle } from "./pr-title.ts";
 import { recoverLaunch } from "./recover.ts";
 import { jobsToLaunch } from "./scheduling.ts";
 import { launch } from "./session.ts";
-import { applyGoneSession, applySession } from "./session-state.ts";
+import { createSessionHandler } from "./session-handler.ts";
 import { recheckAt } from "./turns.ts";
 
 const HAND_OFF_CHECK_MS = 60_000;
@@ -155,15 +155,14 @@ export class Mill {
 
     this.followups = createFollowupRunner(this.ctx, config);
     this.pendingActions = createPendingActionHandler(this.ctx, this.followups);
+
+    const handleSession = createSessionHandler(this.ctx, refreshPr);
+
     this.sessions = new SessionWatcher({
       jobs: () => this.state.ownedJobs(),
       runners: options.runners,
       onSession: async (job, session) => {
-        if (session === "gone") {
-          await applyGoneSession(this.ctx, job.key, job.threadId, refreshPr);
-        } else {
-          await applySession(this.ctx, job.key, session, refreshPr);
-        }
+        await handleSession(job, session);
 
         // Waking the session watcher from its own check would make it check forever.
         this.advanceJobs();

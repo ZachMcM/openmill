@@ -27,7 +27,6 @@ import {
   inSession,
   notify,
   transition,
-  stopLeftoverTurn,
 } from "./lifecycle.ts";
 import { busy, hasNewerTurn, statusFields, syncRun, turnStatus } from "./turns.ts";
 
@@ -92,8 +91,6 @@ export async function applyGoneSession(
   threadId: string,
   refreshPr: RefreshPr = async () => undefined,
 ): Promise<void> {
-  await stopLeftoverTurn(ctx, key, threadId);
-
   const job = ctx.state.getJob(key);
 
   if (!job || job.threadId !== threadId || ctx.launches.isLaunching(key)) {

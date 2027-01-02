@@ -273,13 +273,24 @@ export function createRexRunner(
     });
     const opened = await openAgent(agent, session, command);
 
-    return opened
-      ? {
-          threadId: opened.blockId,
-          sessionLabel: opened.sessionLabel,
-          agentSessionId: agentSessionId ?? null,
-        }
-      : undefined;
+    if (!opened) {
+      return undefined;
+    }
+
+    const replacement = {
+      threadId: opened.blockId,
+      sessionLabel: opened.sessionLabel,
+      agentSessionId: agentSessionId ?? null,
+    };
+
+    // The cancel could only stop the session that this one replaces.
+    if (!session.isCurrent()) {
+      await close({ ...session, ...replacement });
+
+      return undefined;
+    }
+
+    return replacement;
   }
 
   async function describeBlock(blockId: string): Promise<StartedSession> {
