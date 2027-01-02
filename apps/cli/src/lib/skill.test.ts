@@ -29,7 +29,10 @@ describe("SKILL.md", () => {
     const used = code.flatMap((block) =>
       [...block.matchAll(/\bopenmill ([a-z-]+)/g)].map((match) => match[1]),
     );
-    const commands = createProgram().commands.map((command) => command.name());
+    const commands = createProgram().commands.flatMap((command) => [
+      command.name(),
+      ...command.aliases(),
+    ]);
 
     expect(used).toContain("add");
     expect(commands).toEqual(expect.arrayContaining(used));

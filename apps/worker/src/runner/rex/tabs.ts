@@ -64,6 +64,8 @@ export interface Tabs {
   rename(blockId: string, label: string): Promise<string>;
   // Formats a human-readable location label for the block's session and tab.
   describeTab(blockId: string): Promise<string>;
+  // Makes the block's tab the active one in its session. Returns false if the block is gone.
+  focus(blockId: string): Promise<boolean>;
   close(blockId: string): Promise<void>;
 }
 
@@ -299,5 +301,21 @@ export function createTabs(rex: Rex["call"], sessionFile: string): Tabs {
     );
   }
 
-  return { callerSessionId, open, find, rename, describeTab, close };
+  async function focus(blockId: string): Promise<boolean> {
+    try {
+      const { session_id: sessionId } = await inspectBlock(blockId);
+
+      await rex(["focus", "-s", sessionId, "--", blockId]);
+
+      return true;
+    } catch (error) {
+      if (isNotFound(error)) {
+        return false;
+      }
+
+      throw error;
+    }
+  }
+
+  return { callerSessionId, open, find, rename, describeTab, focus, close };
 }

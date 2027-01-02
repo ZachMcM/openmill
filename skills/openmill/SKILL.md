@@ -98,10 +98,12 @@ stacking choice that isn't obvious. Don't poll afterward unless the user asks.
 - A `needs_input` job may be waiting for the user to make a decision, even if its PR is open. Tell
   the user the reason from `openmill ls`, and where to answer. `openmill show <id>` has the job's
   `worker`, which is the machine, and `session`, which is the Rex session and tab. The details panel
-  in `openmill watch` has them too. Don't answer for them, and don't requeue the job unless they say
-  to. If the session is closed and there's no PR or a question is pending, requeueing reopens it, but
-  only from the job's own machine. If the session is open and there's a PR, requeueing clears the
-  question and moves the job to `done`.
+  in `openmill watch` has them too. On that machine, `openmill attach <id>` (or `openmill open <id>`)
+  opens the session for the user. Add `--print` to only print where it is, because without it the
+  command changes what the user sees or takes over the terminal. Don't answer for them, and don't
+  requeue the job unless they say to. If the session is closed and there's no PR or a question is
+  pending, requeueing reopens it, but only from the job's own machine. If the session is open and
+  there's a PR, requeueing clears the question and moves the job to `done`.
 - `openmill needs-input` is for the agent working on a job. Don't run it to manage jobs.
 - If a `failed` or `needs_input` job's agent can't finish, such as after a usage limit, another agent
   can continue in the same worktree with `openmill handoff <id> <agent>`, run on the job's own

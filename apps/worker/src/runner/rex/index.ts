@@ -424,6 +424,20 @@ export function createRexRunner(
       return tabs.describeTab(threadId).catch(() => null);
     },
 
+    async attachTarget({ threadId, jobId, sessionLabel }) {
+      const label = await tabs.describeTab(threadId).catch((error: unknown) => {
+        if (isNotFound(error)) {
+          throw new ApiError(409, `the Rex tab of ${jobId} is closed`);
+        }
+
+        return sessionLabel;
+      });
+
+      return label ? { kind: "label", label } : null;
+    },
+
+    focus: tabs.focus,
+
     async findTranscript({ agent: name, agentSessionId, worktreePath }) {
       const agent = requireAgent(name);
       const sessionId = agentSessionId ?? (await findConversation(agent, worktreePath));

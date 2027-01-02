@@ -1,3 +1,4 @@
+import { attachHint } from "@openmill/core";
 import { Command } from "commander";
 import pc from "picocolors";
 import { resolveJob } from "../lib/job-picker.ts";
@@ -32,6 +33,8 @@ export function showCommand(): Command {
         job.targetKind === "none" ? "interactive" : `${job.targetKind}: ${job.targetRef ?? ""}`;
       const mode: Array<[string, string]> = job.interactive ? [["mode", "interactive"]] : [];
       const link: Array<[string, string]> = job.threadLink ? [["threadLink", job.threadLink]] : [];
+      const hint = attachHint(job);
+      const attach: Array<[string, string]> = hint ? [["attach", hint]] : [];
       const title: Array<[string, string]> = job.prTitle ? [["title", job.prTitle]] : [];
       const fields: Array<[string, string]> = [
         ["id", pc.bold(job.id)],
@@ -47,6 +50,7 @@ export function showCommand(): Command {
         ["session", job.sessionLabel ?? "-"],
         ["thread", job.threadId ?? "-"],
         ...link,
+        ...attach,
         ["pr", job.prUrl ?? "-"],
         ...title,
         ["result", job.lastResult ? JSON.stringify(job.lastResult) : "-"],

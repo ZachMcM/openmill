@@ -2,6 +2,7 @@ import {
   addBatchRequestSchema,
   addRequestSchema,
   adoptRequestSchema,
+  attachQuerySchema,
   handoffRequestSchema,
   jobListQuerySchema,
   jobQuerySchema,
@@ -38,6 +39,9 @@ export function jobRoutes(mill: Mill) {
     )
     .get("/:id", validate("query", jobQuerySchema), async (c) =>
       c.json(await mill.show(c.req.param("id"), c.req.valid("query"))),
+    )
+    .get("/:id/attach", validate("query", attachQuerySchema), async (c) =>
+      c.json(await mill.attach(c.req.param("id"), c.req.valid("query"))),
     )
     .post("/:id/cancel", validate("query", jobQuerySchema), async (c) =>
       c.json(await mill.cancel(c.req.param("id"), c.req.valid("query"))),

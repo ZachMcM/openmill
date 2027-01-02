@@ -1,4 +1,9 @@
-import type { NotificationEvent, StateJob } from "@openmill/core";
+import {
+  attachHint,
+  runnerDescriptor,
+  type NotificationEvent,
+  type StateJob,
+} from "@openmill/core";
 import type { ConfigReader } from "../sys/config-store.ts";
 import { createDesktop } from "./desktop.ts";
 import type { NotificationPayload } from "./types.ts";
@@ -14,7 +19,7 @@ export interface NotifyOptions {
 
 export function notificationPayload(
   event: NotificationEvent,
-  job: Pick<StateJob, "id" | "prUrl" | "threadLink" | "sessionLabel">,
+  job: StateJob,
   reason: string | null,
 ): NotificationPayload {
   return {
@@ -23,8 +28,9 @@ export function notificationPayload(
     reason,
     pr_url: job.prUrl,
     thread_link: job.threadLink,
-    session_label: job.sessionLabel,
-    show: `openmill show ${job.id}`,
+    // An agent runner's label is a command, which the attach hint already covers.
+    session_label: runnerDescriptor(job.runner).kind === "agent" ? null : job.sessionLabel,
+    open: attachHint(job) ?? `openmill show ${job.id}`,
   };
 }
 

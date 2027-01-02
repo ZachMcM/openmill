@@ -139,7 +139,7 @@ dependencies, PR URL and title, runner, agent, model, and effort. A setting the 
 shows whose default it uses.
 
 To find the job's agent, look at `worker`, the machine it runs on, and `session`, its Rex session
-and tab, such as `openmill / app/eng-142`.
+and tab, such as `openmill / app/eng-142`. `attach` is the command that opens it.
 
 | Flag     | Description                                                                              |
 | -------- | ---------------------------------------------------------------------------------------- |
@@ -160,6 +160,29 @@ RUN  KIND      TIME     GATE    RESULT
 ```
 
 If the latest run hasn't ended, `TIME` shows the job's state, such as `running` or `awaiting_push`.
+
+### `openmill attach <id>`
+
+Open the job's agent session, so you can answer a question or work with the agent. `openmill open`
+is the same command. Run it on the job's own machine.
+
+How it opens depends on the job's runner:
+
+- **A session in the runner's own app**, such as a Rex tab: openmill selects the tab and prints its
+  session and name. If Rex is showing another session, switch to the printed one.
+- **A command**: openmill runs it in the job's worktree, in your terminal, and exits with its status.
+- **A URL**: openmill prints it and opens it in your browser.
+
+| Flag            | Description                                                           |
+| --------------- | --------------------------------------------------------------------- |
+| `--repo <path>` | Look for the job in the repo at this path, not the current directory  |
+| `--print`       | Print the command, URL, or location without opening anything          |
+| `--json`        | Print the job's `id`, `runner`, and `target` without opening anything |
+
+Run a command that `--print` gives you from the job's worktree, which `--json` has as `target.cwd`.
+
+`attach` returns an error if the job has no session yet, its Rex tab is closed, its runner isn't
+available, or it belongs to another worker.
 
 ### `openmill cancel <id>`
 

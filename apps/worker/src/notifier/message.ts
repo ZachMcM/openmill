@@ -17,7 +17,7 @@ export function desktopBody(payload: NotificationPayload): string {
           .join("")
           .trimEnd()}…`
       : label;
-  const hint = shortLabel ? `In ${shortLabel}.` : `Run ${payload.show}.`;
+  const hint = shortLabel ? `In ${shortLabel}.` : `Run ${payload.open}.`;
   const limit = BODY_LIMIT - hint.length - 1;
   const reason = payload.reason?.replace(/\s+/g, " ").trim() ?? "";
   const clipped =

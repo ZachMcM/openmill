@@ -217,6 +217,20 @@ export interface HandoffResult {
   transcriptMissing: boolean;
 }
 
+export type SessionAttachTarget =
+  // display is the command as a user would type it in cwd.
+  | { kind: "command"; command: string[]; cwd?: string; display: string }
+  | { kind: "url"; url: string }
+  // Where to find a session that is already open in the runner's own app.
+  | { kind: "label"; label: string };
+
+export interface AttachResult {
+  id: string;
+  runner: RecordedRunner;
+  target: SessionAttachTarget;
+  focused?: boolean;
+}
+
 export const pruneRequestSchema = z.object({
   states: z
     .array(
@@ -255,6 +269,13 @@ export const jobQuerySchema = z.object({
 export type JobQuery = z.infer<typeof jobQuerySchema>;
 
 export type JobSelector = string | JobQuery;
+
+export const attachQuerySchema = jobQuerySchema.extend({
+  // Also brings the session to the front, if its runner can.
+  focus: z.literal("true").optional(),
+});
+
+export type AttachQuery = z.infer<typeof attachQuerySchema>;
 
 export const jobListQuerySchema = z.object({
   since: z.iso.datetime({ offset: true }).optional(),

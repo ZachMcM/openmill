@@ -9,6 +9,8 @@ import {
   type AddResult,
   type AdoptRequest,
   type AdoptResult,
+  type AttachQuery,
+  type AttachResult,
   type CancelResult,
   type Config,
   type HandoffRequest,
@@ -54,6 +56,7 @@ import {
 } from "./actions.ts";
 import { addBatch, addJob } from "./add.ts";
 import { adoptJob } from "./adopt.ts";
+import { attachJobById } from "./attach.ts";
 import type { MillDeps } from "./context.ts";
 import type { RefreshPr } from "./finish-run.ts";
 import { createFollowupRunner, type FollowupRunner } from "./followups.ts";
@@ -65,6 +68,7 @@ import { savePrTitle } from "./pr-title.ts";
 import { recoverLaunch } from "./recover.ts";
 import { jobsToLaunch } from "./scheduling.ts";
 import { launch } from "./session.ts";
+import { createSessionLabelBackfill, type SessionLabelBackfill } from "./session-labels.ts";
 import { applyGoneSession, applySession } from "./session-state.ts";
 import { recheckAt } from "./turns.ts";
 
@@ -97,8 +101,8 @@ export class Mill {
   private readonly pendingActions: PendingActionHandler;
   private readonly watcher: PrWatcher;
   private readonly sessions: SessionWatcher;
+  private readonly sessionLabels: SessionLabelBackfill;
   private readonly handOffCheckedAt = new Map<number, number>();
-  private readonly backfills = new Set<Promise<void>>();
   private readonly knownOwnedStates = new Map<number, JobState>();
   private handOffTimer: NodeJS.Timeout | undefined;
   private handOffCheck: Promise<void> | undefined;
@@ -153,6 +157,7 @@ export class Mill {
 
     this.followups = createFollowupRunner(this.ctx, config);
     this.pendingActions = createPendingActionHandler(this.ctx, this.followups);
+    this.sessionLabels = createSessionLabelBackfill(this.ctx);
     this.sessions = new SessionWatcher({
       jobs: () => this.state.ownedJobs(),
       runners: options.runners,
@@ -235,6 +240,10 @@ export class Mill {
 
   show(id: string, selector?: JobSelector): Promise<JobDetail> {
     return showJobById(this.ctx, id, selector);
+  }
+
+  attach(id: string, query?: AttachQuery): Promise<AttachResult> {
+    return attachJobById(this.ctx, id, query);
   }
 
   cancel(id: string, selector?: JobSelector): Promise<CancelResult> {
@@ -433,7 +442,7 @@ export class Mill {
         job.threadId !== null &&
         job.sessionLabel === null
       ) {
-        this.backfillSessionLabel(job.key, job.runner, job.threadId);
+        this.sessionLabels.start(job, job.threadId);
       }
     }
 
@@ -441,40 +450,6 @@ export class Mill {
     this.schedule();
     this.watcher.poll();
     void this.sessions.poll();
-  }
-
-  private backfillSessionLabel(
-    key: number,
-    runnerName: StateJob["runner"],
-    threadId: string,
-  ): void {
-    const runner = this.ctx.runners[runnerName];
-
-    if (!runner?.describeSession) {
-      return;
-    }
-
-    const task = runner
-      .describeSession(threadId)
-      .then(async (label) => {
-        if (!label) {
-          return;
-        }
-
-        const current = this.state.getJob(key);
-
-        if (current?.threadId === threadId && current.sessionLabel === null) {
-          await this.state.patchJob(key, { sessionLabel: label });
-        }
-      })
-      .catch((error: unknown) =>
-        this.ctx.log(`describing session ${threadId} failed: ${String(error)}`),
-      )
-      .finally(() => {
-        this.backfills.delete(task);
-      });
-
-    this.backfills.add(task);
   }
 
   async close(): Promise<void> {
@@ -488,7 +463,7 @@ export class Mill {
       this.ctx.launches.drain(),
       this.pendingActions.drain(),
       this.followups.close(),
-      Promise.allSettled(this.backfills),
+      this.sessionLabels.drain(),
     ]);
   }
 }
