@@ -125,7 +125,15 @@ describe("opaque turn IDs", () => {
     expect(turnStatus(run, other, at(120).getTime())).toBe("never_started");
     expect(hasNewerTurn(run, same)).toBe(false);
     expect(hasNewerTurn(run, other)).toBe(true);
-    expect(turnStatus(makeRun(), { ...same, ...blocked }, now)).toBe("blocked");
+    expect(turnStatus(run, { ...same, ...blocked }, now)).toBe("blocked");
+  });
+
+  it("does not credit the previous completed turn to a delivery without an ID", () => {
+    const previous = makeSession("done", null, { turnId: "previous" });
+
+    expect(turnStatus(makeRun(), previous, now)).toBe("waiting");
+    expect(turnStatus(makeRun(), previous, at(120).getTime())).toBe("never_started");
+    expect(hasNewerTurn(makeRun(), previous)).toBe(false);
   });
   it("prefers timestamps when both are present", () => {
     const stale = makeSession("done", -1, { turnId: "expected" });

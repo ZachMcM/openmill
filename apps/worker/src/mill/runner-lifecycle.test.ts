@@ -1,4 +1,3 @@
-import * as core from "@openmill/core";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,7 +21,7 @@ import {
   type NewJob,
   type NewRun,
 } from "@openmill/server/testing";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DiscoveredPr } from "../github/discover.ts";
 import type { NotificationPayload } from "../notifier/types.ts";
 import type { Runner, SessionLookup, SessionState, StartSessionInput } from "../runner/types.ts";
@@ -70,7 +69,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
   db.close();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -536,8 +534,6 @@ describe("handoff", () => {
   const trigger = { reviewId: null, threads: [], checks: ["lint"], headSha: "abc" };
 
   it("takes over the old runner's transcript and dirty checkout even for the same agent", async () => {
-    // Simulate an active second runner without making historical jobs selectable.
-    vi.spyOn(core, "isRunner").mockReturnValueOnce(true);
     const job = addStarted(
       {
         ...claude,
@@ -576,6 +572,72 @@ describe("handoff", () => {
     await ctx.launches.drain();
     expect(started[0]?.message).toContain("/old/transcript");
     expect(existsSync(join(worktree, "unfinished"))).toBe(true);
+  });
+
+  it("keeps the original worktree when a managed runner cannot take it over in place", async () => {
+    const job = addStarted(
+      {
+        runner: "t3",
+        state: "queued",
+        threadId: null,
+        baseBranch: "main",
+        prBaseBranch: "main",
+        takeover: { transcript: "/old/transcript", reason: null },
+      },
+      { endedAt: new Date() },
+    );
+    const closed: string[] = [];
+    const ctx = makeDeps({
+      t3: makeRunner({
+        start: async () => ({ threadId: "other", worktreePath: join(dir, "other") }),
+        close: async (id) => void closed.push(id),
+      }),
+    });
+
+    launch(ctx, job.key, CONFIG);
+    await ctx.launches.drain();
+    expect(closed).toEqual(["other"]);
+    expect(getJob(db, job.key)).toMatchObject({
+      state: "failed",
+      worktreePath: worktree,
+      threadId: null,
+    });
+  });
+
+  it("records a managed checkout for pruning when cancelled during start", async () => {
+    const job = addStarted(
+      {
+        runner: "t3",
+        state: "queued",
+        threadId: null,
+        baseBranch: "main",
+        prBaseBranch: "main",
+        worktreePath: join(dir, "placeholder"),
+      },
+      { endedAt: new Date() },
+    );
+    const closed: string[] = [];
+    const ctx = makeDeps({
+      t3: makeRunner({
+        start: async () => {
+          await ctx.state.client().jobs.cancel(job.id, job.repoId);
+          await ctx.state.refresh();
+
+          return { threadId: "cancelled", worktreePath: worktree };
+        },
+        close: async (id) => void closed.push(id),
+      }),
+    });
+
+    launch(ctx, job.key, CONFIG);
+    await ctx.launches.drain();
+    expect(closed).toEqual(["cancelled"]);
+    expect(getJob(db, job.key)).toMatchObject({
+      state: "cancelled",
+      worktreePath: worktree,
+      threadId: null,
+      pendingAction: null,
+    });
   });
 
   it("saves a runner-managed checkout, link and turn without creating a local checkout", async () => {

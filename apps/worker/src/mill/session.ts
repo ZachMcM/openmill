@@ -1,5 +1,4 @@
 import {
-  RUNNER_LABELS,
   buildContinuePrompt,
   buildFeaturePrompt,
   buildFollowupPrompt,
@@ -16,18 +15,13 @@ import {
   type StateRun,
 } from "@openmill/core";
 import { ApiClientError } from "@openmill/server/client";
-import {
-  runnerFor,
-  type SessionReplacement,
-  type StartSessionInput,
-  type StartedSession,
-} from "../runner/types.ts";
+import { runnerFor, type StartSessionInput } from "../runner/types.ts";
 import { prepareSessionWorktree } from "../runner/worktree.ts";
 import { fetchDefaultBranch, git, remoteBranchExists, withRepoLock } from "../sys/git.ts";
 import { sessionRef, type MillDeps } from "./context.ts";
-import { interactiveReadyReason } from "./finish-run.ts";
+import { attachSession, saveReplacement } from "./session-attachment.ts";
 import { continuesTurn } from "./handoff.ts";
-import { closeSession, fail, send } from "./lifecycle.ts";
+import { closeSession, fail } from "./lifecycle.ts";
 import { isCutOff, whenReachable } from "./reachable.ts";
 
 export const RESUMED_MESSAGE =
@@ -252,142 +246,6 @@ async function startRun(
   }
 
   onSessionStarted();
-}
-
-async function closeCancelledSession(
-  ctx: MillDeps,
-  job: StateJob,
-  threadId: string,
-): Promise<boolean> {
-  try {
-    await ctx.runners[job.runner]?.close?.(threadId);
-
-    return true;
-  } catch (error) {
-    ctx.log(`closing cancelled launch session ${threadId} of ${job.id} failed: ${String(error)}`);
-
-    return false;
-  }
-}
-
-async function handleCancelledAttach(
-  ctx: MillDeps,
-  job: StateJob,
-  threadId: string,
-): Promise<false> {
-  const closed = await closeCancelledSession(ctx, job, threadId);
-
-  if (closed) {
-    await ctx.state.patchJob(job.key, { pendingAction: null }).catch(() => {});
-  }
-
-  return false;
-}
-
-function isCancelling(job: StateJob | undefined): boolean {
-  return job?.state === "cancelled" || job?.pendingAction === "cancel";
-}
-
-// Saves a run's new session. Returns whether the job is still running it.
-export function attachSession(
-  ctx: MillDeps,
-  job: StateJob,
-  run: StateRun,
-  started: StartedSession,
-  retryMs?: number,
-): Promise<boolean> {
-  return whenReachable(ctx, () => tryAttachSession(ctx, job, run, started), retryMs);
-}
-
-async function tryAttachSession(
-  ctx: MillDeps,
-  job: StateJob,
-  run: StateRun,
-  { threadId, sessionLabel, turnId, threadLink, worktreePath }: StartedSession,
-): Promise<boolean> {
-  const before = ctx.state.getJob(job.key);
-
-  if (isCancelling(before)) {
-    return handleCancelledAttach(ctx, job, threadId);
-  }
-
-  if (!before || ctx.state.latestRun(job.key)?.id !== run.id) {
-    return false;
-  }
-
-  await ctx.state.patchRun(run.id, { threadId, runnerRunId: turnId });
-
-  let after: StateJob | undefined;
-
-  if (before.threadId === null) {
-    try {
-      after = await ctx.state.patchJob(job.key, {
-        threadId,
-        sessionLabel: sessionLabel ?? null,
-        threadLink,
-        worktreePath: worktreePath ?? undefined,
-      });
-    } catch (error) {
-      await ctx.state.refresh().catch(() => {});
-
-      if (isCancelling(ctx.state.getJob(job.key))) {
-        return handleCancelledAttach(ctx, job, threadId);
-      }
-
-      throw error;
-    }
-  }
-
-  const latest = ctx.state.getJob(job.key);
-
-  if (isCancelling(after) || isCancelling(latest)) {
-    return handleCancelledAttach(ctx, job, threadId);
-  }
-
-  if (!latest || latest.state !== "running" || ctx.state.latestRun(job.key)?.id !== run.id) {
-    return false;
-  }
-
-  if (job.interactive && run.kind === "feature") {
-    send(ctx, "needs_input", job.key, interactiveReadyReason(RUNNER_LABELS[job.runner]));
-  }
-
-  return true;
-}
-
-// Only applies while the job is still on the session the runner replaced.
-export async function saveReplacement(
-  ctx: MillDeps,
-  key: number,
-  replacedThreadId: string,
-  { threadId, sessionLabel, agentSessionId, turnId, threadLink, worktreePath }: SessionReplacement,
-): Promise<void> {
-  if (ctx.state.getJob(key)?.threadId !== replacedThreadId) {
-    return;
-  }
-
-  const run = ctx.state.latestRun(key);
-
-  // The job goes last, because a repeat after a lost connection stops once it has the new session.
-  if (run && (threadId !== undefined || turnId !== undefined)) {
-    await ctx.state.patchRun(run.id, { threadId, runnerRunId: turnId });
-  }
-
-  if (
-    threadId !== undefined ||
-    sessionLabel !== undefined ||
-    agentSessionId !== undefined ||
-    threadLink !== undefined ||
-    worktreePath != null
-  ) {
-    await ctx.state.patchJob(key, {
-      threadId,
-      agentSessionId,
-      threadLink,
-      worktreePath: worktreePath ?? undefined,
-      sessionLabel: threadId === undefined ? sessionLabel : (sessionLabel ?? null),
-    });
-  }
 }
 
 function promptTarget(job: StateJob): PromptTarget | undefined {

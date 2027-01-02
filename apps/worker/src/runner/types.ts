@@ -8,7 +8,8 @@ export interface SessionState {
   // When the status changed. It's compared with times saved in the database, so an unchanged status
   // must keep its time when openmill restarts, even if the runner has to record when it first saw it.
   statusUpdatedAt: Date | null;
-  // Without a timestamp, an opaque turn ID identifies the active or latest turn.
+  // Without timestamps, report the current or latest turn in observation order.
+  // Once a new turn is visible, never report an earlier turn again.
   turnId?: string | null;
   pendingRequestCount: number;
   pendingRequestReason?: string;
@@ -39,7 +40,8 @@ export interface StartSessionInput extends WorktreeSetup {
   owner: WorktreeOwner;
   interactive: boolean;
   existingBranch: boolean;
-  // Whether the worktree may hold another agent's unfinished work, which must be left as it is.
+  // On takeover, reuse an existing checkout in place, even for runner-managed worktrees.
+  // Fail before starting work if the runner cannot adopt it without losing unfinished work.
   takeover: boolean;
   isCurrent: () => boolean;
   // Called before the session opens. Null means the agent picks its own conversation ID.
@@ -89,6 +91,8 @@ export interface SendInput extends ReopenInput {
   prompt: string | null;
 }
 
+// Timestamp-free runners must return the delivered turn's ID from start, findSession
+// and send. A missing ID cannot distinguish a new delivery from the previous idle turn.
 interface SessionMetadata {
   sessionLabel?: string | null;
   turnId?: string | null;

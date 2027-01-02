@@ -1,4 +1,4 @@
-import type { RunnerName, StateJob } from "@openmill/core";
+import type { RecordedRunner, StateJob } from "@openmill/core";
 import type { ApiError } from "../http/errors.ts";
 import { errorDetail } from "../sys/exec.ts";
 import {
@@ -14,7 +14,7 @@ import { closeSession } from "./lifecycle.ts";
 
 export interface Requeue {
   job: StateJob;
-  runner: RunnerName;
+  runner: RecordedRunner;
   conflict: (message: string) => ApiError;
 }
 

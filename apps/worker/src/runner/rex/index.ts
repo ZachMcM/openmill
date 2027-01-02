@@ -309,7 +309,7 @@ export function createRexRunner(
       try {
         await requireRex();
 
-        if (name) {
+        if (name !== undefined) {
           const agent = requireAgent(name);
 
           if (!supported.has(agent)) {

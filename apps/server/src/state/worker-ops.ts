@@ -1,6 +1,7 @@
 import {
   FINISHED_STATES,
   canTransition,
+  runnerManagesWorktree,
   type ClaimLaunchResult,
   type DeleteJobResult,
   type JobState,
@@ -227,7 +228,19 @@ export function patchWorkerJob(db: Db, jobKey: number, patch: StatePatchJobReque
         Object.keys(dbPatch).every((key) => key === "pendingAction") &&
         (dbPatch.pendingAction === undefined || dbPatch.pendingAction === null);
 
-      if (!onlyClearPendingAction) {
+      // A cancelled launch may have created its checkout before the worker could attach.
+      const recordCheckout =
+        patch.workerId === job.workerId &&
+        runnerManagesWorktree(job.runner) &&
+        job.threadId === null &&
+        patch.from?.length === 1 &&
+        patch.from[0] === "cancelled" &&
+        fields.worktreePath !== undefined &&
+        Object.keys(dbPatch).length === 1 &&
+        parentMoved === undefined &&
+        parentMerged === undefined;
+
+      if (!onlyClearPendingAction && !recordCheckout) {
         throw new StateApiError(409, `job ${job.id} is cancelled and cannot be modified`);
       }
     }

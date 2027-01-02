@@ -12,7 +12,7 @@ import {
   type StateTakeover,
 } from "@openmill/core";
 import { ApiError } from "../http/errors.ts";
-import { liveSession, runnerFor } from "../runner/types.ts";
+import { liveSession, runnerFor, unavailableRunnerReason } from "../runner/types.ts";
 import { errorDetail } from "../sys/exec.ts";
 import type { MillDeps } from "./context.ts";
 import { endRun, stopReason, transition } from "./lifecycle.ts";
@@ -81,16 +81,20 @@ export function continuesTurn({ kind, trigger }: Pick<StateRun, "kind" | "trigge
   return kind === "followup" && trigger === null;
 }
 
-// Runs a failed or needs_input job's last run again with other settings. The same runner and agent resume their
-// conversation with the new settings. A different runner or agent
-// can't resume it, so that one starts its own session in the same worktree.
+// The same runner and agent resume their conversation with the new settings.
+// A different runner or agent starts its own session in the same worktree.
 // Without overrides, it starts a takeover again whose agent never read its prompt.
 export async function rerunWith(
   ctx: MillDeps,
   job: StateJob,
   overrides: ExecutionOverrides,
 ): Promise<HandoffResult> {
-  const runner = supportedRunner(job);
+  const runner = overrides.runner ?? supportedRunner(job);
+
+  if (!ctx.runners[job.runner]) {
+    throw conflict(unavailableRunnerReason(job.runner));
+  }
+
   const run = ctx.state.latestRun(job.key);
   const session = job.sessionLabel ?? `openmill show ${job.id}`;
 
@@ -114,7 +118,7 @@ export async function rerunWith(
     throw conflict(`${target} can't continue ${job.id}: ${readiness.reason}`);
   }
 
-  const switched = targetRunner !== runner || agent !== job.agent;
+  const switched = targetRunner !== job.runner || agent !== job.agent;
   const afterRun = stoppedAfterRun(job, run);
   const takeover = switched || afterRun ? await takeoverFrom(ctx, job, run) : null;
 
@@ -156,7 +160,7 @@ export async function rerunWith(
   }
 
   // Release the old session but keep its checkout, including unfinished work.
-  await releaseSessions(ctx, [{ job, runner, conflict }]);
+  await releaseSessions(ctx, [{ job, runner: job.runner, conflict }]);
 
   if (!(await isUnchanged())) {
     throw conflict(`${job.id} changed while it was being handed off; try again`);

@@ -27,7 +27,7 @@ export function turnStatus(
   const started =
     updatedAt !== null
       ? startedAt === undefined || updatedAt >= startedAt
-      : session.turnId != null && (run?.runnerRunId == null || run.runnerRunId === session.turnId);
+      : session.turnId != null && session.turnId === run?.runnerRunId;
 
   if (!started) {
     const overdue = startedAt !== undefined && now - startedAt >= START_TIMEOUT_MS;
@@ -60,7 +60,8 @@ export function recheckAt(
 
 export function hasNewerTurn(run: StateRun, session: SessionState, now = Date.now()): boolean {
   if (session.statusUpdatedAt === null) {
-    return session.turnId != null && session.turnId !== run.runnerRunId;
+    // Only compare successive observations after acting on a known turn. IDs have no ordering.
+    return run.runnerRunId !== null && session.turnId != null && session.turnId !== run.runnerRunId;
   }
 
   const actedAt = run.statusAt ?? run.deliveredAt ?? run.startedAt;
