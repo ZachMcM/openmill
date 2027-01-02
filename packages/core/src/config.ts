@@ -1,3 +1,4 @@
+import { AGENTS, RUNNERS, isRunner, type AgentName, type RunnerName } from "./runners.ts";
 import { resolveExecution, type ExecutionSettings } from "./execution.ts";
 import { DEFAULT_PROMPTS, PROMPT_KINDS, type PromptKind } from "./prompts.ts";
 
@@ -9,18 +10,7 @@ export interface ServerProfile {
   ssh: string;
 }
 
-// The runners new jobs can use.
-export const RUNNERS = ["rex"] as const;
-// The agents openmill knows by name. On Rex, each name is the command that starts the agent.
-export const AGENTS = ["claude", "codex", "pi", "grok", "agy"] as const;
-
 export type PushMode = (typeof PUSH_MODES)[number];
-export type RunnerName = (typeof RUNNERS)[number];
-// Jobs from older versions can also be on T3 Code, which can't be selected any more.
-export type RecordedRunner = RunnerName | "t3";
-export type AgentName = (typeof AGENTS)[number];
-
-export const RUNNER_LABELS: Record<RecordedRunner, string> = { t3: "T3 Code", rex: "Rex" };
 
 export const AGENT_LABELS: Record<AgentName, string> = {
   claude: "Claude Code",
@@ -143,18 +133,6 @@ export function validateServerName(name: string): ParsedValue<string> {
   }
 
   return { ok: true, value: trimmed };
-}
-
-export function isRunner(name: unknown): name is RunnerName {
-  return (RUNNERS as readonly unknown[]).includes(name);
-}
-
-export function isAgent(name: string | null | undefined): name is AgentName {
-  return (AGENTS as readonly (string | null | undefined)[]).includes(name);
-}
-
-export function unsupportedAgent(name: string | null | undefined): string {
-  return `Rex can't run ${name ? `the agent "${name}"` : "a job without an agent"}; use one of ${AGENTS.join(", ")}`;
 }
 
 export function isConfigKey(key: string): key is ConfigKey {

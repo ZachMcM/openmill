@@ -1,6 +1,7 @@
 import {
   FINISHED_STATES,
   canTransition,
+  runnerManagesWorktree,
   type ClaimLaunchResult,
   type DeleteJobResult,
   type JobState,
@@ -227,7 +228,19 @@ export function patchWorkerJob(db: Db, jobKey: number, patch: StatePatchJobReque
         Object.keys(dbPatch).every((key) => key === "pendingAction") &&
         (dbPatch.pendingAction === undefined || dbPatch.pendingAction === null);
 
-      if (!onlyClearPendingAction) {
+      // A cancelled launch may have created its checkout before the worker could attach.
+      const recordCheckout =
+        patch.workerId === job.workerId &&
+        runnerManagesWorktree(job.runner) &&
+        job.threadId === null &&
+        patch.from?.length === 1 &&
+        patch.from[0] === "cancelled" &&
+        fields.worktreePath !== undefined &&
+        Object.keys(dbPatch).length === 1 &&
+        parentMoved === undefined &&
+        parentMerged === undefined;
+
+      if (!onlyClearPendingAction && !recordCheckout) {
         throw new StateApiError(409, `job ${job.id} is cancelled and cannot be modified`);
       }
     }
@@ -331,6 +344,7 @@ export function createWorkerRun(
       startSha: input.startSha ?? null,
       restack: input.restack ?? null,
       threadId: input.threadId ?? null,
+      runnerRunId: input.runnerRunId ?? null,
       ...(input.statusAt !== undefined
         ? { statusAt: input.statusAt === null ? null : new Date(input.statusAt) }
         : {}),
@@ -357,6 +371,7 @@ export function patchWorkerRun(db: Db, runId: number, patch: StatePatchRunReques
 
     updateRun(tx, runId, {
       ...(patch.threadId !== undefined ? { threadId: patch.threadId } : {}),
+      ...(patch.runnerRunId !== undefined ? { runnerRunId: patch.runnerRunId } : {}),
       ...(patch.trigger !== undefined ? { trigger: patch.trigger } : {}),
       ...(patch.statusAt !== undefined
         ? { statusAt: patch.statusAt === null ? null : new Date(patch.statusAt) }

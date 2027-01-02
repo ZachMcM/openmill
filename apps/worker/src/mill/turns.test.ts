@@ -111,3 +111,36 @@ describe("recheckAt", () => {
     );
   });
 });
+
+describe("opaque turn IDs", () => {
+  const run = makeRun({ runnerRunId: "expected" });
+  const now = at(1).getTime();
+
+  it("only settles the delivered turn and detects a different turn afterwards", () => {
+    const same = makeSession("done", null, { turnId: "expected" });
+    const other = makeSession("done", null, { turnId: "other" });
+
+    expect(turnStatus(run, same, now)).toBe("settled");
+    expect(turnStatus(run, other, now)).toBe("waiting");
+    expect(turnStatus(run, other, at(120).getTime())).toBe("never_started");
+    expect(hasNewerTurn(run, same)).toBe(false);
+    expect(hasNewerTurn(run, other)).toBe(true);
+    expect(turnStatus(run, { ...same, ...blocked }, now)).toBe("blocked");
+  });
+
+  it("does not credit the previous completed turn to a delivery without an ID", () => {
+    const previous = makeSession("done", null, { turnId: "previous" });
+
+    expect(turnStatus(makeRun(), previous, now)).toBe("waiting");
+    expect(turnStatus(makeRun(), previous, at(120).getTime())).toBe("never_started");
+    expect(hasNewerTurn(makeRun(), previous)).toBe(false);
+  });
+  it("prefers timestamps when both are present", () => {
+    const stale = makeSession("done", -1, { turnId: "expected" });
+    const fresh = makeSession("done", 1, { turnId: "other" });
+
+    expect(turnStatus(run, stale, now)).toBe("waiting");
+    expect(turnStatus(run, fresh, now)).toBe("settled");
+    expect(hasNewerTurn(run, { ...stale, turnId: "other" })).toBe(false);
+  });
+});

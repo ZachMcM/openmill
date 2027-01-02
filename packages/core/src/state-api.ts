@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { jobTargetSchema, PENDING_ACTIONS, type PendingAction } from "./api.ts";
-import { AGENTS, RUNNERS, type RecordedRunner } from "./config.ts";
+import { RUNNERS, type RecordedRunner } from "./runners.ts";
 import type { FollowupTrigger, RunKind } from "./followups.ts";
 import type { PrChecks, PrState } from "./observation.ts";
 import { FINISHED_STATES, JOB_STATES, type JobState } from "./states.ts";
@@ -194,7 +194,7 @@ export const stateAddJobSchema = z.object({
   worktreePath: z.string().min(1).optional(),
   worktreesDir: z.string().min(1).optional(),
   runner: z.enum(RUNNERS),
-  agent: z.enum(AGENTS).nullable().optional(),
+  agent: clearableSetting,
   model: clearableSetting,
   effort: clearableSetting,
   rexSessionId: z.string().nullable().optional(),
@@ -245,7 +245,7 @@ export const stateAdoptRequestSchema = z.object({
   worktreePath: z.string().min(1).optional(),
   worktreesDir: z.string().min(1).optional(),
   runner: z.enum(RUNNERS),
-  agent: z.enum(AGENTS).nullable().optional(),
+  agent: clearableSetting,
   model: clearableSetting,
   effort: clearableSetting,
   rexSessionId: z.string().nullable().optional(),
@@ -353,10 +353,13 @@ export const parentMergedSchema = z.object({
 });
 
 export const statePatchJobSchema = z.object({
+  runner: z.enum(RUNNERS).optional(),
+  worktreePath: z.string().min(1).optional(),
+  threadLink: z.string().nullable().optional(),
   workerId: z.string().min(1).optional(),
   from: z.array(z.enum(JOB_STATES)).min(1).optional(),
   state: z.enum(JOB_STATES).optional(),
-  agent: z.enum(AGENTS).nullable().optional(),
+  agent: clearableSetting,
   model: z.string().nullable().optional(),
   effort: z.string().nullable().optional(),
   baseBranch: z.string().nullable().optional(),
@@ -382,6 +385,7 @@ export type StatePatchJobRequest = z.infer<typeof statePatchJobSchema>;
 export const stateCreateRunSchema = z.object({
   workerId: z.string().min(1),
   setState: z.literal("running").optional(),
+  runnerRunId: z.string().nullable().optional(),
   agent: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
   effort: z.string().nullable().optional(),
@@ -398,6 +402,7 @@ export const stateCreateRunSchema = z.object({
 export type StateCreateRunRequest = z.infer<typeof stateCreateRunSchema>;
 
 export const statePatchRunSchema = z.object({
+  runnerRunId: z.string().nullable().optional(),
   threadId: z.string().nullable().optional(),
   trigger: stateTriggerSchema.nullable().optional(),
   statusAt: z.number().int().nullable().optional(),

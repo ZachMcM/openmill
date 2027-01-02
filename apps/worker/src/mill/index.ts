@@ -72,12 +72,11 @@ import { recheckAt } from "./turns.ts";
 const HAND_OFF_CHECK_MS = 60_000;
 const SERVER_STATUS_TIMEOUT_MS = 3_000;
 
-export interface MillOptions {
+export interface MillOptions extends Pick<MillDeps, "workerId" | "shutdown"> {
   state?: WorkerStateSync;
   stateClient?: StateClient;
   paths: Paths;
   config: ConfigReader;
-  workerId: string;
   // The server this worker started with. config.json can name another one until the worker restarts.
   activeServer?: string;
   maxBackoffMs?: number;

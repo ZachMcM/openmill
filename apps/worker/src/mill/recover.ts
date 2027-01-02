@@ -6,7 +6,7 @@ import type { WorkerStateSync } from "../worker/state-sync.ts";
 import type { MillDeps } from "./context.ts";
 import { fail } from "./lifecycle.ts";
 import { isCutOff, whenReachable } from "./reachable.ts";
-import { attachSession } from "./session.ts";
+import { attachSession } from "./session-attachment.ts";
 
 // Handles a job that was still launching when the worker stopped. The runner may have created the
 // session without openmill saving it, and failing the job would leave that agent running.

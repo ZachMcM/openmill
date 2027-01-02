@@ -2,12 +2,14 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import {
+  gitDirs,
+  withRepoLock,
   openNewBranch,
   openPublishedBranch,
   openStartedWorktree,
   setupMarker,
-} from "../../sys/git.ts";
-import type { StartSessionInput, WorktreeSetup } from "../types.ts";
+} from "../sys/git.ts";
+import type { StartSessionInput, WorktreeSetup } from "./types.ts";
 
 const SETUP_TIMEOUT_MS = 5 * 60_000;
 const CANCEL_POLL_MS = 1_000;
@@ -29,7 +31,21 @@ export interface SetupOptions {
   timeoutMs?: number;
 }
 
-export function prepareWorktree({
+export async function prepareSessionWorktree(input: StartSessionInput, options: SetupOptions) {
+  const dirs = await withRepoLock(input.repoPath, async () => {
+    if (!input.isCurrent()) {
+      return undefined;
+    }
+
+    await prepareWorktree(input);
+
+    return gitDirs(input.worktreePath);
+  });
+
+  return dirs && (await setUpWorktree(input, dirs.gitDir, options)) ? dirs : undefined;
+}
+
+function prepareWorktree({
   repoPath,
   worktreePath,
   branchName,

@@ -49,7 +49,7 @@ async function runClientSuite(client: StateClient): Promise<void> {
   const statusOnline = await client.status();
 
   expect(statusOnline.version).toBe("0.1.0-test");
-  expect(statusOnline.protocolVersion).toBe(1);
+  expect(statusOnline.protocolVersion).toBe(2);
   expect(statusOnline.workers).toEqual([
     expect.objectContaining({ id: "worker-a", name: "macbook", online: true }),
   ]);

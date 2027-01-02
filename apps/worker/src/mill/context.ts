@@ -7,6 +7,7 @@ import type { LaunchTracker } from "./launches.ts";
 
 export interface MillDeps {
   readonly state: WorkerStateSync;
+  readonly shutdown?: AbortSignal;
   readonly paths: Paths;
   readonly workerId: string;
   readonly runners: Runners;

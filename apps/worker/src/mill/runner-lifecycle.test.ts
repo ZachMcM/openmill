@@ -533,6 +533,161 @@ describe("handoff", () => {
   const claude = { agent: "claude", model: "opus", effort: "high" };
   const trigger = { reviewId: null, threads: [], checks: ["lint"], headSha: "abc" };
 
+  it("takes over the old runner's transcript and dirty checkout even for the same agent", async () => {
+    const job = addStarted(
+      {
+        ...claude,
+        runner: "t3",
+        state: "failed",
+        threadLink: "old-link",
+        agentSessionId: "old",
+        baseBranch: "origin/main",
+        prBaseBranch: "main",
+      },
+      { ...claude, endedAt: new Date() },
+    );
+
+    writeFileSync(join(worktree, "unfinished"), "keep");
+    const { ctx, started } = makeSwitching();
+    const closed: string[] = [];
+
+    ctx.runners.t3 = makeRunner({
+      ready: async () => ({ ok: false, reason: "old runner unavailable for new work" }),
+      findTranscript: async () => "/old/transcript",
+      close: async (id) => void closed.push(id),
+    });
+
+    await handoffJobById(ctx, job.id, { runner: "rex", agent: "claude" }, job.repoId);
+    expect(closed).toEqual(["block-1"]);
+    expect(getJob(db, job.key)).toMatchObject({
+      runner: "rex",
+      threadId: null,
+      threadLink: null,
+      agentSessionId: null,
+      model: null,
+      effort: null,
+      takeover: { transcript: "/old/transcript" },
+    });
+    launch(ctx, job.key, CONFIG);
+    await ctx.launches.drain();
+    expect(started[0]?.message).toContain("/old/transcript");
+    expect(existsSync(join(worktree, "unfinished"))).toBe(true);
+  });
+
+  it("keeps the original worktree when a managed runner cannot take it over in place", async () => {
+    const job = addStarted(
+      {
+        runner: "t3",
+        state: "queued",
+        threadId: null,
+        baseBranch: "main",
+        prBaseBranch: "main",
+        takeover: { transcript: "/old/transcript", reason: null },
+      },
+      { endedAt: new Date() },
+    );
+    const closed: string[] = [];
+    const ctx = makeDeps({
+      t3: makeRunner({
+        start: async () => ({ threadId: "other", worktreePath: join(dir, "other") }),
+        close: async (id) => void closed.push(id),
+      }),
+    });
+
+    launch(ctx, job.key, CONFIG);
+    await ctx.launches.drain();
+    expect(closed).toEqual(["other"]);
+    expect(getJob(db, job.key)).toMatchObject({
+      state: "failed",
+      worktreePath: worktree,
+      threadId: null,
+    });
+  });
+
+  it("records a managed checkout for pruning when cancelled during start", async () => {
+    const job = addStarted(
+      {
+        runner: "t3",
+        state: "queued",
+        threadId: null,
+        baseBranch: "main",
+        prBaseBranch: "main",
+        worktreePath: join(dir, "placeholder"),
+      },
+      { endedAt: new Date() },
+    );
+    const closed: string[] = [];
+    const ctx = makeDeps({
+      t3: makeRunner({
+        start: async () => {
+          await ctx.state.client().jobs.cancel(job.id, job.repoId);
+          await ctx.state.refresh();
+
+          return { threadId: "cancelled", worktreePath: worktree };
+        },
+        close: async (id) => void closed.push(id),
+      }),
+    });
+
+    launch(ctx, job.key, CONFIG);
+    await ctx.launches.drain();
+    expect(closed).toEqual(["cancelled"]);
+    expect(getJob(db, job.key)).toMatchObject({
+      state: "cancelled",
+      worktreePath: worktree,
+      threadId: null,
+      pendingAction: null,
+    });
+  });
+
+  it("saves a runner-managed checkout, link and turn without creating a local checkout", async () => {
+    const unused = join(dir, "unused");
+    const job = addStarted(
+      {
+        runner: "t3",
+        state: "queued",
+        threadId: null,
+        worktreePath: unused,
+        baseBranch: "origin/main",
+        prBaseBranch: "main",
+      },
+      { endedAt: new Date() },
+    );
+    const ctx = makeDeps({
+      t3: makeRunner({
+        start: async () => ({
+          threadId: "thread",
+          worktreePath: worktree,
+          threadLink: "link",
+          turnId: "turn",
+        }),
+        send: async () => ({ turnId: "next", threadLink: null }),
+      }),
+    });
+
+    launch(ctx, job.key, CONFIG);
+    await ctx.launches.drain();
+    expect(existsSync(unused)).toBe(false);
+    expect(getJob(db, job.key)).toMatchObject({
+      threadId: "thread",
+      threadLink: "link",
+      worktreePath: worktree,
+    });
+    expect(latestRun(db, job.key)?.runnerRunId).toBe("turn");
+
+    await ctx.state.patchRun(latestRun(db, job.key)!.id, { endedAt: Date.now() });
+    await ctx.state.patchJob(job.key, { state: "failed" });
+    await ctx.state.patchJob(job.key, { state: "queued" });
+    launch(ctx, job.key, CONFIG);
+    await ctx.launches.drain();
+    expect(getJob(db, job.key)).toMatchObject({
+      threadId: "thread",
+      threadLink: null,
+      worktreePath: worktree,
+    });
+    expect(latestRun(db, job.key)?.runnerRunId).toBe("next");
+  });
+
   it("starts another agent on a failed follow-up, and remembers the takeover if its launch fails", async () => {
     const job = addStarted(
       {

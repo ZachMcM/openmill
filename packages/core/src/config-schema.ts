@@ -1,4 +1,5 @@
-import { AGENTS, LOCAL_SERVER, PUSH_MODES, RUNNERS } from "./config.ts";
+import { LOCAL_SERVER, PUSH_MODES } from "./config.ts";
+import { AGENTS, RUNNERS } from "./runners.ts";
 
 const positiveInteger = { type: "integer", minimum: 1 } as const;
 const nonEmptyString = { type: "string", minLength: 1 } as const;
