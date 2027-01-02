@@ -15,13 +15,14 @@ How to install openmill from GitHub Releases, set up notifications, update, and 
 Jobs need one of these agents. The name is what you pass to `--agent`, and the command openmill
 runs:
 
-| Agent       | Name     | Minimum version |
-| ----------- | -------- | --------------- |
-| Claude Code | `claude` | 2.1.295         |
-| Codex       | `codex`  | 0.163.0         |
-| Pi          | `pi`     | 1.6.1           |
-| Grok Build  | `grok`   | 1.0.52          |
-| Antigravity | `agy`    | 1.5.32          |
+| Agent       | Name       | Minimum version |
+| ----------- | ---------- | --------------- |
+| Claude Code | `claude`   | 2.1.295         |
+| Codex       | `codex`    | 0.163.0         |
+| Pi          | `pi`       | 1.6.1           |
+| Grok Build  | `grok`     | 1.0.52          |
+| OpenCode    | `opencode` | 2.6.4           |
+| Antigravity | `agy`      | 1.5.32          |
 
 Older versions don't report their status to the terminal reliably, which is how openmill follows a
 Rex job. The macOS app includes its own `rex` binary, so you don't need to put `rex` on your `PATH`.

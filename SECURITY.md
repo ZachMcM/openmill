@@ -25,7 +25,8 @@ one.
   do, including push access to your repos and any MCP servers you configured for them.
 - **Agent approvals.** Claude Code runs in its `auto` permission mode. Codex runs in its workspace
   sandbox with network access and an automatic approval reviewer. Grok Build and Antigravity run in
-  their `auto` modes. Pi has no approvals, so it can run any command as you.
+  their `auto` modes. OpenCode runs with `--auto`, which approves everything its config doesn't deny,
+  and Pi has no approvals, so both can run any command as you.
 - **Local state.** Config, the SQLite database, logs, and worktrees all live under `~/.openmill`
   (or `OPENMILL_HOME`). openmill doesn't write anything to your repos except the branches its jobs
   push.

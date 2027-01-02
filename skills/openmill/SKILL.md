@@ -77,8 +77,9 @@ Jobs use the agent, model, and effort the user configured. Leave them out unless
 something else. Then pass only what they named, with `--agent`, `--model`, and `--effort`, or the
 same keys in batch JSON:
 
-- Every job needs an agent: `claude`, `codex`, `pi`, `grok`, or `agy`.
+- Every job needs an agent: `claude`, `codex`, `pi`, `grok`, `opencode`, or `agy`.
 - Another agent doesn't inherit the configured model or effort.
+- `opencode` needs a model, as `provider/model`. Ask the user which one if none is configured.
 - Model names are passed through unchecked, so don't guess one. If no agent is configured, ask the
   user which to use.
 - Rex is the only runner, so `--runner` isn't needed. Jobs that ran in T3 Code are history. They

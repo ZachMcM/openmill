@@ -17,7 +17,7 @@ over SSH.
 
 openmill doesn't include an agent. It hands each job to a runner and handles the git, GitHub, and
 notification work around it. The runner is Rex, a terminal multiplexer. Each job is a tab running
-Claude Code, Codex, Pi, Grok Build, or Antigravity.
+Claude Code, Codex, Pi, Grok Build, OpenCode, or Antigravity.
 
 You pick the default agent for new jobs. This is a complete `~/.openmill/config.json`:
 

@@ -75,8 +75,9 @@ The agent reports its status to the terminal, and Rex passes it on:
   process stops, it restarts the process and meanwhile checks every 2.5 seconds, or every 15 seconds
   in repos with only `done` jobs left to watch.
 - **When a turn ends.** `done` or `error` ends the turn at once. `idle` has to last 15 seconds,
-  because Codex reports it briefly before starting. A status from before openmill sent its prompt
-  never counts.
+  because Codex reports it briefly before starting. By default, OpenCode reports only `idle` after a
+  turn, even one that failed, so its turns take that long to settle. A status from before openmill
+  sent its prompt never counts.
 - **Sign-in requests.** A sign-in request has to last 5 seconds before the job moves to
   `needs_input`, because Antigravity reports one briefly at every start.
 - **When a turn doesn't start.** If the agent reports nothing new within 2 minutes of the prompt,
@@ -110,7 +111,9 @@ The note also says why the job stopped and gives the path of the old agent's tra
 new agent to look there for decisions, unanswered questions, and anything you asked for that isn't
 done yet. openmill doesn't copy or summarize the file. It finds it by the agent's own session ID, in
 the folder where that agent keeps its sessions. Agents can change where that is, so if the file can't
-be found, `handoff` says so and the new agent only has the worktree to go on.
+be found, `handoff` says so and the new agent only has the worktree to go on. OpenCode keeps its
+sessions in a database, so openmill exports the job's session to a file in the worktree's git data,
+which is removed with the worktree.
 
 A job can also stop after its last run has finished: in a turn you started yourself, when the agent
 asks a question as it opens the PR, or when openmill can't start its next follow-up or restack, such
@@ -287,6 +290,13 @@ notifications. On Linux, notifications use `notify-send -a openmill -i <icon>`. 
   in `~/.gemini/antigravity-cli/cache/last_conversations.json`, which Antigravity doesn't document.
 - If you delete a job's Antigravity conversation, its next follow-up starts a new one without the
   original prompt, because Antigravity doesn't report that the old one is missing.
+- When an OpenCode turn fails, such as at a usage limit, the job moves to `needs_input` without the
+  reason. The job's tab shows it.
+- OpenCode jobs share OpenCode's background service with your own sessions, so they're in its session
+  list too. Restarting the service, which OpenCode also does itself after an update, interrupts their
+  turns. OpenCode then continues them.
+- openmill can't close an OpenCode job's session while OpenCode can't be reached, because it couldn't
+  tell whether the agent stopped. Handoffs, `--force`, and cleanup fail until it can be.
 - openmill's Grok Build support hasn't been tested with a signed-in account.
 - `openmill doctor` checks only the global default agent. One from `--agent` or a repo's config
   is checked when its job starts, and the job fails if the agent is missing or too old.

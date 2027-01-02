@@ -68,6 +68,9 @@ You can type to the agent at any time. openmill notices the new turn and waits f
 - `openmill cancel <id>` interrupts the agent's turn and leaves the agent open in its tab. If Pi is
   waiting for an answer, it closes the tab instead, because dismissing Pi's trust prompt would start
   the job. Cancelling at Antigravity's trust prompt also ends the agent.
+- OpenCode runs turns in its background service, not in the tab. Closing an OpenCode job's tab still
+  stops its turn and background commands, as long as the openmill worker is running. Otherwise they
+  finish on their own.
 - `openmill prune` closes the tabs of closed and cancelled jobs when it removes their worktrees. A
   merged job's tab closes when openmill removes its worktree after the merge.
 
@@ -82,6 +85,7 @@ Rex jobs start in the most automatic mode that still has a safety check, if the 
   workspace sandbox with network access and permission to write the repo's git data, except hooks.
 - **Grok Build** runs with `--permission-mode auto`.
 - **Antigravity** runs with `--mode auto`.
+- **OpenCode** runs with `--auto`, which approves everything your OpenCode config doesn't deny.
 - **Pi** has no approvals. It runs every command without asking.
 
 When the agent still needs you, for a question, a permission, a sign-in, or a prompt to trust the
@@ -120,8 +124,9 @@ issue reuses its existing job. For reused IDs and explicit `--id` values, unstar
 place and started jobs need `--force`.
 
 You can override defaults for a single job with `--base`, `--runner`, `--agent`, `--model`, and
-`--effort`. `--agent` is `claude`, `codex`, `pi`, `grok`, or `agy`, and defaults to your configured
-agent. With no model or effort from a flag or config, the agent uses its own defaults.
+`--effort`. `--agent` is `claude`, `codex`, `pi`, `grok`, `opencode`, or `agy`, and defaults to your
+configured agent. With no model or effort from a flag or config, the agent uses its own defaults,
+except that [OpenCode needs a model](./configuration.md#opencode-models).
 
 Pass `default` to `--agent`, `--model`, or `--effort` to ignore the configured value for this job.
 

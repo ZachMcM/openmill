@@ -15,21 +15,21 @@ Rex jobs open in the session where you run `add`, including interactive prompts 
 using `--force` replaces the saved session. If the pane or session is unavailable, jobs use the
 shared `openmill` session. See [Rex jobs](./usage.md#rex-jobs).
 
-| Flag                  | Description                                                                                                                        |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `--id <id>`           | Job ID (auto-derived if omitted)                                                                                                   |
-| `--deps <id...>`      | One or more dependency job IDs to stack on top of                                                                                  |
-| `-p, --prompt <text>` | Inline prompt target                                                                                                               |
-| `--interactive`       | Create a stacked worktree and start the agent without the automatic PR workflow                                                    |
-| `--repo <path>`       | Target repo (defaults to the git root of the current directory)                                                                    |
-| `--base <branch>`     | Override the base branch for this job                                                                                              |
-| `--runner <rex>`      | Where this job runs. Defaults to the repo's runner, then the global one                                                            |
-| `--agent <name>`      | Agent for this job: `claude`, `codex`, `pi`, `grok`, or `agy`. Required if none is configured. `default` clears the configured one |
-| `--provider <name>`   | Deprecated alias for `--agent`                                                                                                     |
-| `--model <name>`      | Model for this job, passed as is to the agent. `default` clears the configured one                                                 |
-| `--effort <level>`    | Effort for this job. `default` clears the configured one                                                                           |
-| `--force`             | Start an existing job with the same ID over, in the same worktree                                                                  |
-| `--batch <path>`      | Queue multiple jobs and their `deps` from a JSON file, or `-` to read stdin                                                        |
+| Flag                  | Description                                                                                                                                    |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--id <id>`           | Job ID (auto-derived if omitted)                                                                                                               |
+| `--deps <id...>`      | One or more dependency job IDs to stack on top of                                                                                              |
+| `-p, --prompt <text>` | Inline prompt target                                                                                                                           |
+| `--interactive`       | Create a stacked worktree and start the agent without the automatic PR workflow                                                                |
+| `--repo <path>`       | Target repo (defaults to the git root of the current directory)                                                                                |
+| `--base <branch>`     | Override the base branch for this job                                                                                                          |
+| `--runner <rex>`      | Where this job runs. Defaults to the repo's runner, then the global one                                                                        |
+| `--agent <name>`      | Agent for this job: `claude`, `codex`, `pi`, `grok`, `opencode`, or `agy`. Required if none is configured. `default` clears the configured one |
+| `--provider <name>`   | Deprecated alias for `--agent`                                                                                                                 |
+| `--model <name>`      | Model for this job, passed as is to the agent. `default` clears the configured one                                                             |
+| `--effort <level>`    | Effort for this job. `default` clears the configured one                                                                                       |
+| `--force`             | Start an existing job with the same ID over, in the same worktree                                                                              |
+| `--batch <path>`      | Queue multiple jobs and their `deps` from a JSON file, or `-` to read stdin                                                                    |
 
 If you pass another agent, the job doesn't inherit the model or effort. See [Inheriting and
 resetting](./configuration.md#inheriting-and-resetting).
@@ -182,9 +182,9 @@ gates](./how-it-works.md#follow-ups-and-push-gates).
 
 ### `openmill handoff <id> <agent>`
 
-Have another agent (`claude`, `codex`, `pi`, `grok`, or `agy`) continue a `failed` or `needs_input`
-job, such as when the first one hit a usage limit. The job keeps its worktree, branch, and PR. In a
-terminal, leave out the agent, or both arguments, to pick from a list.
+Have another agent (`claude`, `codex`, `pi`, `grok`, `opencode`, or `agy`) continue a `failed` or
+`needs_input` job, such as when the first one hit a usage limit. The job keeps its worktree, branch,
+and PR. In a terminal, leave out the agent, or both arguments, to pick from a list.
 
 | Flag               | Description                                                    |
 | ------------------ | -------------------------------------------------------------- |
@@ -292,9 +292,9 @@ Show or change where new jobs run by default. With no argument, it prints the gl
 model, and effort. Repos with their own `runner` or `agent` keep them. Change those with `openmill
 config set <key> <value> --repo <path>`.
 
-| Flag             | Description                                                                                     |
-| ---------------- | ----------------------------------------------------------------------------------------------- |
-| `--agent <name>` | Default agent: `claude`, `codex`, `pi`, `grok`, or `agy`. Only works with `openmill runner rex` |
+| Flag             | Description                                                                                                 |
+| ---------------- | ----------------------------------------------------------------------------------------------------------- |
+| `--agent <name>` | Default agent: `claude`, `codex`, `pi`, `grok`, `opencode`, or `agy`. Only works with `openmill runner rex` |
 
 `openmill runner rex` asks for an agent if none is configured and you don't pass `--agent`. It
 checks Rex, the agent, and the agent's version before it saves anything:

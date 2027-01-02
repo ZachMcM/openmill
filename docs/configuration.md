@@ -87,18 +87,29 @@ ignores its `agent`, `model`, and `effort`.
 These four settings are separate, flat keys. They mean the same thing in `config.json`, in batch JSON,
 and as flags on `openmill add` and `openmill adopt`.
 
-| Setting  | Value                                                                             |
-| -------- | --------------------------------------------------------------------------------- |
-| `runner` | `rex`, the only runner                                                            |
-| `agent`  | Required, here or on each job. `claude`, `codex`, `pi`, `grok`, or `agy`          |
-| `model`  | Optional. Any model name the agent accepts. Without one, the agent uses its own   |
-| `effort` | Optional. Any effort level the agent accepts. Without one, the agent uses its own |
+| Setting  | Value                                                                                |
+| -------- | ------------------------------------------------------------------------------------ |
+| `runner` | `rex`, the only runner                                                               |
+| `agent`  | Required, here or on each job. `claude`, `codex`, `pi`, `grok`, `opencode`, or `agy` |
+| `model`  | Any model name the agent accepts. Optional, except for [OpenCode](#opencode-models)  |
+| `effort` | Optional. Any effort level the agent accepts. Without one, the agent uses its own    |
 
 openmill doesn't keep a list of models or check their names. It passes `model` and `effort` along as
 you typed them.
 
 openmill rejects a job that ends up without an agent. `openmill config set` only warns, because you
 may still be setting the other keys.
+
+### OpenCode models
+
+OpenCode jobs need a `model`, written as `provider/model`, such as `openai/gpt-6`. `opencode models`
+lists them. Without one, OpenCode can start a job on whichever provider loads first, so openmill
+rejects the job instead. `effort` is the model's variant, such as `high`, and is optional.
+
+```sh
+openmill config set agent opencode
+openmill config set model openai/gpt-6
+```
 
 ### Inheriting and resetting
 
