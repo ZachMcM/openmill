@@ -146,7 +146,7 @@ async function runCancel(ctx: MillDeps, job: StateJob): Promise<CancelResult> {
     : undefined;
   const session = liveSession(lookup);
   const run = ctx.state.latestRun(job.key);
-  const interruptOutcome = lookup === "gone" ? "none" : await interruptSession(ctx, job, run);
+  const interruptOutcome = await interruptSession(ctx, job, run, lookup === "gone");
   const interrupted = interruptOutcome === "interrupted";
 
   if (interruptOutcome !== "failed") {
@@ -247,6 +247,7 @@ async function interruptSession(
   ctx: MillDeps,
   job: StateJob,
   run: StateRun | undefined,
+  isGone: boolean,
 ): Promise<"none" | "interrupted" | "failed"> {
   const runner = ctx.runners[job.runner];
 
@@ -254,8 +255,21 @@ async function interruptSession(
     return "none";
   }
 
+  const target = {
+    threadId: job.threadId,
+    agent: run?.agent ?? job.agent,
+    agentSessionId: job.agentSessionId,
+  };
+
   try {
-    await runner.interrupt({ threadId: job.threadId, agent: run?.agent ?? job.agent });
+    // A turn can outlive the tab the user closed.
+    if (isGone) {
+      await runner.stopTurn?.(target);
+
+      return "none";
+    }
+
+    await runner.interrupt(target);
 
     return "interrupted";
   } catch (error) {

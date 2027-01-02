@@ -29,7 +29,7 @@ const overridableProperties = {
   model: {
     ...clearableString,
     description:
-      "Default model for new jobs, passed as is to the agent. Null clears an inherited one. A repo that changes only this keeps the global effort.",
+      "Default model for new jobs, passed as is to the agent. OpenCode needs one, as provider/model. Null clears an inherited one. A repo that changes only this keeps the global effort.",
   },
   effort: {
     ...clearableString,

@@ -432,13 +432,32 @@ describe("cancel", () => {
   });
 });
 
+describe("a closed tab", () => {
+  it("stops the turn it left behind, but not one in a settled job's session", async () => {
+    const settled = addStarted({ id: "settled", state: "done", threadId: "block-2" });
+    const running = addStarted();
+    const stopped: string[] = [];
+    const ctx = makeDeps({
+      rex: makeRunner({
+        stopTurn: async ({ threadId }) => void stopped.push(threadId),
+      }),
+    });
+
+    await applyGoneSession(ctx, settled.key, "block-2");
+    expect(stopped).toEqual([]);
+
+    await applyGoneSession(ctx, running.key, "block-1");
+    expect(stopped).toEqual(["block-1"]);
+  });
+});
+
 describe("add --force", () => {
   it("closes the old session, and nothing at all when the add is rejected", async () => {
     const job = addStarted();
     const closed: string[] = [];
     const ctx = makeDeps({
       rex: makeRunner({
-        close: async (threadId) => {
+        close: async ({ threadId }) => {
           expect(getJob(db, job.key)?.state).toBe("running");
           closed.push(threadId);
         },
@@ -515,7 +534,7 @@ function makeSwitching(overrides: Partial<Runner> = {}) {
   const ctx = makeDeps({
     rex: makeRunner({
       validateSettings: validateRexSettings,
-      close: async (threadId) => void closed.push(threadId),
+      close: async ({ threadId }) => void closed.push(threadId),
       findTranscript: async ({ agentSessionId }) => `/transcripts/${agentSessionId}.jsonl`,
       start: async (input) => {
         started.push(input);

@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import * as p from "@clack/prompts";
 import {
   AGENT_LABELS,
+  agentModelError,
   EFFORTS,
   RUNNER_LABELS,
   RUNNERS,
@@ -147,6 +148,7 @@ function parseModelInput(input: string): string | null | undefined {
 }
 
 async function promptModel(settings: ExecutionSettings): Promise<string | null | undefined> {
+  const problem = agentModelError(settings.agent, settings.model);
   const inherited = settings.model
     ? `blank uses ${settings.model}`
     : "blank uses the agent's default";
@@ -156,7 +158,12 @@ async function promptModel(settings: ExecutionSettings): Promise<string | null |
     answer(
       await p.text({
         message: "Model",
-        placeholder: `${inherited}${clear}`,
+        placeholder: `${problem ? "provider/model" : inherited}${clear}`,
+        validate: (input = "") => {
+          const model = parseModelInput(input);
+
+          return agentModelError(settings.agent, model === undefined ? settings.model : model);
+        },
       }),
     ),
   );
@@ -309,10 +316,15 @@ export async function promptAdd(
     interactive,
   };
 
-  const final = resolveExecution(inherited, merged);
+  let final = resolveExecution(inherited, merged);
 
   if (final.agent === null) {
     merged.agent = await promptJobAgent(final);
+    final = resolveExecution(inherited, merged);
+  }
+
+  if (agentModelError(final.agent, final.model)) {
+    merged.model = await promptModel(final);
   }
 
   return {

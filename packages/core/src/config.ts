@@ -12,7 +12,7 @@ export interface ServerProfile {
 // The runners new jobs can use.
 export const RUNNERS = ["rex"] as const;
 // The agents openmill knows by name. On Rex, each name is the command that starts the agent.
-export const AGENTS = ["claude", "codex", "pi", "grok", "agy"] as const;
+export const AGENTS = ["claude", "codex", "pi", "grok", "opencode", "agy"] as const;
 
 export type PushMode = (typeof PUSH_MODES)[number];
 export type RunnerName = (typeof RUNNERS)[number];
@@ -27,6 +27,7 @@ export const AGENT_LABELS: Record<AgentName, string> = {
   codex: "Codex",
   pi: "Pi",
   grok: "Grok Build",
+  opencode: "OpenCode",
   agy: "Antigravity",
 };
 

@@ -236,7 +236,12 @@ async function closeCancelledSession(
   threadId: string,
 ): Promise<boolean> {
   try {
-    await ctx.runners[job.runner]?.close?.(threadId);
+    // The launch saved the agent's session ID after it read the job.
+    await ctx.runners[job.runner]?.close?.({
+      threadId,
+      agent: job.agent,
+      agentSessionId: ctx.state.getJob(job.key)?.agentSessionId ?? job.agentSessionId,
+    });
 
     return true;
   } catch (error) {

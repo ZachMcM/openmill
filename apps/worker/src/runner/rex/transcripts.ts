@@ -3,13 +3,17 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentName } from "@openmill/core";
 import { ANTIGRAVITY_DIR } from "./antigravity.ts";
+import { exportOpenCodeSession } from "./opencode.ts";
 
 const agentHome = (variable: string, folder: string) =>
   process.env[variable] ?? join(homedir(), folder);
 
 // Agents don't document these layouts, so a file that isn't found must never be an error. The
 // folders in between are named after the worktree or the date, and the ID alone is unique.
-const LAYOUTS: Record<AgentName, (sessionId: string) => { cwd: string; pattern: string }> = {
+const LAYOUTS: Record<
+  Exclude<AgentName, "opencode">,
+  (sessionId: string) => { cwd: string; pattern: string }
+> = {
   claude: (id) => ({
     cwd: agentHome("CLAUDE_CONFIG_DIR", ".claude"),
     pattern: `projects/*/${id}.jsonl`,
@@ -36,7 +40,12 @@ const LAYOUTS: Record<AgentName, (sessionId: string) => { cwd: string; pattern: 
 export async function findTranscriptFile(
   agent: AgentName,
   sessionId: string,
+  worktreePath: string,
 ): Promise<string | undefined> {
+  if (agent === "opencode") {
+    return exportOpenCodeSession(sessionId, worktreePath);
+  }
+
   const { cwd, pattern } = LAYOUTS[agent](sessionId);
 
   const paths: string[] = [];

@@ -4,12 +4,14 @@ export const MIN_NODE_MAJOR = 24;
 
 // The oldest releases that report their status to the terminal in a way Rex jobs can rely on. Earlier
 // Pi versions don't report their trust prompt, and earlier Antigravity versions send the job's prompt
-// before the user trusts the folder.
+// before the user trusts the folder. OpenCode is the exception: it reported its status earlier, but
+// not every API that openmill stops its turns and background commands with.
 const MIN_AGENT_VERSIONS: Record<AgentName, string> = {
   claude: "2.1.295",
   codex: "0.163.0",
   pi: "1.6.1",
   grok: "1.0.52",
+  opencode: "2.6.4",
   agy: "1.5.32",
 };
 

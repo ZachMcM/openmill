@@ -26,6 +26,14 @@ describe("validateRexSettings", () => {
       /"claudeAgent".*claude, codex/,
     );
   });
+
+  it("needs a provider and model for opencode", () => {
+    const opencode = { ...settings, agent: "opencode" as const };
+
+    expect(validateRexSettings({ ...opencode, model: "openai/gpt-6" })).toBeUndefined();
+    expect(validateRexSettings(opencode)).toMatch(/needs a model/);
+    expect(validateRexSettings({ ...opencode, model: "gpt-6" })).toMatch(/can't use.*"gpt-6"/);
+  });
 });
 
 describe("launchAgent", () => {
@@ -74,6 +82,15 @@ describe("launchAgent", () => {
     expect(trusted).toContain('{"trustedWorkspaces":["/work/login"]}');
     expect(launchAgent("agy", input)).toEqual({
       command: ["agy", "--mode", "auto", "--prompt-interactive", input.prompt],
+    });
+  });
+
+  it("gives opencode a session ID it accepts, and its model through the session", () => {
+    const agentSessionId = "ses_11111111222243338444555555555555";
+
+    expect(launchAgent("opencode", { ...input, model: "openai/gpt-6", effort: "low" })).toEqual({
+      command: ["opencode", "--auto", "--session", agentSessionId, "--prompt", input.prompt],
+      agentSessionId,
     });
   });
 

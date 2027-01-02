@@ -202,7 +202,7 @@ describe("Worker over StateClient", () => {
         interruptedA.push(threadId);
         liveA.delete(threadId);
       },
-      close: async (threadId) => {
+      close: async ({ threadId }) => {
         closedA.push(threadId);
         liveA.delete(threadId);
       },
@@ -780,7 +780,7 @@ describe("Worker over StateClient", () => {
           workerId: "w-1",
           runners: {
             rex: makeRunner({
-              close: async (threadId) => {
+              close: async ({ threadId }) => {
                 closed.push(threadId);
               },
             }),
@@ -1170,7 +1170,7 @@ describe("Worker over StateClient", () => {
             interrupts += 1;
             live.delete(threadId);
           },
-          close: async (threadId) => {
+          close: async ({ threadId }) => {
             live.delete(threadId);
           },
         }),

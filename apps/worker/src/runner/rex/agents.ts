@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   AGENTS,
+  agentModelError,
   isAgent,
   supportedAgentVersion,
   unsupportedAgent,
@@ -9,6 +10,7 @@ import {
   type ExecutionSettings,
 } from "@openmill/core";
 import { exec } from "../../sys/exec.ts";
+import { openCodeSessionId, requireOpenCodeService } from "./opencode.ts";
 
 const CODEX_PROFILE = "openmill";
 
@@ -37,12 +39,12 @@ export interface Launch {
   agentSessionId?: string;
 }
 
-export function validateRexSettings({ agent }: ExecutionSettings): string | undefined {
+export function validateRexSettings({ agent, model }: ExecutionSettings): string | undefined {
   if (agent === null) {
     return `Rex needs an agent for this job; pass --agent <${AGENTS.join("|")}>, or set a default with openmill config set agent <name>`;
   }
 
-  return isAgent(agent) ? undefined : unsupportedAgent(agent);
+  return isAgent(agent) ? agentModelError(agent, model) : unsupportedAgent(agent);
 }
 
 export function requireAgent(name: string | null | undefined): AgentName {
@@ -53,7 +55,7 @@ export function requireAgent(name: string | null | undefined): AgentName {
   return name;
 }
 
-export async function checkAgentVersion(agent: AgentName): Promise<void> {
+export async function checkAgent(agent: AgentName): Promise<void> {
   const output = await exec(agent, ["--version"], homedir()).catch((error: unknown) => {
     throw new Error(`${agent} isn't on the openmill server's PATH or isn't responding`, {
       cause: error,
@@ -61,6 +63,10 @@ export async function checkAgentVersion(agent: AgentName): Promise<void> {
   });
 
   supportedAgentVersion(agent, output);
+
+  if (agent === "opencode") {
+    await requireOpenCodeService();
+  }
 }
 
 function toml(value: unknown): string {
@@ -117,6 +123,18 @@ function piOptions(options: AgentOptions): string[] {
   return modelOptions(options, "--thinking");
 }
 
+// The model and effort are saved in the session instead. Don't add --standalone: when OpenCode's
+// background service starts, it resumes every unfinished turn, even one another server is running.
+function openCodeCommand(sessionId: string, prompt?: string): string[] {
+  return [
+    "opencode",
+    "--auto",
+    "--session",
+    sessionId,
+    ...(prompt === undefined ? [] : ["--prompt", prompt]),
+  ];
+}
+
 function agyOptions({ trustedPath, ...options }: AgentOptions): string[] {
   return [
     "--mode",
@@ -131,6 +149,8 @@ interface Preset {
   resume(input: ResumeInput): string[];
   // The key that stops a turn, when it isn't Escape.
   interruptKey?: string;
+  // Set when the agent only fills in the prompt it's opened with, so it still needs an Enter.
+  needsSubmit?: boolean;
 }
 
 const PRESETS: Record<AgentName, Preset> = {
@@ -187,6 +207,15 @@ const PRESETS: Record<AgentName, Preset> = {
     ],
     interruptKey: "ctrl+c",
   },
+  opencode: {
+    launch: ({ prompt, sessionId }) => {
+      const agentSessionId = openCodeSessionId(sessionId);
+
+      return { command: openCodeCommand(agentSessionId, prompt), agentSessionId };
+    },
+    resume: ({ message, sessionId }) => openCodeCommand(sessionId, message),
+    needsSubmit: true,
+  },
   agy: {
     launch: ({ prompt, ...options }) => ({
       command: ["agy", ...agyOptions(options), "--prompt-interactive", prompt],
@@ -211,4 +240,8 @@ export function resumeAgent(agent: AgentName, input: ResumeInput): string[] {
 
 export function interruptKey(agent: AgentName): string {
   return PRESETS[agent].interruptKey ?? "escape";
+}
+
+export function needsSubmit(agent: AgentName): boolean {
+  return PRESETS[agent].needsSubmit ?? false;
 }

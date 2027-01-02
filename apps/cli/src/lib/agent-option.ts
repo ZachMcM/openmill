@@ -23,7 +23,8 @@ const EXECUTION_HELP = `
 Runner, agent, model, and effort:
   Each one you leave out comes from the repo's config, then the global config.
   Every job needs an agent. Another agent drops the configured model and effort. Another
-  model keeps the effort. "default" clears a configured value.`;
+  model keeps the effort. "default" clears a configured value. OpenCode needs a model, as
+  provider/model.`;
 
 function parseAgentFlag(value: string): ParsedValue<AgentFlag> {
   return clearableValue(value) === null ? { ok: true, value: "default" } : parseAgent(value);

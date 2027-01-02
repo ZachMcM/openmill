@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AgentName } from "@openmill/core";
 import { ApiError } from "../../http/errors.ts";
@@ -15,22 +14,28 @@ import type {
   SendInput,
   SessionReplacement,
   SessionState,
+  SessionTarget,
   StartedSession,
 } from "../types.ts";
 import {
-  checkAgentVersion,
+  checkAgent,
   interruptKey,
-  launchAgent,
+  needsSubmit,
   requireAgent,
-  resumeAgent,
   validateRexSettings,
 } from "./agents.ts";
-import { findAntigravityConversation, isTrustedByAntigravity } from "./antigravity.ts";
 import { createRex, isNotFound, requireRex } from "./cli.ts";
-import { findCodexSession } from "./codex.ts";
+import {
+  continueConversation,
+  findConversation,
+  newConversation,
+  stopTurn,
+  trustedWorktree,
+} from "./conversations.ts";
 import { watchEvents } from "./events.ts";
 import { ownsStatus, parseCwd, parseOccupant, parseSession } from "./status.ts";
-import { createTabs } from "./tabs.ts";
+import { hasStarted, submitPrompt } from "./startup.ts";
+import { createTabs, type OpenedTab, type Tab } from "./tabs.ts";
 import { findTranscriptFile } from "./transcripts.ts";
 import { prepareWorktree, setUpWorktree } from "./worktree.ts";
 
@@ -39,36 +44,8 @@ const RESTORE_GRACE_MS = 30_000;
 
 const RESTORE_POLL_MS = 1_000;
 
-// How long an agent has to report its first status. It took under 3 seconds in tests.
-const START_WAIT_MS = 15_000;
-const START_POLL_MS = 250;
-
 // Codex treats an Enter that closely follows typed text as part of a paste.
 const SUBMIT_DELAY_MS = 500;
-
-// Finds the conversation of an agent that can't be given a session ID at launch.
-async function findConversation(
-  agent: AgentName,
-  worktreePath: string,
-): Promise<string | undefined> {
-  switch (agent) {
-    case "codex":
-      return findCodexSession(worktreePath);
-    case "agy":
-      return findAntigravityConversation(worktreePath);
-    default:
-      return undefined;
-  }
-}
-
-// Trusting a repo in the agent covers its worktrees too.
-async function trustedWorktree(
-  agent: AgentName,
-  repoPath: string,
-  worktreePath: string,
-): Promise<string | undefined> {
-  return agent === "agy" && (await isTrustedByAntigravity(repoPath)) ? worktreePath : undefined;
-}
 
 export function createRexRunner(
   sessionFile: string,
@@ -119,6 +96,12 @@ export function createRexRunner(
     agentlessSince.delete(blockId);
   }
 
+  // Closing the tab first keeps the user from starting another turn in it.
+  async function close(target: SessionTarget): Promise<void> {
+    await closeTab(target.threadId);
+    await stopTurn(target);
+  }
+
   async function inspect(blockId: string): Promise<SessionState | "gone" | "restoring"> {
     let block: Awaited<ReturnType<typeof readBlock>>;
 
@@ -164,25 +147,26 @@ export function createRexRunner(
     return "gone";
   }
 
-  // Returns false when the agent exited before it reported a status.
-  async function hasStarted(blockId: string): Promise<boolean> {
-    const deadline = Date.now() + START_WAIT_MS;
+  // Resolves to undefined when isCurrent turns false before the tab opens.
+  async function openAgent(
+    agent: AgentName,
+    tab: Tab,
+    command: string[],
+    hasPrompt = true,
+  ): Promise<OpenedTab | undefined> {
+    const opened = await tabs.open(tab, command);
 
-    while (Date.now() < deadline) {
-      const found = await inspect(blockId).catch(() => undefined);
-
-      if (found === "gone") {
-        return false;
-      }
-
-      if (typeof found === "object" && found.statusUpdatedAt) {
-        return true;
-      }
-
-      await sleep(START_POLL_MS);
+    if (opened && hasPrompt && needsSubmit(agent)) {
+      await submitPrompt({
+        inspect: () => inspect(opened.blockId),
+        pressEnter: () => rex(["send-key", "-b", opened.blockId, "enter"]),
+        isCurrent: tab.isCurrent,
+      }).catch((error: unknown) => {
+        log(`sending the prompt of ${tab.jobId} to ${agent} failed: ${String(error)}`);
+      });
     }
 
-    return true;
+    return opened;
   }
 
   // Gives Rex time to bring the agent back by itself, since reopening too early would put two
@@ -206,27 +190,29 @@ export function createRexRunner(
       return found === "gone";
     }
 
-    return !(await hasStarted(threadId));
+    return !(await hasStarted(() => inspect(threadId)));
   }
 
   // Resolves to undefined when isCurrent turns false first.
   async function resume(
+    agent: AgentName,
     session: ReopenInput,
     command: string[],
+    hasPrompt: boolean,
   ): Promise<StartedSession | "exited" | undefined> {
-    const opened = await tabs.open(session, command);
+    const opened = await openAgent(agent, session, command, hasPrompt);
 
     if (!opened) {
       return undefined;
     }
 
-    const started = await hasStarted(opened.blockId);
+    const started = await hasStarted(() => inspect(opened.blockId));
 
     if (started && session.isCurrent()) {
       return { threadId: opened.blockId, sessionLabel: opened.sessionLabel };
     }
 
-    await closeTab(opened.blockId);
+    await close({ ...session, threadId: opened.blockId });
 
     return started ? undefined : "exited";
   }
@@ -235,14 +221,14 @@ export function createRexRunner(
   async function reopen(
     session: ReopenInput & Partial<Pick<SendInput, "message" | "prompt">>,
   ): Promise<SessionReplacement | undefined> {
-    const { threadId, repoPath, worktreePath, branchName, jobId, message, prompt } = session;
+    const { repoPath, worktreePath, branchName, jobId, message, prompt } = session;
     const agent = requireAgent(session.agent);
     const dirs = await withRepoLock(repoPath, async () => {
       if (!session.isCurrent()) {
         return undefined;
       }
 
-      await closeTab(threadId);
+      await close(session);
       await restoreWorktree(repoPath, worktreePath, branchName, session.owner);
 
       return gitDirs(worktreePath);
@@ -260,9 +246,11 @@ export function createRexRunner(
     };
     const sessionId = session.agentSessionId ?? (await findConversation(agent, worktreePath));
 
-    if (sessionId) {
-      const command = resumeAgent(agent, { ...options, sessionId, message });
-      const resumed = await resume(session, command);
+    const resumeCommand =
+      sessionId && (await continueConversation(agent, { ...options, sessionId, message }));
+
+    if (resumeCommand) {
+      const resumed = await resume(agent, session, resumeCommand, message !== undefined);
 
       if (resumed !== "exited") {
         return resumed && { ...resumed, agentSessionId: sessionId };
@@ -278,12 +266,12 @@ export function createRexRunner(
 
     log(`the ${agent} conversation of ${jobId} can't be found, so it starts a new one`);
 
-    const { command, agentSessionId } = launchAgent(agent, {
+    const { command, agentSessionId } = await newConversation(agent, {
       ...options,
+      worktreePath,
       prompt: prompt && prompt !== message ? `${prompt}\n\n${message}` : message,
-      sessionId: randomUUID(),
     });
-    const opened = await tabs.open(session, command);
+    const opened = await openAgent(agent, session, command);
 
     return opened
       ? {
@@ -313,7 +301,7 @@ export function createRexRunner(
           const agent = requireAgent(name);
 
           if (!supported.has(agent)) {
-            await checkAgentVersion(agent);
+            await checkAgent(agent);
             supported.add(agent);
           }
         }
@@ -341,18 +329,18 @@ export function createRexRunner(
         return undefined;
       }
 
-      const { command, agentSessionId } = launchAgent(agent, {
+      const { command, agentSessionId } = await newConversation(agent, {
         ...dirs,
+        worktreePath,
         trustedPath: await trustedWorktree(agent, repoPath, worktreePath),
         prompt: input.message,
-        sessionId: randomUUID(),
         model: input.model,
         effort: input.effort,
       });
 
       await input.onAgentSession(agentSessionId ?? null);
 
-      const opened = await tabs.open(input, command);
+      const opened = await openAgent(agent, input, command);
 
       return opened && { threadId: opened.blockId, sessionLabel: opened.sessionLabel };
     },
@@ -436,7 +424,7 @@ export function createRexRunner(
       const agent = requireAgent(name);
       const sessionId = agentSessionId ?? (await findConversation(agent, worktreePath));
 
-      return sessionId ? findTranscriptFile(agent, sessionId) : undefined;
+      return sessionId ? findTranscriptFile(agent, sessionId, worktreePath) : undefined;
     },
 
     async show(threadId) {
@@ -451,8 +439,17 @@ export function createRexRunner(
 
     rename: tabs.rename,
 
-    async interrupt({ threadId, agent: name }) {
-      const agent = requireAgent(name);
+    async interrupt(target) {
+      const { threadId } = target;
+      const agent = requireAgent(target.agent);
+
+      // Its key needs a second press, and puts a prompt it has barely started back in the input.
+      if (agent === "opencode") {
+        await stopTurn(target);
+
+        return;
+      }
+
       const { pendingRequestCount } = await readAgent(threadId, agent);
 
       // Dismissing Pi's trust prompt starts the job's prompt, so only closing the tab stops it.
@@ -465,7 +462,9 @@ export function createRexRunner(
       await rex(["send-key", "-b", threadId, interruptKey(agent)]);
     },
 
-    close: closeTab,
+    close,
+
+    stopTurn,
 
     async exitReason({ threadId, agent, jobId }) {
       const { occupant } = await readBlock(threadId);

@@ -85,6 +85,7 @@ describe("supportedAgentVersion", () => {
     expect(supportedAgentVersion("claude", "2.1.295 (Claude Code)\n")).toBe("2.1.295");
     expect(supportedAgentVersion("codex", "codex-cli 0.180.0\n")).toBe("0.180.0");
     expect(supportedAgentVersion("pi", "1.12.0\n")).toBe("1.12.0");
+    expect(supportedAgentVersion("opencode", "opencode v2.7.0\n")).toBe("2.7.0");
     expect(supportedAgentVersion("agy", "1.6.4\n")).toBe("1.6.4");
     expect(
       supportedAgentVersion("grok", "grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]\n"),

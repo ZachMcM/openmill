@@ -43,7 +43,7 @@ interface TabName {
   prLabel: string | null;
 }
 
-interface Tab extends TabName {
+export interface Tab extends TabName {
   callerSessionId: string | null;
   worktreePath: string;
   isCurrent: () => boolean;

@@ -2,6 +2,7 @@ import {
   AGENTS,
   CLEARABLE_KEYS,
   RUNNER_LABELS,
+  agentModelError,
   type ClearableKey,
   type Config,
   type RepoConfig,
@@ -46,9 +47,12 @@ export function settingsLabel({ runner, agent, model, effort }: Settings): strin
 }
 
 // Says why new jobs with these config values would fail.
-export function settingsProblem({ runner, agent }: Settings, inRepo = false): string | undefined {
+export function settingsProblem(
+  { runner, agent, model }: Settings,
+  inRepo = false,
+): string | undefined {
   return agent
-    ? undefined
+    ? agentModelError(agent, model)
     : `${RUNNER_LABELS[runner]} needs an agent. Set one with openmill config set agent <${AGENTS.join("|")}>${inRepo ? " --repo <path>" : ""}, or pass --agent for each job`;
 }
 

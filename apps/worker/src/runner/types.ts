@@ -85,6 +85,12 @@ export interface SendInput extends ReopenInput {
   prompt: string | null;
 }
 
+export interface SessionTarget {
+  threadId: string;
+  agent: string | null;
+  agentSessionId: string | null;
+}
+
 export interface StartedSession {
   threadId: string;
   sessionLabel?: string | null;
@@ -135,8 +141,11 @@ export interface Runner {
   findTranscript?(session: TranscriptQuery): Promise<string | undefined>;
   show(threadId: string): Promise<SessionLookup>;
   rename?(threadId: string, name: string): Promise<string | null | void>;
-  interrupt?(target: { threadId: string; agent: string | null }): Promise<void>;
-  close?(threadId: string): Promise<void>;
+  interrupt?(target: SessionTarget): Promise<void>;
+  // Also stops a turn that would outlive the session.
+  close?(target: SessionTarget): Promise<void>;
+  // Stops a turn that outlived its session. Does nothing when the agent's turns can't.
+  stopTurn?(target: SessionTarget): Promise<void>;
   // Explains why a gone session's agent exited, when the runner can tell.
   exitReason?(target: {
     threadId: string;
