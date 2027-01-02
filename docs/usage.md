@@ -69,8 +69,8 @@ You can type to the agent at any time. openmill notices the new turn and waits f
   waiting for an answer, it closes the tab instead, because dismissing Pi's trust prompt would start
   the job. Cancelling at Antigravity's trust prompt also ends the agent.
 - OpenCode runs turns in its background service, not in the tab. Closing an OpenCode job's tab still
-  stops its turn and background commands, as long as the openmill worker is running. Otherwise they
-  finish on their own.
+  stops its turn and background commands, as long as the openmill worker is running. Otherwise, or
+  after the job is cancelled or closed, they finish on their own.
 - `openmill prune` closes the tabs of closed and cancelled jobs when it removes their worktrees. A
   merged job's tab closes when openmill removes its worktree after the merge.
 

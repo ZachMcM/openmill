@@ -296,7 +296,8 @@ notifications. On Linux, notifications use `notify-send -a openmill -i <icon>`. 
   list too. Restarting the service, which OpenCode also does itself after an update, interrupts their
   turns. OpenCode then continues them.
 - openmill can't close an OpenCode job's session while OpenCode can't be reached, because it couldn't
-  tell whether the agent stopped. Handoffs, `--force`, and cleanup fail until it can be.
+  tell whether the agent stopped. Handoffs, `--force`, and cleanup fail until it can be. If
+  you closed the tab yourself, the job stays `running` until then, or until you cancel it.
 - openmill's Grok Build support hasn't been tested with a signed-in account.
 - `openmill doctor` checks only the global default agent. One from `--agent` or a repo's config
   is checked when its job starts, and the job fails if the agent is missing or too old.
