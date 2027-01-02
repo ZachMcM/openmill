@@ -18,8 +18,9 @@ import { answer, isInteractive, state } from "../lib/ui.ts";
 
 const HANDOFF_HELP = `
 The job keeps its worktree, branch, and PR. A question it was waiting on is dropped.
-Changing the runner or agent starts a new session with the old transcript location and
-clears the saved model and effort. Keeping both resumes the conversation with the new
+Changing the runner or agent starts a new session with the old transcript location.
+A new runner uses its configured defaults. Changing just the agent clears model and effort.
+Keeping both resumes the conversation with the new
 model or effort. "default" clears a saved one.`;
 
 interface HandoffFlags {
@@ -53,6 +54,7 @@ export function handoffCommand(): Command {
       if (
         id !== undefined &&
         named === undefined &&
+        flags.runner === undefined &&
         !isInteractive() &&
         RUNNERS.every(runnerRequiresAgent)
       ) {
@@ -69,12 +71,12 @@ export function handoffCommand(): Command {
       let agent = named;
 
       if (agent === undefined) {
-        const runner =
-          flags.runner ??
-          ("runner" in job ? job.runner : (await client.jobs.get(job.id, job.selector)).runner);
+        const current =
+          "runner" in job ? job.runner : (await client.jobs.get(job.id, job.selector)).runner;
+        const runner = flags.runner ?? current;
         const { agents, requiresAgent } = runnerDescriptor(runner);
 
-        if (agents && requiresAgent) {
+        if (agents && requiresAgent && runner === current) {
           if (!isInteractive()) {
             throw new Error("missing required argument 'agent'");
           }

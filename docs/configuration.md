@@ -16,12 +16,11 @@ Schema give autocomplete and inline validation automatically.
 New jobs need an agent, which uses its own default model and effort:
 
 ```json
-{ "runner": "rex", "agent": "codex" }
+{ "runner": "rex", "runners": { "rex": { "agent": "codex" } } }
 ```
 
-`openmill runner rex --agent codex` writes this for you. If you write it by hand, include the
-`runner`. Without one, openmill reads the file as [an old T3 Code config](#coming-from-t3-code) and
-ignores its `agent`, `model`, and `effort`.
+`openmill runner rex --agent codex` writes these settings for you. The top-level `runner` selects
+the default. Each entry in `runners` keeps its settings when you switch defaults.
 
 ## Example config
 
@@ -30,8 +29,7 @@ ignores its `agent`, `model`, and `effort`.
   "$schema": "./config.schema.json",
   "setupComplete": true,
   "runner": "rex",
-  "agent": "claude",
-  "model": "opus",
+  "runners": { "rex": { "agent": "claude", "model": "opus" } },
   "concurrency": 2,
   "notify_desktop": true,
   "trusted_bots": [],
@@ -43,11 +41,9 @@ ignores its `agent`, `model`, and `effort`.
   },
   "repos": {
     "/Users/you/Projects/app": {
-      "agent": "codex",
-      "model": "gpt-5",
-      "effort": "high",
+      "runners": { "rex": { "agent": "codex", "model": "gpt-5", "effort": "high" } },
       "base": "main",
-      "rex_worktree_setup": "pnpm install --frozen-lockfile",
+      "worktree_setup": "pnpm install --frozen-lockfile",
       "concurrency": 2,
       "trusted_bots": ["coderabbitai[bot]"],
       "review_push": "auto",
@@ -70,9 +66,7 @@ ignores its `agent`, `model`, and `effort`.
 | `activeServer`      | `local`  | The server to use. Change it with [`openmill server use`](./cli.md#openmill-server-use-name) |
 | `servers`           | `{}`     | Servers you added with `openmill server add`, as `{ "<name>": { "ssh": "user@host" } }`      |
 | `runner`            | `rex`    | Where new jobs run. `rex` is the only runner                                                 |
-| `agent`             | unset    | Default agent for new jobs. Without one, each job needs `--agent`                            |
-| `model`             | unset    | Default model for new jobs                                                                   |
-| `effort`            | unset    | Default effort for new jobs                                                                  |
+| `runners`           | `{}`     | Defaults for each runner, keyed by name                                                      |
 | `concurrency`       | `2`      | Maximum jobs running at once. `needs_input` jobs don't count                                 |
 | `notify_desktop`    | `true`   | Enable native desktop notifications (`Openmill.app` on macOS, `notify-send` on Linux)        |
 | `trusted_bots`      | `[]`     | Bot GitHub logins whose reviews and comments trigger follow-ups                              |
@@ -84,8 +78,15 @@ ignores its `agent`, `model`, and `effort`.
 
 ## Runner, agent, model, and effort
 
-These four settings are separate, flat keys. They mean the same thing in `config.json`, in batch JSON,
-and as flags on `openmill add` and `openmill adopt`.
+In `config.json`, put `agent`, `model` and `effort` under `runners.<name>` globally or in a repo
+entry. A job uses the selected runner's block at both levels, even when `--runner` overrides the
+default. Flags and batch JSON still use the individual keys. A runner that runs an agent directly
+has no `agent` key.
+
+openmill reads legacy flat Rex settings into the matching block and renames `rex_worktree_setup`
+to `worktree_setup`. Existing nested values win, including `null`. The next config write saves the
+new format. Before downgrading, keep a copy of your old file because earlier releases read only
+flat settings. See [Coming from T3 Code](#coming-from-t3-code) for files without a named runner.
 
 | Setting  | Value                                                                             |
 | -------- | --------------------------------------------------------------------------------- |
@@ -97,7 +98,7 @@ and as flags on `openmill add` and `openmill adopt`.
 openmill doesn't keep a list of models or check their names. It passes `model` and `effort` along as
 you typed them.
 
-openmill rejects a job that ends up without an agent. `openmill config set` only warns, because you
+openmill rejects a Rex job that ends up without an agent. `openmill config set` only warns, because you
 may still be setting the other keys.
 
 ### Inheriting and resetting
@@ -120,11 +121,9 @@ this config, jobs in `app` run Codex with its default model and effort, not `opu
 ```json
 {
   "runner": "rex",
-  "agent": "claude",
-  "model": "opus",
-  "effort": "high",
+  "runners": { "rex": { "agent": "claude", "model": "opus", "effort": "high" } },
   "repos": {
-    "/Users/you/Projects/app": { "agent": "codex" }
+    "/Users/you/Projects/app": { "runners": { "rex": { "agent": "codex" } } }
   }
 }
 ```
@@ -148,9 +147,9 @@ doesn't touch repo entries, so if a repo sets only a `model`, set its `agent` to
 Each entry under `repos` is keyed by the repository's absolute path and merges over the global
 defaults. A repo entry can override:
 
-- `runner`, `agent`, `model`, and `effort` (see [how they reset](#inheriting-and-resetting))
+- `runner` and `runners.<name>` (see [how they reset](#inheriting-and-resetting))
 - `base` (per repo only)
-- `rex_worktree_setup` (per repo only, see [Rex worktree setup](#rex-worktree-setup))
+- `worktree_setup` (per repo only, see [Worktree setup](#worktree-setup))
 - `concurrency`
 - `trusted_bots`
 - `review_push`
@@ -161,16 +160,18 @@ defaults. A repo entry can override:
 `openmill config set runner rex --repo <path>` sets a repo's runner. The global one is set with
 `openmill runner`.
 
-## Rex worktree setup
+## Worktree setup
 
-A new Rex worktree has only the files in git, so it has no `node_modules` or local `.env`. Set
-`rex_worktree_setup` to a shell command that adds what your agents need:
+This command applies whenever openmill creates the worktree. Runners that manage their own worktrees skip it.
+
+A new worktree has only the files in git, so it has no `node_modules` or local `.env`. Set
+`worktree_setup` to a shell command that adds what your agents need:
 
 ```sh
-openmill config set rex_worktree_setup "pnpm install --frozen-lockfile" --repo .
-openmill config set rex_worktree_setup \
+openmill config set worktree_setup "pnpm install --frozen-lockfile" --repo .
+openmill config set worktree_setup \
   'cp "$OPENMILL_REPO_PATH/.env" .env && pnpm install --frozen-lockfile' --repo .
-openmill config unset rex_worktree_setup --repo .
+openmill config unset worktree_setup --repo .
 ```
 
 Use single quotes when the command has variables, so your shell doesn't expand them first.
@@ -207,7 +208,7 @@ own code, such as an install with lifecycle scripts, still trusts the branch it 
 Read and update keys without editing JSON by hand. Changes take effect immediately for new turns:
 
 ```sh
-openmill config list
+openmill config list --runner rex
 openmill config get concurrency
 openmill config set concurrency 3
 openmill config unset concurrency
@@ -262,7 +263,7 @@ runner everywhere: `openmill runner`, `--runner`, batch JSON, and config.
 openmill cleans up an old `config.json` when it reads it, and saves the result the next time it
 writes the file:
 
-- If the global `runner` is `t3` or missing, it becomes `rex`, and the global `agent`, `model`, and
+- For flat settings, if the global `runner` is `t3` or missing, it becomes `rex`, and the global `agent`, `model`, and
   `effort` are removed. Repos that don't set `runner` were on T3 Code too, so theirs are also
   removed.
 - If a repo's `runner` is `t3`, its `runner`, `agent`, `model`, and `effort` are removed, so it
@@ -273,7 +274,7 @@ writes the file:
 Rex settings and every other key stay as they are. openmill doesn't pick an agent for you, so set
 one with `openmill config set agent <name>`.
 
-T3 Code jobs stay in `openmill ls --all` and `openmill show`, with the agent and model they ran with
+T3 Code jobs stay in `openmill ls --all` and `openmill show`, with their saved model
 and a link to the thread if one was saved. openmill can't open their threads or run follow-ups and
 restacks for them any more, and it keeps their worktrees. You can't requeue a failed one. Add its
 target again with the same `--id` and `--force` to start it over in Rex.

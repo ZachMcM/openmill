@@ -1,5 +1,5 @@
 import { LOCAL_SERVER, PUSH_MODES } from "./config.ts";
-import { AGENTS, RUNNERS } from "./runners.ts";
+import { runnerDescriptor, RUNNERS } from "./runners.ts";
 
 const positiveInteger = { type: "integer", minimum: 1 } as const;
 const nonEmptyString = { type: "string", minLength: 1 } as const;
@@ -16,26 +16,28 @@ const promptsSchema = {
   additionalProperties: false,
 } as const;
 
+const runnerProperties = Object.fromEntries(
+  RUNNERS.map((name) => {
+    const { agents } = runnerDescriptor(name);
+
+    return [
+      name,
+      {
+        type: "object",
+        properties: {
+          ...(agents ? { agent: { enum: [...agents, null] } } : {}),
+          model: clearableString,
+          effort: clearableString,
+        },
+        additionalProperties: false,
+      },
+    ];
+  }),
+);
+
 const overridableProperties = {
-  runner: {
-    enum: RUNNERS,
-    description:
-      "Where new jobs run. The global agent, model, and effort are ignored when the global runner is missing.",
-  },
-  agent: {
-    enum: [...AGENTS, null],
-    description:
-      "Default agent for new jobs. Without one, each job has to name its agent. Null clears an inherited one. A repo that changes it doesn't inherit the global model or effort.",
-  },
-  model: {
-    ...clearableString,
-    description:
-      "Default model for new jobs, passed as is to the agent. Null clears an inherited one. A repo that changes only this keeps the global effort.",
-  },
-  effort: {
-    ...clearableString,
-    description: "Default effort for new jobs. Null clears an inherited one.",
-  },
+  runner: { enum: RUNNERS, description: "Where new jobs run." },
+  runners: { type: "object", properties: runnerProperties, additionalProperties: false },
   concurrency: { ...positiveInteger, description: "Jobs that can run at once." },
   trusted_bots: {
     type: "array",
@@ -95,10 +97,10 @@ export const CONFIG_JSON_SCHEMA = {
         type: "object",
         properties: {
           base: { ...nonEmptyString, description: "Base branch for jobs with no dependency." },
-          rex_worktree_setup: {
+          worktree_setup: {
             ...nonEmptyString,
             description:
-              "Shell command that sets up each new Rex worktree before the agent starts.",
+              "Shell command that sets up each worktree created by openmill before the agent starts.",
           },
           ...overridableProperties,
         },

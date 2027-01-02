@@ -5,13 +5,12 @@ import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
-  CLEARABLE_KEYS,
   CONFIG_JSON_SCHEMA,
   LOCAL_SERVER,
   dropRetiredSettings,
-  isRecord,
   resolveConfig,
-  resolveRepoConfig,
+  type RunnerName,
+  type RunnerConfig,
   validateServerName,
   type ClearableKey,
   type Config,
@@ -22,10 +21,12 @@ import {
   type ServerProfile,
 } from "@openmill/core";
 
+import { setRunnerFields, setIn } from "./config-fields.ts";
+
 type Stored = Record<string, unknown>;
 
-type RunnerFields = Pick<Partial<Config>, "runner" | "agent">;
-type SetupFields = Pick<Partial<Config>, "setupComplete" | "runner" | "agent">;
+type RunnerFields = RunnerConfig & { runner: RunnerName };
+type SetupFields = Partial<RunnerFields> & Pick<Config, "setupComplete">;
 
 export interface ConfigReader {
   get(): Config;
@@ -182,7 +183,7 @@ export function writeConfigValue(
   key: ConfigKey,
   value: Config[ConfigKey] | undefined,
 ): Promise<Config> {
-  return update(path, (stored) => setFields(stored, { [key]: value }));
+  return update(path, (stored) => setIn(stored, [key], value));
 }
 
 export function writeRepoConfigValue(
@@ -191,7 +192,7 @@ export function writeRepoConfigValue(
   key: RepoConfigKey,
   value: RepoConfig[RepoConfigKey],
 ): Promise<Config> {
-  return update(path, (stored) => setFields(stored, { [key]: value }, repoPath));
+  return update(path, (stored) => setIn(stored, ["repos", repoPath, key], value));
 }
 
 export function unsetConfigValue(path: string, key: ConfigKey): Promise<Config>;
@@ -221,12 +222,47 @@ export function writePromptOverride(
   return update(path, (stored) => setIn(stored, [...owner, "prompts", kind], value));
 }
 
-export function writeRunnerSettings(path: string, fields: RunnerFields): Promise<Config> {
-  return update(path, (stored) => setFields(stored, fields));
+export function writeRunnerSettings(
+  path: string,
+  { runner, ...fields }: RunnerFields,
+  repoPath?: string,
+): Promise<Config> {
+  return update(path, (stored) => {
+    setIn(stored, repoPath === undefined ? ["runner"] : ["repos", repoPath, "runner"], runner);
+    setRunnerFields(stored, runner, fields, repoPath);
+  });
 }
 
-export function writeSetupFields(path: string, fields: SetupFields): Promise<Config> {
-  return update(path, (stored) => setFields(stored, fields));
+export function writeSetupFields(
+  path: string,
+  { runner, setupComplete, ...fields }: SetupFields,
+): Promise<Config> {
+  return update(path, (stored) => {
+    if (setupComplete !== undefined) stored.setupComplete = setupComplete;
+
+    if (runner !== undefined) stored.runner = runner;
+
+    setRunnerFields(stored, runner ?? resolveConfig(stored).runner, fields);
+  });
+}
+
+export function writeRunnerConfigValue(
+  path: string,
+  runner: RunnerName,
+  key: ClearableKey,
+  value: string | null,
+  repoPath?: string,
+) {
+  return update(path, (stored) => setRunnerFields(stored, runner, { [key]: value }, repoPath));
+}
+
+export function unsetRunnerConfigValue(
+  path: string,
+  runner: RunnerName,
+  key: ClearableKey,
+  repoPath?: string,
+) {
+  return update(path, (stored) => setRunnerFields(stored, runner, { [key]: undefined }, repoPath));
 }
 
 export function writeServerProfiles(
@@ -345,62 +381,6 @@ export function resolveWorkerName(
   const cleaned = IPV4_PATTERN.test(trimmed) ? trimmed : (trimmed.split(".")[0] ?? trimmed);
 
   return cleaned === "" ? "worker" : cleaned;
-}
-
-// Sets fields globally or for one repo. An agent, model, or effort saved in the same place is removed
-// when it belonged to a runner or agent that this replaces.
-function setFields(stored: Stored, fields: Partial<Stored>, repoPath?: string): void {
-  const owner = repoPath === undefined ? [] : ["repos", repoPath];
-  const settings = () => {
-    const config = resolveConfig(stored);
-
-    return repoPath === undefined ? config : resolveRepoConfig(config, repoPath);
-  };
-  const before = settings();
-
-  for (const [key, value] of Object.entries(fields)) {
-    setIn(stored, [...owner, key], value);
-  }
-
-  const after = settings();
-  let stale: readonly ClearableKey[] = [];
-
-  if (after.runner !== before.runner) {
-    stale = CLEARABLE_KEYS;
-  } else if ((after.agent ?? null) !== (before.agent ?? null)) {
-    stale = ["model", "effort"];
-  }
-
-  for (const key of stale) {
-    if (fields[key] === undefined) {
-      setIn(stored, [...owner, key], undefined);
-    }
-  }
-}
-
-function setIn(record: Stored, [key, ...rest]: string[], value: unknown): void {
-  if (key === undefined) {
-    return;
-  }
-
-  if (rest.length === 0) {
-    if (value === undefined) {
-      delete record[key];
-    } else {
-      record[key] = value;
-    }
-
-    return;
-  }
-
-  const child = isRecord(record[key]) ? record[key] : {};
-
-  record[key] = child;
-  setIn(child, rest, value);
-
-  if (Object.keys(child).length === 0) {
-    delete record[key];
-  }
 }
 
 async function atomicWrite(path: string, content: string): Promise<void> {

@@ -2,6 +2,7 @@ import {
   AGENTS,
   RUNNERS,
   parseAgent,
+  parseRunnerValue,
   parseEffort,
   parseModel,
   type AgentName,
@@ -22,7 +23,7 @@ export interface ExecutionFlags extends Omit<ExecutionOverrides, "agent"> {
 const EXECUTION_HELP = `
 Runner, agent, model, and effort:
   Each one you leave out comes from the repo's config, then the global config.
-  Every job needs an agent. Another agent drops the configured model and effort. Another
+  Rex jobs need an agent. Another agent drops the configured model and effort. Another
   model keeps the effort. "default" clears a configured value.`;
 
 function parseAgentFlag(value: string): ParsedValue<AgentFlag> {
@@ -58,6 +59,12 @@ export function executionOptions<T extends ExecutionFlags>({ provider, ...option
   }
 
   const { agent = provider, model, effort } = options;
+
+  if (options.runner && agent !== undefined) {
+    const parsed = parseRunnerValue(options.runner, "agent", clearableValue(agent));
+
+    if (!parsed.ok) throw new Error(parsed.error);
+  }
 
   return {
     ...options,

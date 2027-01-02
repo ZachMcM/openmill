@@ -34,7 +34,7 @@ import { launch } from "./session.ts";
 import { TEST_WORKER_ID, makeMillDeps, makeRunner } from "./test-helpers.ts";
 import { applySession } from "./session-state.ts";
 
-const CONFIG: Config = { ...DEFAULT_CONFIG, agent: "claude" };
+const CONFIG: Config = { ...DEFAULT_CONFIG, runners: { rex: { agent: "claude" } } };
 
 let db: Db;
 const tempDirs: string[] = [];
@@ -209,7 +209,7 @@ describe("adoptJob", () => {
     const request = { repo, dependsOn: [], rexBlock: "block-1" };
     const config: Config = {
       ...DEFAULT_CONFIG,
-      repos: { [repo]: { agent: "codex", model: "gpt" } },
+      repos: { [repo]: { runners: { rex: { agent: "codex", model: "gpt" } } } },
     };
 
     await expect(

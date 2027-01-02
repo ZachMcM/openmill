@@ -1,24 +1,18 @@
 import {
-  AGENTS,
+  runnerDescriptor,
+  resolveExecution,
   CLEARABLE_KEYS,
   RUNNER_LABELS,
   type ClearableKey,
-  type Config,
-  type RepoConfig,
-  type ResolvedRepoConfig,
   type RecordedRunner,
 } from "@openmill/core";
 import pc from "picocolors";
+import type { LocalConfigSnapshot } from "./config-prompts.ts";
 import { verifyAgent } from "./runners.ts";
 import { warn } from "./ui.ts";
 
 // Loose enough for old jobs, whose runner and agent may not be selectable any more.
 type Settings = { runner: RecordedRunner } & Partial<Record<ClearableKey, string | null>>;
-
-export interface ConfigSnapshot {
-  config: Config;
-  repo?: { overrides: RepoConfig; resolved: ResolvedRepoConfig };
-}
 
 // Jobs that ran in T3 Code could leave every setting to its project.
 export function settingFields({ runner, agent, model, effort }: Settings): Array<[string, string]> {
@@ -26,7 +20,9 @@ export function settingFields({ runner, agent, model, effort }: Settings): Array
 
   return [
     ["runner", RUNNER_LABELS[runner]],
-    ["agent", agent ?? pc.dim(runner === "t3" ? native : "(none)")],
+    ...(runnerDescriptor(runner).agents
+      ? [["agent", agent ?? pc.dim("(none)")] as [string, string]]
+      : []),
     ["model", model ?? pc.dim(native)],
     ["effort", effort ?? pc.dim(runner === "t3" && model ? "(model default)" : native)],
   ];
@@ -39,7 +35,7 @@ export function settingsLabel({ runner, agent, model, effort }: Settings): strin
 
   return [
     RUNNER_LABELS[runner],
-    agent ?? (runner === "t3" ? "default agent" : "no agent"),
+    ...(runnerDescriptor(runner).agents ? [agent ?? "no agent"] : []),
     model ?? "default model",
     effort ?? "default effort",
   ].join(" / ");
@@ -47,9 +43,11 @@ export function settingsLabel({ runner, agent, model, effort }: Settings): strin
 
 // Says why new jobs with these config values would fail.
 export function settingsProblem({ runner, agent }: Settings, inRepo = false): string | undefined {
-  return agent
+  const { agents, requiresAgent } = runnerDescriptor(runner);
+
+  return agent || !agents || !requiresAgent
     ? undefined
-    : `${RUNNER_LABELS[runner]} needs an agent. Set one with openmill config set agent <${AGENTS.join("|")}>${inRepo ? " --repo <path>" : ""}, or pass --agent for each job`;
+    : `${RUNNER_LABELS[runner]} needs an agent. Set one with openmill config set agent <${agents.join("|")}>${inRepo ? " --repo <path>" : ""}, or pass --agent for each job`;
 }
 
 export function warnProblem(settings: Settings, inRepo = false): void {
@@ -60,8 +58,12 @@ export function warnProblem(settings: Settings, inRepo = false): void {
   }
 }
 
-export async function warnConfiguredSettings({ config, repo }: ConfigSnapshot): Promise<void> {
-  const settings = repo?.resolved ?? config;
+export async function warnConfiguredSettings({
+  config,
+  repo,
+  runner,
+}: LocalConfigSnapshot): Promise<void> {
+  const settings = resolveExecution(repo?.resolved ?? config, { runner });
 
   warnProblem(settings, repo !== undefined);
   await warnUnusableAgents([settings]);
@@ -81,13 +83,17 @@ export async function warnUnusableAgents(
   }
 }
 
-// Changing a runner or agent makes the server remove the settings saved for the old one.
+function saved({ config, repo, runner }: LocalConfigSnapshot) {
+  return (repo?.overrides ?? config).runners?.[runner] ?? {};
+}
+
 export function reportRemoved(
-  before: ConfigSnapshot,
-  after: ConfigSnapshot,
+  before: LocalConfigSnapshot,
+  after: LocalConfigSnapshot,
   changed: string,
 ): void {
-  const saved = ({ config, repo }: ConfigSnapshot) => repo?.overrides ?? config;
+  if (changed !== "agent") return;
+
   const removed = CLEARABLE_KEYS.filter(
     (key) => key !== changed && saved(before)[key] && saved(after)[key] === undefined,
   );

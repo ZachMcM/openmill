@@ -1,10 +1,29 @@
-import { AGENTS, RUNNERS, isRunner, type AgentName, type RunnerName } from "./runners.ts";
-import { resolveExecution, type ExecutionSettings } from "./execution.ts";
+import {
+  CONFIG_KEYS,
+  REPO_CONFIG_KEYS,
+  CLEARABLE_KEYS,
+  LOCAL_SERVER,
+  PUSH_MODES,
+  parseConfigValue,
+  parseRepoConfigValue,
+  parseRunnerValue,
+  isRecord,
+  validateServerName,
+  type RepoOnlyKey,
+  type ParsedValue,
+} from "./config-values.ts";
+import { RUNNERS, runnerDescriptor, isRunner, type AgentName, type RunnerName } from "./runners.ts";
+import {
+  resolveExecution,
+  type RunnerConfig,
+  type RunnerConfigs,
+  type ExecutionSettings,
+} from "./execution.ts";
 import { DEFAULT_PROMPTS, PROMPT_KINDS, type PromptKind } from "./prompts.ts";
 
+export * from "./config-values.ts";
+
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
-export const PUSH_MODES = ["wait", "auto"] as const;
-export const LOCAL_SERVER = "local";
 
 export interface ServerProfile {
   ssh: string;
@@ -25,11 +44,9 @@ export type PromptOverrides = Partial<Record<PromptKind, string>>;
 // A null agent, model, or effort clears the inherited one.
 export interface RepoConfig {
   runner?: RunnerName;
-  agent?: AgentName | null;
-  model?: string | null;
-  effort?: string | null;
+  runners?: RunnerConfigs;
   base?: string;
-  rex_worktree_setup?: string;
+  worktree_setup?: string;
   concurrency?: number;
   trusted_bots?: string[];
   review_push?: PushMode;
@@ -44,9 +61,7 @@ export interface Config {
   activeServer: string;
   servers: Record<string, ServerProfile>;
   runner: RunnerName;
-  agent?: AgentName | null;
-  model?: string | null;
-  effort?: string | null;
+  runners: RunnerConfigs;
   concurrency: number;
   notify_desktop: boolean;
   trusted_bots: string[];
@@ -57,49 +72,9 @@ export interface Config {
   repos?: Record<string, RepoConfig>;
 }
 
-export const CONFIG_KEYS = [
-  "workerName",
-  "agent",
-  "model",
-  "effort",
-  "concurrency",
-  "notify_desktop",
-  "trusted_bots",
-  "review_push",
-  "ci_push",
-  "followup_attempts",
-] as const;
-
-export type ConfigKey = (typeof CONFIG_KEYS)[number];
-
-export const REPO_CONFIG_KEYS = [
-  "runner",
-  "agent",
-  "model",
-  "effort",
-  "base",
-  "rex_worktree_setup",
-  "concurrency",
-  "trusted_bots",
-  "review_push",
-  "ci_push",
-  "followup_attempts",
-] as const;
-
-export type RepoConfigKey = (typeof REPO_CONFIG_KEYS)[number];
-
-// Keys that accept null, which clears an inherited value.
-export const CLEARABLE_KEYS = ["agent", "model", "effort"] as const;
-
-export type ClearableKey = (typeof CLEARABLE_KEYS)[number];
-
-// Keys with no global value to fall back to.
-export const REPO_ONLY_KEYS = ["base", "rex_worktree_setup"] as const;
-
-export type RepoOnlyKey = (typeof REPO_ONLY_KEYS)[number];
-
 export const DEFAULT_CONFIG: Config = {
   runner: "rex",
+  runners: {},
   concurrency: 2,
   notify_desktop: true,
   trusted_bots: [],
@@ -109,158 +84,6 @@ export const DEFAULT_CONFIG: Config = {
   activeServer: LOCAL_SERVER,
   servers: {},
 };
-
-const SERVER_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
-
-export type ParsedValue<T> = { ok: true; value: T } | { ok: false; error: string };
-
-export function validateServerName(name: string): ParsedValue<string> {
-  const trimmed = name.trim();
-
-  if (trimmed === "") {
-    return { ok: false, error: "server name must not be empty" };
-  }
-
-  if (trimmed === LOCAL_SERVER) {
-    return { ok: false, error: `server name cannot be "${LOCAL_SERVER}"` };
-  }
-
-  if (!SERVER_NAME_PATTERN.test(trimmed)) {
-    return {
-      ok: false,
-      error: `invalid server name ${JSON.stringify(name)}: use lowercase letters, digits, "-", or "_" starting with a letter or digit`,
-    };
-  }
-
-  return { ok: true, value: trimmed };
-}
-
-export function isConfigKey(key: string): key is ConfigKey {
-  return (CONFIG_KEYS as readonly string[]).includes(key);
-}
-
-export function isRepoOnlyKey(key: string): key is RepoOnlyKey {
-  return (REPO_ONLY_KEYS as readonly string[]).includes(key);
-}
-
-export function isClearableKey(key: string): key is ClearableKey {
-  return (CLEARABLE_KEYS as readonly string[]).includes(key);
-}
-
-export function unknownConfigKey(key: string): string {
-  if (isRepoOnlyKey(key)) {
-    return `${key} can only be set per repo; pass --repo <path>`;
-  }
-
-  if (key === "activeServer" || key === "servers") {
-    return `${key} isn't a config key; use openmill server`;
-  }
-
-  return key === "runner"
-    ? `runner isn't a config key; use openmill runner <${RUNNERS.join("|")}>`
-    : `unknown config key ${key}`;
-}
-
-export function isRepoConfigKey(key: string): key is RepoConfigKey {
-  return (REPO_CONFIG_KEYS as readonly string[]).includes(key);
-}
-
-function parseOneOf<T extends string>(name: string, values: readonly T[]) {
-  return (value: string): ParsedValue<T> =>
-    (values as readonly string[]).includes(value)
-      ? { ok: true, value: value as T }
-      : { ok: false, error: `${name} must be one of ${values.join(", ")}` };
-}
-
-function parsePositiveInteger(name: string, value: string): ParsedValue<number> {
-  const number = Number(value);
-
-  return Number.isInteger(number) && number > 0
-    ? { ok: true, value: number }
-    : { ok: false, error: `${name} must be a positive integer` };
-}
-
-function parseNonEmpty(name: string) {
-  return (value: string): ParsedValue<string> =>
-    value.trim() === ""
-      ? { ok: false, error: `${name} must not be empty` }
-      : { ok: true, value: value.trim() };
-}
-
-export const parseModel = parseNonEmpty("model");
-export const parseEffort = parseNonEmpty("effort");
-
-export function parseAgent(value: string): ParsedValue<AgentName> {
-  return parseOneOf("agent", AGENTS)(value.trim());
-}
-
-function parseNull(key: ConfigKey | RepoConfigKey): ParsedValue<null> {
-  return isClearableKey(key)
-    ? { ok: true, value: null }
-    : { ok: false, error: `${key} can't be null` };
-}
-
-export function parseConfigValue(
-  key: ConfigKey,
-  value: string | null,
-): ParsedValue<Config[ConfigKey]> {
-  if (value === null) {
-    return parseNull(key);
-  }
-
-  switch (key) {
-    case "workerName":
-      return parseNonEmpty("workerName")(value);
-    case "agent":
-      return parseAgent(value);
-    case "model":
-      return parseModel(value);
-    case "effort":
-      return parseEffort(value);
-    case "concurrency":
-      return parsePositiveInteger(key, value);
-    case "notify_desktop":
-      return value === "true" || value === "false"
-        ? { ok: true, value: value === "true" }
-        : { ok: false, error: "notify_desktop must be true or false" };
-    case "trusted_bots":
-      return {
-        ok: true,
-        value: value
-          .split(",")
-          .map((login) => login.trim())
-          .filter((login) => login !== ""),
-      };
-    case "review_push":
-    case "ci_push":
-      return parseOneOf(key, PUSH_MODES)(value);
-    case "followup_attempts":
-      return parsePositiveInteger(key, value);
-  }
-}
-
-export function parseRepoConfigValue(
-  key: RepoConfigKey,
-  value: string | null,
-): ParsedValue<RepoConfig[RepoConfigKey]> {
-  if (value === null) {
-    return parseNull(key);
-  }
-
-  switch (key) {
-    case "base":
-    case "rex_worktree_setup":
-      return parseNonEmpty(key)(value);
-    case "runner":
-      return parseOneOf(key, RUNNERS)(value);
-    default:
-      return parseConfigValue(key, value) as ParsedValue<RepoConfig[RepoConfigKey]>;
-  }
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function parseFields<K extends string>(
   stored: Record<string, unknown>,
@@ -317,6 +140,9 @@ function parseRepos(stored: unknown): Record<string, RepoConfig> | undefined {
     }
 
     const repo = parseFields(raw, REPO_CONFIG_KEYS, parseRepoConfigValue) as RepoConfig;
+
+    if (raw.runners) repo.runners = raw.runners as RunnerConfigs;
+
     const prompts = parsePrompts(raw.prompts);
 
     repos[path] = prompts ? { ...repo, prompts } : repo;
@@ -325,48 +151,71 @@ function parseRepos(stored: unknown): Record<string, RepoConfig> | undefined {
   return repos;
 }
 
-function omit(record: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)));
-}
+function runnerBlock(name: RunnerName, fields: Record<string, unknown>): RunnerConfig {
+  const block: RunnerConfig = {};
 
-function dropUnusable(
-  settings: Record<string, unknown>,
-  usableRunner: boolean,
-): Record<string, unknown> {
-  if (!usableRunner) {
-    return omit(settings, ["runner", ...CLEARABLE_KEYS]);
+  for (const key of CLEARABLE_KEYS) {
+    const value = fields[key];
+
+    if (value === undefined) continue;
+
+    const parsed =
+      value === null || typeof value === "string" ? parseRunnerValue(name, key, value) : undefined;
+
+    if (parsed?.ok) {
+      block[key] = parsed.value;
+    } else if (key === "agent" && runnerDescriptor(name).agents) {
+      // A retired agent's model and effort are unsafe for a different agent.
+      return {};
+    }
   }
 
-  const agent = settings.agent ?? null;
-
-  return agent === null || parseAgent(String(agent)).ok ? settings : omit(settings, CLEARABLE_KEYS);
+  return block;
 }
 
-// Removes the agent, model, and effort saved for T3 Code or for an agent openmill can't run, so
-// they never reach another runner or agent. The runner used to default to T3 Code, so a config that
-// doesn't name one gets the same treatment, and the result always names its runner.
+// Flat settings without a named global runner belonged to T3 Code. Never
+// assign those (or an unknown runner's settings) to the current default.
+function migrateScope(raw: Record<string, unknown>, inherited?: RunnerName) {
+  const { runner, runners, rex_worktree_setup, agent, model, effort, ...rest } = raw;
+  const target = runner ?? inherited;
+  const blocks: RunnerConfigs = {};
+
+  for (const name of RUNNERS) {
+    const nested = isRecord(runners) ? runners[name] : undefined;
+    const legacy = target === name ? runnerBlock(name, { agent, model, effort }) : {};
+    const block = isRecord(nested) ? runnerBlock(name, { ...legacy, ...nested }) : legacy;
+
+    if (Object.keys(block).length) blocks[name] = block;
+  }
+
+  if (isRunner(runner)) rest.runner = runner;
+
+  if (Object.keys(blocks).length) rest.runners = blocks;
+
+  if (rest.worktree_setup === undefined && rex_worktree_setup !== undefined)
+    rest.worktree_setup = rex_worktree_setup;
+
+  return rest;
+}
+
 export function dropRetiredSettings(
   stored: Record<string, unknown>,
 ): Record<string, unknown> & Pick<Config, "runner"> {
-  const { runner, repos } = stored;
-  const usable = isRunner(runner);
-  const config = {
-    ...dropUnusable(stored, usable),
-    runner: usable ? runner : DEFAULT_CONFIG.runner,
-  };
+  const runner = isRunner(stored.runner) ? stored.runner : undefined;
+  const config = migrateScope(stored);
 
-  if (!isRecord(repos)) {
-    return config;
+  delete config.worktree_setup;
+
+  if (isRecord(stored.repos)) {
+    config.repos = Object.fromEntries(
+      Object.entries(stored.repos).map(([path, repo]) => [
+        path,
+        isRecord(repo) ? migrateScope(repo, runner) : repo,
+      ]),
+    );
   }
 
-  const kept = Object.entries(repos).map(([path, repo]) => [
-    path,
-    isRecord(repo)
-      ? dropUnusable(repo, isRunner(repo.runner) || (usable && repo.runner !== "t3"))
-      : repo,
-  ]);
-
-  return { ...config, repos: Object.fromEntries(kept) };
+  return { ...config, runner: runner ?? DEFAULT_CONFIG.runner };
 }
 
 function parseServers(stored: unknown): Record<string, ServerProfile> {
@@ -394,7 +243,7 @@ function parseServers(stored: unknown): Record<string, ServerProfile> {
 }
 
 export function resolveConfig(raw: unknown): Config {
-  const config: Config = { ...DEFAULT_CONFIG, servers: {} };
+  const config: Config = { ...DEFAULT_CONFIG, servers: {}, runners: {} };
 
   if (!isRecord(raw)) {
     return config;
@@ -418,6 +267,9 @@ export function resolveConfig(raw: unknown): Config {
   config.setupComplete =
     typeof stored.setupComplete === "boolean" ? stored.setupComplete : undefined;
   config.runner = stored.runner;
+
+  if (stored.runners) config.runners = stored.runners as RunnerConfigs;
+
   config.prompts = parsePrompts(stored.prompts);
   config.repos = parseRepos(stored.repos);
 
@@ -430,12 +282,24 @@ export type ResolvedRepoConfig = Omit<Config, "repos" | keyof ExecutionSettings>
 
 export function resolveRepoConfig(config: Config, repoPath: string): ResolvedRepoConfig {
   const { repos, ...global } = config;
-  const { prompts, ...overrides } = repos?.[repoPath] ?? {};
+  const { prompts, runners: local, ...overrides } = repos?.[repoPath] ?? {};
+  const runners = { ...global.runners };
+
+  for (const runner of RUNNERS) {
+    if (local?.[runner]) {
+      const { agent, model, effort } = resolveExecution(global, { runner }, local[runner]);
+
+      runners[runner] = runnerDescriptor(runner).agents
+        ? { agent, model, effort }
+        : { model, effort };
+    }
+  }
+
+  const merged = { ...global, ...overrides, runners };
 
   return {
-    ...global,
-    ...overrides,
-    ...resolveExecution(global, overrides),
+    ...merged,
+    ...resolveExecution(merged),
     prompts: { ...global.prompts, ...prompts },
   };
 }

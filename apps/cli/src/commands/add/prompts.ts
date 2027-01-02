@@ -11,7 +11,7 @@ import {
   resolveExecution,
   savedExecution,
   validateJobId,
-  type AgentName,
+  runnerDescriptor,
   type IdSource,
   type JobSummary,
   type RunnerName,
@@ -21,7 +21,7 @@ import {
 import type { Client } from "@openmill/worker/client";
 import pc from "picocolors";
 import {
-  AGENT_OPTIONS,
+  agentOptions,
   CLEAR,
   RUNNER_OPTIONS,
   configValidator,
@@ -132,10 +132,10 @@ async function promptRunner(current: RunnerName): Promise<RunnerName> {
   return RUNNERS.find((name) => name === runner) ?? current;
 }
 
-function promptJobAgent({ agent }: ExecutionSettings): Promise<AgentName | undefined> {
+function promptJobAgent({ agent, runner }: ExecutionSettings): Promise<string | undefined> {
   return selectValue(
     "Agent",
-    AGENT_OPTIONS,
+    agentOptions(runner),
     undefined,
     isAgent(agent) ? { label: `Default (${AGENT_LABELS[agent]})` } : undefined,
   );
@@ -197,7 +197,8 @@ async function promptSettings(
   const runner = askRunner ? await promptRunner(base.runner) : base.runner;
   const overrides: ExecutionOverrides = runner === base.runner ? {} : { runner };
 
-  overrides.agent = await promptJobAgent(resolveExecution(base, overrides));
+  if (runnerDescriptor(runner).agents)
+    overrides.agent = await promptJobAgent(resolveExecution(base, overrides));
 
   const settings = resolveExecution(base, overrides);
 
@@ -213,7 +214,12 @@ async function promptOverrides(
 ): Promise<Partial<AddOptions>> {
   p.log.info(`This job uses ${settingsLabel(settings)}`);
 
-  const keys = [...(askRunner ? ["runner"] : []), "agent", "model", "effort"];
+  const keys = [
+    ...(askRunner ? ["runner"] : []),
+    ...(runnerDescriptor(settings.runner).agents ? ["agent"] : []),
+    "model",
+    "effort",
+  ];
   const override = answer(
     await p.confirm({
       message: `Change the ${keys.join(", ")}${stacked ? "" : ", or base branch"} for this job?`,
@@ -228,6 +234,14 @@ async function promptOverrides(
   const overrides = await promptSettings(settings, askRunner);
 
   return stacked ? overrides : { ...overrides, base: await promptBase() };
+}
+
+export async function savedForAdd(client: Client, jobs: JobSummary[], id: string) {
+  const existing = jobs.find((job) => job.id === id);
+
+  return existing && isUnstarted(existing)
+    ? savedExecution(await client.jobs.get(id, { repoId: existing.repoId }))
+    : undefined;
 }
 
 export async function promptAdd(
@@ -285,13 +299,12 @@ export async function promptAdd(
 
   const id = options.id ?? (await promptId(suggested));
   const idSource: IdSource = id === suggested ? "derived" : "explicit";
-  const existing = jobs.find((job) => job.id === id);
-  const saved =
-    existing && isUnstarted(existing)
-      ? savedExecution(await client.jobs.get(id, { repoId: existing.repoId }))
-      : undefined;
-  const inherited = saved ?? config;
-  const settings = resolveExecution(inherited, { runner: options.runner });
+  const saved = await savedForAdd(client, jobs, id);
+  const inherited = saved ? { ...saved, runners: config.runners } : config;
+  const settings = {
+    ...resolveExecution(inherited, { runner: options.runner }),
+    runners: config.runners,
+  };
   const deps = options.deps.length > 0 ? options.deps : await promptDeps(jobs, id);
   const hasOverride = [options.base, options.agent, options.model, options.effort].some(
     (value) => value !== undefined,
@@ -312,8 +325,12 @@ export async function promptAdd(
 
   const final = resolveExecution(inherited, merged);
 
-  if (final.agent === null) {
+  if (final.agent === null && runnerDescriptor(final.runner).requiresAgent) {
     merged.agent = await promptJobAgent(final);
+  }
+
+  if (options.runner && hasOverride) {
+    p.log.info("This job uses " + settingsLabel(resolveExecution(inherited, merged)));
   }
 
   return {

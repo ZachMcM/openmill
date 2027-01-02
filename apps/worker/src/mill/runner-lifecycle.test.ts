@@ -73,7 +73,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const CONFIG: Config = { ...DEFAULT_CONFIG, runner: "rex", agent: "claude" };
+const CONFIG: Config = { ...DEFAULT_CONFIG, runners: { rex: { agent: "claude" } } };
 
 function makeDeps(runners: MillDeps["runners"], { pr }: { pr?: DiscoveredPr } = {}): MillDeps {
   return makeMillDeps({

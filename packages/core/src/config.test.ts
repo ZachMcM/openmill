@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CONFIG_JSON_SCHEMA } from "./config-schema.ts";
 import {
   CONFIG_KEYS,
@@ -6,6 +6,7 @@ import {
   LOCAL_SERVER,
   REPO_CONFIG_KEYS,
   parseConfigValue,
+  parseRunnerValue,
   parseRepoConfigValue,
   resolveConfig,
   resolvePrompt,
@@ -15,16 +16,41 @@ import {
 } from "./config.ts";
 import { DEFAULT_FEATURE_PROMPT, PROMPT_KINDS } from "./prompts.ts";
 
+import type { RunnerName } from "./runners.ts";
+import { resolveExecution } from "./execution.ts";
+
+// Exercise a second descriptor without shipping another runner.
+vi.mock("./runners.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./runners.ts")>();
+  const RUNNERS = [...actual.RUNNERS, "direct"];
+
+  return {
+    ...actual,
+    RUNNERS,
+    isRunner: (name: string) => RUNNERS.includes(name),
+    runnerDescriptor: (name: RunnerName) =>
+      String(name) === "direct"
+        ? {
+            label: "Direct",
+            kind: "agent",
+            agents: null,
+            requiresAgent: false,
+            managesWorktree: false,
+          }
+        : actual.runnerDescriptor(name),
+  };
+});
+
 describe("config", () => {
   it("parses values by key", () => {
     expect(parseConfigValue("concurrency", "4")).toEqual({ ok: true, value: 4 });
     expect(parseConfigValue("concurrency", "0").ok).toBe(false);
     expect(parseConfigValue("concurrency", "1.5").ok).toBe(false);
-    expect(parseConfigValue("agent", "codex")).toEqual({ ok: true, value: "codex" });
-    expect(parseConfigValue("agent", " claude ")).toEqual({ ok: true, value: "claude" });
-    expect(parseConfigValue("agent", "claudeAgent").ok).toBe(false);
+    expect(parseRunnerValue("rex", "agent", "codex")).toEqual({ ok: true, value: "codex" });
+    expect(parseRunnerValue("rex", "agent", " claude ")).toEqual({ ok: true, value: "claude" });
+    expect(parseRunnerValue("rex", "agent", "claudeAgent").ok).toBe(false);
     expect(parseRepoConfigValue("runner", "t3").ok).toBe(false);
-    expect(parseConfigValue("agent", " ").ok).toBe(false);
+    expect(parseRunnerValue("rex", "agent", " ").ok).toBe(false);
     expect(parseConfigValue("notify_desktop", "false")).toEqual({ ok: true, value: false });
     expect(parseConfigValue("notify_desktop", "no").ok).toBe(false);
     expect(parseConfigValue("review_push", "auto")).toEqual({ ok: true, value: "auto" });
@@ -87,8 +113,13 @@ describe("config", () => {
     const settings = { runner: "rex", agent: "codex", model: "gpt", effort: "high" };
 
     expect(resolveConfig({ ...settings, repos: { "/work/app": settings } })).toMatchObject({
-      ...settings,
-      repos: { "/work/app": settings },
+      runners: { rex: { agent: "codex", model: "gpt", effort: "high" } },
+      repos: {
+        "/work/app": {
+          runner: "rex",
+          runners: { rex: { agent: "codex", model: "gpt", effort: "high" } },
+        },
+      },
     });
 
     const invalid = resolveConfig({
@@ -98,7 +129,7 @@ describe("config", () => {
     });
 
     expect(invalid.runner).toBe("rex");
-    expect(invalid.agent).toBeUndefined();
+    expect(invalid.runners).toEqual({});
     expect(invalid.repos).toEqual({ "/work/app": {} });
   });
 
@@ -112,8 +143,11 @@ describe("config", () => {
       repos: { "/work/app": { model: null, runner: null, base: null } },
     });
 
-    expect(config).toMatchObject({ effort: null, concurrency: DEFAULT_CONFIG.concurrency });
-    expect(config.repos).toEqual({ "/work/app": { model: null } });
+    expect(config).toMatchObject({
+      runners: { rex: { effort: null } },
+      concurrency: DEFAULT_CONFIG.concurrency,
+    });
+    expect(config.repos).toEqual({ "/work/app": { runners: { rex: { model: null } } } });
     expect(resolveRepoConfig(config, "/work/app")).toMatchObject({ agent: "claude", model: null });
     expect(parseConfigValue("concurrency", null).ok).toBe(false);
     expect(parseRepoConfigValue("runner", null).ok).toBe(false);
@@ -178,7 +212,10 @@ describe("config", () => {
       repos: {
         "/work/inherits": { base: "dev" },
         "/work/t3": { ci_push: "wait" },
-        "/work/rex": rex,
+        "/work/rex": {
+          runner: "rex",
+          runners: { rex: { agent: "codex", model: "gpt", effort: "high" } },
+        },
       },
     });
     expect(resolveRepoConfig(config, "/work/inherits")).toMatchObject({ agent: null, model: null });
@@ -222,30 +259,84 @@ describe("config", () => {
     });
   });
 
-  it("reads rex_worktree_setup per repo only", () => {
+  it("reads worktree_setup per repo only", () => {
     const command = "pnpm install --frozen-lockfile";
 
-    expect(parseRepoConfigValue("rex_worktree_setup", ` ${command} `)).toEqual({
+    expect(parseRepoConfigValue("worktree_setup", ` ${command} `)).toEqual({
       ok: true,
       value: command,
     });
-    expect(parseRepoConfigValue("rex_worktree_setup", " ").ok).toBe(false);
+    expect(parseRepoConfigValue("worktree_setup", " ").ok).toBe(false);
 
     const config = resolveConfig({
-      rex_worktree_setup: "global",
+      worktree_setup: "global",
       repos: {
         "/work/app": { rex_worktree_setup: command },
-        "/work/blank": { rex_worktree_setup: " " },
+        "/work/blank": { worktree_setup: " " },
       },
     });
 
-    expect(config).not.toHaveProperty("rex_worktree_setup");
-    expect(resolveRepoConfig(config, "/work/app").rex_worktree_setup).toBe(command);
-    expect(resolveRepoConfig(config, "/work/blank")).not.toHaveProperty("rex_worktree_setup");
-    expect(resolveRepoConfig(config, "/work/other")).not.toHaveProperty("rex_worktree_setup");
+    expect(config).not.toHaveProperty("worktree_setup");
+    expect(resolveRepoConfig(config, "/work/app").worktree_setup).toBe(command);
+    expect(resolveRepoConfig(config, "/work/blank")).not.toHaveProperty("worktree_setup");
+    expect(resolveRepoConfig(config, "/work/other")).not.toHaveProperty("worktree_setup");
 
-    expect(CONFIG_JSON_SCHEMA.properties).not.toHaveProperty("rex_worktree_setup");
-    expect(unknownConfigKey("rex_worktree_setup")).toMatch(/--repo/);
+    expect(CONFIG_JSON_SCHEMA.properties).not.toHaveProperty("worktree_setup");
+    expect(unknownConfigKey("worktree_setup")).toMatch(/--repo/);
+  });
+
+  it("fills only missing keys from flat settings and respects the new setup command", () => {
+    const raw = {
+      runner: "rex",
+      agent: "claude",
+      model: "opus",
+      effort: "high",
+      runners: { rex: { model: null } },
+      repos: {
+        "/app": {
+          agent: "codex",
+          model: "gpt",
+          runners: { rex: { model: "custom" } },
+          rex_worktree_setup: "old",
+          worktree_setup: "new",
+        },
+      },
+    };
+    const config = resolveConfig(raw);
+
+    expect(config.runners).toEqual({ rex: { agent: "claude", model: null, effort: "high" } });
+    expect(config.repos?.["/app"]).toEqual({
+      runners: { rex: { agent: "codex", model: "custom" } },
+      worktree_setup: "new",
+    });
+    expect(resolveConfig(config)).toEqual(config);
+  });
+
+  it("ignores a retired flat agent without discarding valid nested settings", () => {
+    const config = resolveConfig({
+      runner: "rex",
+      agent: "old",
+      model: "stale",
+      runners: { rex: { effort: "high" } },
+      repos: { "/app": { agent: "old", effort: "low", runners: { rex: { model: "custom" } } } },
+    });
+
+    expect(config.runners).toEqual({ rex: { effort: "high" } });
+    expect(config.repos?.["/app"]?.runners).toEqual({ rex: { model: "custom" } });
+  });
+
+  it("keeps active blocks even when the previous default was retired", () => {
+    const config = resolveConfig({
+      runner: "unknown",
+      agent: "codex",
+      runners: { rex: { model: "opus" }, unknown: { model: "bad" } },
+      repos: {
+        "/app": { runner: "unknown", effort: "high", runners: { rex: { agent: "claude" } } },
+      },
+    });
+
+    expect(config.runners).toEqual({ rex: { model: "opus" } });
+    expect(config.repos?.["/app"]).toEqual({ runners: { rex: { agent: "claude" } } });
   });
 
   it("validates server profile names", () => {
@@ -324,5 +415,42 @@ describe("config", () => {
       expect.arrayContaining([...REPO_CONFIG_KEYS, "prompts"]),
     );
     expect(Object.keys(properties.prompts.properties)).toEqual([...PROMPT_KINDS]);
+  });
+});
+
+it("isolates a direct runner's defaults and resolves overrides for either runner", () => {
+  const direct = "direct" as RunnerName;
+  const config = resolveConfig({
+    runner: "rex",
+    runners: {
+      rex: { agent: "claude", model: "opus", effort: "high" },
+      direct: { agent: "codex", model: "custom", effort: "low" },
+    },
+    repos: { "/app": { runner: direct, model: "local", runners: { rex: { model: "sonnet" } } } },
+  });
+
+  expect(parseRunnerValue(direct, "agent", null).ok).toBe(false);
+  expect(config.runners[direct]).toEqual({ model: "custom", effort: "low" });
+  const repo = resolveRepoConfig(config, "/app");
+
+  expect(repo.runners[direct]).not.toHaveProperty("agent");
+  expect(repo).toMatchObject({ runner: direct, agent: null, model: "local", effort: "low" });
+  expect(resolveExecution(repo, { runner: "rex" })).toEqual({
+    runner: "rex",
+    agent: "claude",
+    model: "sonnet",
+    effort: "high",
+  });
+  expect(resolveExecution(repo, { runner: "rex", agent: "codex" })).toEqual({
+    runner: "rex",
+    agent: "codex",
+    model: null,
+    effort: null,
+  });
+  expect(resolveExecution(config, { runner: direct, effort: null })).toEqual({
+    runner: direct,
+    agent: null,
+    model: "custom",
+    effort: null,
   });
 });

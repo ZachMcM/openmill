@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import * as p from "@clack/prompts";
 import { iconPath } from "@openmill/assets";
 import {
-  AGENTS,
+  runnerDescriptor,
   DEFAULT_PROMPTS,
   LOCAL_SERVER,
   MIN_NODE_MAJOR,
@@ -10,6 +10,7 @@ import {
   isNewerVersion,
   meetsNodeVersion,
   resolvePaths,
+  resolveExecution,
   type Config,
   type Paths,
   type PromptKind,
@@ -85,7 +86,7 @@ async function warnUnless(verify: Promise<string>, alternative?: string): Promis
 }
 
 function warnProblem(config: Config): void {
-  const problem = settingsProblem(config);
+  const problem = settingsProblem(resolveExecution(config));
 
   if (problem) {
     p.log.warn(problem);
@@ -93,14 +94,14 @@ function warnProblem(config: Config): void {
 }
 
 async function checkConfigured(config: Config): Promise<void> {
-  const { runner, agent } = config;
+  const { runner, agent } = resolveExecution(config);
 
   await warnUnless(verifyRunner(runner));
 
   if (agent) {
     await warnUnless(
       verifyAgent(agent),
-      `pick another agent with ${pc.bold(`openmill config set agent <${AGENTS.join("|")}>`)}`,
+      `pick another agent with ${pc.bold(`openmill config set agent <${runnerDescriptor(runner).agents?.join("|")}>`)}`,
     );
   }
 
@@ -109,12 +110,15 @@ async function checkConfigured(config: Config): Promise<void> {
 
 async function promptRunner(
   current: Config,
-): Promise<{ choice: Pick<Config, "runner" | "agent">; reminder: string | undefined }> {
+): Promise<{ choice: Pick<Config, "runner"> & { agent?: string }; reminder: string | undefined }> {
   const runner = await pickRunner(await selectRunner(current.runner), true);
-  const agent = await pickAgent(await selectAgent(current.agent), true);
+  const name = runner.value;
+  const agent = runnerDescriptor(name).agents
+    ? await pickAgent(name, await selectAgent(name, current.runners[name]?.agent), true)
+    : undefined;
 
   return {
-    choice: { runner: runner.value, agent: agent.value },
+    choice: agent ? { runner: name, agent: agent.value } : { runner: name },
     reminder: todoReminder(runner, agent),
   };
 }

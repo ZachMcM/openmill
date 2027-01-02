@@ -7,6 +7,7 @@ import {
   RUNNER_LABELS,
   meetsNodeVersion,
   resolvePaths,
+  resolveExecution,
   type Config,
   type Paths,
   type WorkerStatus,
@@ -95,8 +96,8 @@ async function checkTool(label: string, verify: () => Promise<string>): Promise<
 }
 
 async function checkRunners(config: Config): Promise<Check[]> {
-  const { runner, agent } = config;
-  const problem = settingsProblem(config);
+  const { runner, agent } = resolveExecution(config);
+  const problem = settingsProblem(resolveExecution(config));
   const checks = await Promise.all([
     checkTool(runner, () => verifyRunner(runner)),
     ...(agent ? [checkTool(agent, () => verifyAgent(agent))] : []),

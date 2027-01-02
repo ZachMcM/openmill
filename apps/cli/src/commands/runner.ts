@@ -1,37 +1,23 @@
 import {
-  AGENTS,
+  runnerDescriptor,
+  parseRunnerValue,
   RUNNER_LABELS,
   RUNNERS,
-  isAgent,
   resolveExecution,
   resolvePaths,
-  type AgentName,
-  type Config,
   type RunnerName,
 } from "@openmill/core";
-import { readConfig, writeRunnerSettings } from "@openmill/worker/config";
-import { Argument, Command, Option } from "commander";
+import { configSnapshot, readConfigSnapshot } from "../lib/config-prompts.ts";
+import { writeRunnerSettings } from "@openmill/worker/config";
+import { Argument, Command } from "commander";
 import { formatFields } from "../lib/output.ts";
 import { pickAgent, pickRunner, selectAgent, todoReminder, type Picked } from "../lib/runners.ts";
 import { reportRemoved, settingFields, warnProblem } from "../lib/settings.ts";
 import { isInteractive, warn } from "../lib/ui.ts";
 
 interface RunnerOptions {
-  agent?: AgentName;
-}
-
-async function resolveAgent(chosen: AgentName | undefined, config: Config): Promise<AgentName> {
-  const agent = chosen ?? resolveExecution(config, { runner: "rex" }).agent;
-
-  if (isAgent(agent)) {
-    return agent;
-  }
-
-  if (!isInteractive()) {
-    throw new Error(`Rex needs an agent; pass --agent <${AGENTS.join("|")}>`);
-  }
-
-  return selectAgent(config.agent);
+  repo?: string;
+  agent?: string;
 }
 
 async function switchRunner(requested: RunnerName, options: RunnerOptions): Promise<void> {
@@ -39,18 +25,39 @@ async function switchRunner(requested: RunnerName, options: RunnerOptions): Prom
   const pickedRunner = await pickRunner(requested, interactive);
   const runner = pickedRunner.value;
   const configPath = resolvePaths().config;
-  const current = await readConfig(configPath);
-  let pickedAgent: Picked<AgentName> | undefined;
+  const before = await readConfigSnapshot(options.repo, runner);
+  const current = resolveExecution(before.repo?.resolved ?? before.config, { runner });
+  let pickedAgent: Picked<string> | undefined;
+  const { agents, requiresAgent, label } = runnerDescriptor(runner);
+  let choice = current.agent;
 
-  if (runner === "rex") {
-    pickedAgent = await pickAgent(await resolveAgent(options.agent, current), interactive);
+  if (options.agent !== undefined) {
+    const parsed = parseRunnerValue(runner, "agent", options.agent);
+
+    if (!parsed.ok) throw new Error(parsed.error);
+
+    choice = parsed.value;
   }
 
+  if (agents && !choice && requiresAgent) {
+    if (!interactive)
+      throw new Error(label + " needs an agent, pass --agent <" + agents.join("|") + ">");
+
+    choice = await selectAgent(runner);
+  }
+
+  if (choice) pickedAgent = await pickAgent(runner, choice, interactive);
+
   const agent = pickedAgent?.value;
-  const config = await writeRunnerSettings(configPath, { runner, agent });
+  const fields =
+    agent && (options.agent !== undefined || agent !== current.agent)
+      ? { runner, agent }
+      : { runner };
+  const config = await writeRunnerSettings(configPath, fields, before.repo?.path);
+  const after = configSnapshot(config, before.repo?.path);
 
   console.log(`new jobs run in ${RUNNER_LABELS[runner]}${agent ? ` with ${agent}` : ""}`);
-  reportRemoved({ config: current }, { config }, runner === current.runner ? "agent" : "runner");
+  reportRemoved(before, after, "agent");
 
   const reminder = todoReminder(pickedRunner, pickedAgent);
 
@@ -58,20 +65,17 @@ async function switchRunner(requested: RunnerName, options: RunnerOptions): Prom
     warn(reminder);
   }
 
-  warnProblem(config);
+  warnProblem(resolveExecution(after.repo?.resolved ?? config), !!after.repo);
 }
 
 export function runnerCommand(): Command {
   return new Command("runner")
     .description("show or change where new jobs run")
     .addArgument(new Argument("[runner]", "where new jobs run").choices(RUNNERS))
-    .addOption(new Option("--agent <name>", "default agent, only with rex").choices(AGENTS))
+    .option("--repo <path>", "show or set this repo's default runner")
+    .option("--agent <name>", "default agent for this runner")
     .action(async (runner: RunnerName | undefined, options: RunnerOptions) => {
-      if (options.agent && runner !== "rex") {
-        throw new Error(
-          "--agent only works with openmill runner rex; use openmill config set agent <name> instead",
-        );
-      }
+      if (options.agent !== undefined && !runner) throw new Error("--agent requires a runner name");
 
       if (runner) {
         await switchRunner(runner, options);
@@ -79,9 +83,18 @@ export function runnerCommand(): Command {
         return;
       }
 
-      const config = await readConfig(resolvePaths().config);
+      const snapshot = await readConfigSnapshot(options.repo);
+      const config = snapshot.repo?.resolved ?? snapshot.config;
 
-      console.log(formatFields(settingFields(config)));
-      warnProblem(config);
+      console.log(formatFields(settingFields(resolveExecution(config))));
+
+      for (const name of RUNNERS) {
+        if (name !== config.runner && config.runners[name])
+          console.log(
+            "\n" + formatFields(settingFields(resolveExecution(config, { runner: name }))),
+          );
+      }
+
+      warnProblem(resolveExecution(config), !!snapshot.repo);
     });
 }

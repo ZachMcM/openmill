@@ -1,10 +1,11 @@
 import { resolve } from "node:path";
-import { parseAdoptTarget, validateJobId } from "@openmill/core";
+import { parseAdoptTarget, validateJobId, resolveExecution } from "@openmill/core";
 import { Command } from "commander";
 import pc from "picocolors";
 import { addExecutionOptions, executionOptions, type ExecutionFlags } from "../lib/agent-option.ts";
 import { connect } from "../lib/connect.ts";
-import { warnUnusableAgents } from "../lib/settings.ts";
+import { readConfigSnapshot } from "../lib/config-prompts.ts";
+import { settingsLabel, warnUnusableAgents } from "../lib/settings.ts";
 import { collectOption, parseDeps } from "../lib/target.ts";
 import { spin, state } from "../lib/ui.ts";
 
@@ -54,6 +55,14 @@ export function adoptCommand(): Command {
       }
 
       const dependsOn = parseDeps(options.deps);
+
+      if (options.runner) {
+        const { config, repo } = await readConfigSnapshot(options.repo ?? process.cwd());
+        const settings = resolveExecution(repo?.resolved ?? config, options);
+
+        console.log(pc.dim(settingsLabel(settings)));
+      }
+
       const client = await connect();
       const label = target ?? "current branch";
       const job = await spin(`adopting ${label}`, () =>

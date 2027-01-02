@@ -3,7 +3,13 @@ import { basename, resolve } from "node:path";
 import * as p from "@clack/prompts";
 import {
   AGENT_LABELS,
-  AGENTS,
+  isAgent,
+  runnerDescriptor,
+  type RunnerName,
+  type ClearableKey,
+  isClearableKey,
+  parseModel,
+  parseEffort,
   RUNNER_LABELS,
   RUNNERS,
   isRepoConfigKey,
@@ -22,6 +28,7 @@ import { run } from "./system.ts";
 import { answer } from "./ui.ts";
 
 export interface LocalConfigSnapshot {
+  runner: RunnerName;
   config: Config;
   repo?: {
     path: string;
@@ -44,7 +51,12 @@ export interface ResetOption {
 export type Scope = { scope: "global" } | { scope: "repo"; repo: string };
 
 export const RUNNER_OPTIONS = RUNNERS.map((value) => ({ value, label: RUNNER_LABELS[value] }));
-export const AGENT_OPTIONS = AGENTS.map((value) => ({ value, label: AGENT_LABELS[value] }));
+export function agentOptions(runner: RunnerName) {
+  return (runnerDescriptor(runner).agents ?? []).map((value) => ({
+    value,
+    label: isAgent(value) ? AGENT_LABELS[value] : value,
+  }));
+}
 
 // Clears an inherited value, the same as typing "default" on the command line.
 export const CLEAR = "default";
@@ -52,7 +64,7 @@ export const CLEAR = "default";
 const RESET = "";
 
 export function configValidator(
-  key: ConfigKey | RepoConfigKey,
+  key: ConfigKey | RepoConfigKey | Exclude<ClearableKey, "agent">,
   { allowBlank = false }: { allowBlank?: boolean } = {},
 ) {
   return (input = "") => {
@@ -60,9 +72,11 @@ export function configValidator(
       return undefined;
     }
 
-    const parsed = isRepoConfigKey(key)
-      ? parseRepoConfigValue(key, input)
-      : parseConfigValue(key, input);
+    const parsed = isClearableKey(key)
+      ? (key === "model" ? parseModel : parseEffort)(input)
+      : isRepoConfigKey(key)
+        ? parseRepoConfigValue(key, input)
+        : parseConfigValue(key, input);
 
     return parsed.ok ? undefined : parsed.error;
   };
@@ -120,6 +134,7 @@ export async function pickScope(repoFlag?: string, message = "Which config?"): P
 }
 
 export interface RepoOption {
+  runner?: RunnerName;
   repo?: string;
 }
 
@@ -137,13 +152,18 @@ export async function resolveGitRoot(dir: string): Promise<string> {
   return resolve(result.stdout.trim());
 }
 
-export function configSnapshot(config: Config, path?: string): LocalConfigSnapshot {
+export function configSnapshot(
+  config: Config,
+  path?: string,
+  runner?: RunnerName,
+): LocalConfigSnapshot {
   if (path === undefined) {
-    return { config };
+    return { config, runner: runner ?? config.runner };
   }
 
   return {
     config,
+    runner: runner ?? config.repos?.[path]?.runner ?? config.runner,
     repo: {
       path,
       overrides: config.repos?.[path] ?? {},
@@ -152,11 +172,14 @@ export function configSnapshot(config: Config, path?: string): LocalConfigSnapsh
   };
 }
 
-export async function readConfigSnapshot(repo?: string): Promise<LocalConfigSnapshot> {
+export async function readConfigSnapshot(
+  repo?: string,
+  runner?: RunnerName,
+): Promise<LocalConfigSnapshot> {
   const [config, path] = await Promise.all([
     readConfig(resolvePaths().config),
     repo === undefined ? undefined : resolveGitRoot(repo),
   ]);
 
-  return configSnapshot(config, path);
+  return configSnapshot(config, path, runner);
 }
