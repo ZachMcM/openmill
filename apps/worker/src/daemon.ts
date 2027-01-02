@@ -161,6 +161,7 @@ export async function startWorker(options: WorkerOptions): Promise<RunningWorker
     };
 
     mill = new Mill({
+      shutdown: shutdown.signal,
       stateClient,
       paths,
       config,

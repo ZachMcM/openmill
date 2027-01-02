@@ -1,4 +1,4 @@
-import type { AgentName } from "./config.ts";
+import type { AgentName } from "./runners.ts";
 
 export const MIN_NODE_MAJOR = 24;
 

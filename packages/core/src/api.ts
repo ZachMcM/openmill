@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { AGENTS, RUNNERS, type RecordedRunner, type RunnerName } from "./config.ts";
+import { RUNNERS, type RecordedRunner, type RunnerName } from "./runners.ts";
 import type { FollowupTrigger } from "./followups.ts";
 import type { WorkerPresence } from "./state-api.ts";
 import { FINISHED_STATES, JOB_STATES, type JobState } from "./states.ts";
 import { ID_SOURCES, type TargetKind } from "./targets.ts";
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export interface TunnelStatus {
   state: "connecting" | "connected" | "reconnecting";
@@ -48,16 +48,12 @@ const clearableSetting = z.string().trim().min(1, "must not be empty").nullable(
 
 export const executionOverridesSchema = z.object({
   runner: z.enum(RUNNERS).optional(),
-  agent: z.string().trim().pipe(z.enum(AGENTS)).nullable().optional(),
+  agent: clearableSetting,
   model: clearableSetting,
   effort: clearableSetting,
 });
 
-export const handoffRequestSchema = z.object({
-  agent: z.enum(AGENTS),
-  model: clearableSetting,
-  effort: clearableSetting,
-});
+export const handoffRequestSchema = executionOverridesSchema;
 
 export type HandoffRequest = z.infer<typeof handoffRequestSchema>;
 

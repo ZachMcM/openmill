@@ -1,15 +1,9 @@
-import {
-  isAgent,
-  isRunner,
-  type AgentName,
-  type RecordedRunner,
-  type RunnerName,
-} from "./config.ts";
+import { runnerSupportsAgent, isRunner, type RecordedRunner, type RunnerName } from "./runners.ts";
 
 // A null model or effort means the agent's own default.
 export interface ExecutionSettings {
   runner: RunnerName;
-  agent: AgentName | null;
+  agent: string | null;
   model: string | null;
   effort: string | null;
 }
@@ -30,7 +24,7 @@ export function savedExecution({
   runner: RecordedRunner;
   agent: string | null;
 }): ExecutionSettings | undefined {
-  return isRunner(runner) && (agent === null || isAgent(agent))
+  return isRunner(runner) && (agent === null || runnerSupportsAgent(runner, agent))
     ? { runner, agent, model, effort }
     : undefined;
 }

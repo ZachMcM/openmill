@@ -81,8 +81,8 @@ export function continuesTurn({ kind, trigger }: Pick<StateRun, "kind" | "trigge
   return kind === "followup" && trigger === null;
 }
 
-// Runs a failed or needs_input job's last run again with other settings. The same agent resumes its
-// conversation in a new tab, since a running agent keeps the settings it started with. Another agent
+// Runs a failed or needs_input job's last run again with other settings. The same runner and agent resume their
+// conversation with the new settings. A different runner or agent
 // can't resume it, so that one starts its own session in the same worktree.
 // Without overrides, it starts a takeover again whose agent never read its prompt.
 export async function rerunWith(
@@ -105,15 +105,16 @@ export async function rerunWith(
     throw new ApiError(400, settings.error);
   }
 
-  const { agent, model, effort } = settings.value;
+  const { runner: targetRunner, agent, model, effort } = settings.value;
+  const target = agent ?? RUNNER_LABELS[targetRunner];
   // Closing the old session first would strand the job if the new agent can't start.
-  const readiness = await runnerFor(ctx.runners, job).ready(agent);
+  const readiness = await runnerFor(ctx.runners, settings.value).ready(agent);
 
   if (!readiness.ok) {
-    throw conflict(`${agent} can't continue ${job.id}: ${readiness.reason}`);
+    throw conflict(`${target} can't continue ${job.id}: ${readiness.reason}`);
   }
 
-  const switched = agent !== job.agent;
+  const switched = targetRunner !== runner || agent !== job.agent;
   const afterRun = stoppedAfterRun(job, run);
   const takeover = switched || afterRun ? await takeoverFrom(ctx, job, run) : null;
 
@@ -130,6 +131,7 @@ export async function rerunWith(
 
     return (
       current?.state === job.state &&
+      current.runner === job.runner &&
       current.agent === job.agent &&
       current.threadId === job.threadId &&
       ctx.state.latestRun(job.key)?.id === run.id
@@ -153,6 +155,7 @@ export async function rerunWith(
     }
   }
 
+  // Release the old session but keep its checkout, including unfinished work.
   await releaseSessions(ctx, [{ job, runner, conflict }]);
 
   if (!(await isUnchanged())) {
@@ -163,13 +166,16 @@ export async function rerunWith(
     from: [job.state],
     to: "queued",
     fields: {
+      runner: targetRunner,
       agent,
       model,
       effort,
       blockedReason: null,
       pendingInputReason: null,
       nextRun: afterRun ? CONTINUED_TURN : resumedRun(run),
-      ...(switched ? { threadId: null, sessionLabel: null, agentSessionId: null, takeover } : {}),
+      ...(switched
+        ? { threadId: null, threadLink: null, sessionLabel: null, agentSessionId: null, takeover }
+        : {}),
     },
   });
 
@@ -180,7 +186,7 @@ export async function rerunWith(
   if (run.endedAt === null) {
     await endRun(ctx, run, {
       status: "cancelled",
-      reason: switched ? `${agent} took over` : "requeued",
+      reason: switched ? `${target} took over` : "requeued",
     });
   }
 

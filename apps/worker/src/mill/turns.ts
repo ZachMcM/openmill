@@ -24,7 +24,12 @@ export function turnStatus(
   const startedAt = run ? turnStartedAt(run) : undefined;
   const blocked = session.pendingRequestCount > 0;
 
-  if (updatedAt === null || (startedAt !== undefined && updatedAt < startedAt)) {
+  const started =
+    updatedAt !== null
+      ? startedAt === undefined || updatedAt >= startedAt
+      : session.turnId != null && (run?.runnerRunId == null || run.runnerRunId === session.turnId);
+
+  if (!started) {
     const overdue = startedAt !== undefined && now - startedAt >= START_TIMEOUT_MS;
 
     return overdue && (blocked || !busy(session)) ? "never_started" : "waiting";
@@ -54,20 +59,25 @@ export function recheckAt(
 }
 
 export function hasNewerTurn(run: StateRun, session: SessionState, now = Date.now()): boolean {
+  if (session.statusUpdatedAt === null) {
+    return session.turnId != null && session.turnId !== run.runnerRunId;
+  }
+
   const actedAt = run.statusAt ?? run.deliveredAt ?? run.startedAt;
 
-  return (
-    session.statusUpdatedAt !== null &&
-    session.statusUpdatedAt.getTime() > actedAt &&
-    !justWentIdle(session, now)
-  );
+  return session.statusUpdatedAt.getTime() > actedAt && !justWentIdle(session, now);
 }
 
-// The status time to store on a run when openmill acts on what the session reports.
+// The turn identity to store on a run when openmill acts on what the session reports.
 export function statusFields({
   statusUpdatedAt,
-}: SessionState): Pick<StatePatchRunRequest, "statusAt"> {
-  return statusUpdatedAt ? { statusAt: statusUpdatedAt.getTime() } : {};
+  turnId,
+}: SessionState): Pick<StatePatchRunRequest, "statusAt" | "runnerRunId"> {
+  if (statusUpdatedAt) {
+    return { statusAt: statusUpdatedAt.getTime() };
+  }
+
+  return turnId != null ? { runnerRunId: turnId } : {};
 }
 
 export async function syncRun(
@@ -77,7 +87,10 @@ export async function syncRun(
 ): Promise<StateRun> {
   const fields = statusFields(session);
 
-  if (fields.statusAt === undefined) {
+  if (
+    fields.statusAt === undefined &&
+    (fields.runnerRunId === undefined || fields.runnerRunId === run.runnerRunId)
+  ) {
     return run;
   }
 

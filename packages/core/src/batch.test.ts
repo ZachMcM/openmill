@@ -204,8 +204,8 @@ describe("parseBatchJson and parseBatchInput", () => {
     });
   });
 
-  it("rejects T3 Code and its provider IDs for the batch and for each job", () => {
-    for (const setting of [{ runner: "t3" }, { agent: "claudeAgent" }]) {
+  it("rejects T3 Code and empty agent names for the batch and for each job", () => {
+    for (const setting of [{ runner: "t3" }, { agent: "  " }]) {
       const [key = ""] = Object.keys(setting);
 
       expect(parseBatchInput({ ...setting, jobs: [{ prompt: "x" }] })).toMatchObject({

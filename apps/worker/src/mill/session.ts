@@ -9,13 +9,20 @@ import {
   prLabel,
   resolvePrompt,
   resolveRepoConfig,
+  runnerManagesWorktree,
   type Config,
   type PromptTarget,
   type StateJob,
   type StateRun,
 } from "@openmill/core";
 import { ApiClientError } from "@openmill/server/client";
-import { runnerFor, type SessionReplacement, type StartedSession } from "../runner/types.ts";
+import {
+  runnerFor,
+  type SessionReplacement,
+  type StartSessionInput,
+  type StartedSession,
+} from "../runner/types.ts";
+import { prepareSessionWorktree } from "../runner/worktree.ts";
 import { fetchDefaultBranch, git, remoteBranchExists, withRepoLock } from "../sys/git.ts";
 import { sessionRef, type MillDeps } from "./context.ts";
 import { interactiveReadyReason } from "./finish-run.ts";
@@ -195,12 +202,17 @@ async function startRun(
     if (job.threadId) {
       await closeSession(ctx, job);
       await whenReachable(ctx, () =>
-        ctx.state.patchJob(job.key, { threadId: null, sessionLabel: null, agentSessionId: null }),
+        ctx.state.patchJob(job.key, {
+          threadId: null,
+          threadLink: null,
+          sessionLabel: null,
+          agentSessionId: null,
+        }),
       );
     }
 
     const existingBranch = run.kind !== "feature";
-    const started = await runner.start({
+    const input: StartSessionInput = {
       ...setup,
       repoPath: job.repoPath,
       message: text,
@@ -220,7 +232,19 @@ async function startRun(
       agent: run.agent ?? undefined,
       model: run.model ?? undefined,
       effort: run.effort ?? undefined,
-    });
+    };
+
+    if (!runnerManagesWorktree(job.runner)) {
+      const dirs = await prepareSessionWorktree(input, ctx);
+
+      if (!dirs) {
+        return;
+      }
+
+      Object.assign(input, dirs);
+    }
+
+    const started = await runner.start(input);
 
     if (!started || !(await attachSession(ctx, job, run, started))) {
       return;
@@ -279,7 +303,7 @@ async function tryAttachSession(
   ctx: MillDeps,
   job: StateJob,
   run: StateRun,
-  { threadId, sessionLabel }: StartedSession,
+  { threadId, sessionLabel, turnId, threadLink, worktreePath }: StartedSession,
 ): Promise<boolean> {
   const before = ctx.state.getJob(job.key);
 
@@ -291,13 +315,18 @@ async function tryAttachSession(
     return false;
   }
 
-  await ctx.state.patchRun(run.id, { threadId });
+  await ctx.state.patchRun(run.id, { threadId, runnerRunId: turnId });
 
   let after: StateJob | undefined;
 
   if (before.threadId === null) {
     try {
-      after = await ctx.state.patchJob(job.key, { threadId, sessionLabel: sessionLabel ?? null });
+      after = await ctx.state.patchJob(job.key, {
+        threadId,
+        sessionLabel: sessionLabel ?? null,
+        threadLink,
+        worktreePath: worktreePath ?? undefined,
+      });
     } catch (error) {
       await ctx.state.refresh().catch(() => {});
 
@@ -331,12 +360,8 @@ export async function saveReplacement(
   ctx: MillDeps,
   key: number,
   replacedThreadId: string,
-  { threadId, sessionLabel, agentSessionId }: SessionReplacement,
+  { threadId, sessionLabel, agentSessionId, turnId, threadLink, worktreePath }: SessionReplacement,
 ): Promise<void> {
-  if (threadId === undefined && sessionLabel === undefined && agentSessionId === undefined) {
-    return;
-  }
-
   if (ctx.state.getJob(key)?.threadId !== replacedThreadId) {
     return;
   }
@@ -344,19 +369,25 @@ export async function saveReplacement(
   const run = ctx.state.latestRun(key);
 
   // The job goes last, because a repeat after a lost connection stops once it has the new session.
-  if (run && threadId !== undefined) {
-    await ctx.state.patchRun(run.id, { threadId });
+  if (run && (threadId !== undefined || turnId !== undefined)) {
+    await ctx.state.patchRun(run.id, { threadId, runnerRunId: turnId });
   }
 
-  await ctx.state.patchJob(key, {
-    ...(threadId !== undefined ? { threadId } : {}),
-    ...(agentSessionId !== undefined ? { agentSessionId } : {}),
-    ...(threadId !== undefined
-      ? { sessionLabel: sessionLabel ?? null }
-      : sessionLabel !== undefined
-        ? { sessionLabel }
-        : {}),
-  });
+  if (
+    threadId !== undefined ||
+    sessionLabel !== undefined ||
+    agentSessionId !== undefined ||
+    threadLink !== undefined ||
+    worktreePath != null
+  ) {
+    await ctx.state.patchJob(key, {
+      threadId,
+      agentSessionId,
+      threadLink,
+      worktreePath: worktreePath ?? undefined,
+      sessionLabel: threadId === undefined ? sessionLabel : (sessionLabel ?? null),
+    });
+  }
 }
 
 function promptTarget(job: StateJob): PromptTarget | undefined {

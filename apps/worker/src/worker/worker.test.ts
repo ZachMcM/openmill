@@ -328,6 +328,9 @@ describe("Worker over StateClient", () => {
     });
 
     // 2. Worker A reports parent done with an open PR -> Worker B sees child unblock and launch.
+    // The stub agent never pushes, so supply the parent ref for the child checkout.
+    git(repoB, "update-ref", `refs/remotes/origin/${parentJob.branchName}`, "main");
+
     const parentRun = workerA.mill.state.latestRun(parentJob.key)!;
 
     await workerA.mill.state.patchRun(parentRun.id, {
@@ -1209,8 +1212,7 @@ describe("Worker over StateClient", () => {
       return job?.threadId === "block-slow" ? job : undefined;
     });
 
-    // Give slow a real clean worktree on disk so its prune takes longer than fast's.
-    git(repoA, "worktree", "add", "-q", slowJob.worktreePath, "-b", slowJob.branchName, "main");
+    expect(existsSync(slowJob.worktreePath)).toBe(true);
 
     const cancelResult = await cli.jobs.cancel("slow", repoA);
 
@@ -1292,7 +1294,6 @@ describe("Worker over StateClient", () => {
       return found?.threadId === "block-live" ? found : undefined;
     });
 
-    git(repoA, "worktree", "add", "-q", job.worktreePath, "-b", job.branchName, "main");
     await worker.mill.state.patchJob(job.key, {
       baseBranch: "origin/main",
       prBaseBranch: "main",

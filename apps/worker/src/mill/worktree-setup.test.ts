@@ -22,7 +22,7 @@ import {
 } from "@openmill/server/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRexRunner } from "../runner/rex/index.ts";
-import { setUpWorktree } from "../runner/rex/worktree.ts";
+import { setUpWorktree } from "../runner/worktree.ts";
 import { gitDirs, openNewBranch } from "../sys/git.ts";
 import type { MillDeps } from "./context.ts";
 import { removeWorktreeIfSafe } from "./lifecycle.ts";

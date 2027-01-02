@@ -6,6 +6,7 @@ import {
   RUNNER_LABELS,
   RUNNERS,
   isUnstarted,
+  isAgent,
   parseEffort,
   resolveExecution,
   savedExecution,
@@ -136,7 +137,7 @@ function promptJobAgent({ agent }: ExecutionSettings): Promise<AgentName | undef
     "Agent",
     AGENT_OPTIONS,
     undefined,
-    agent === null ? undefined : { label: `Default (${AGENT_LABELS[agent]})` },
+    isAgent(agent) ? { label: `Default (${AGENT_LABELS[agent]})` } : undefined,
   );
 }
 

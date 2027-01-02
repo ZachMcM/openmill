@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { RunnerName } from "./config.ts";
+import type { RunnerName } from "./runners.ts";
 import { resolveExecution, type ExecutionOverrides, type ExecutionSettings } from "./execution.ts";
 
 // Only one runner can be selected today, but the rules cover more.

@@ -354,12 +354,31 @@ it("keeps PR stacks without explicit dependency edges deferred together on colli
   expect(stackedOn(updatedChild, updatedParent)).toBe(true);
 });
 
-it("prepare backfills legacy metadata without starting queued jobs until start runs", async () => {
-  const repo = realpathSync(mkdtempSync(join(dir, "prepare-")));
+function createCheckout(): string {
+  const repo = realpathSync(mkdtempSync(join(dir, "checkout-")));
 
-  execFileSync("git", ["init", "-q"], { cwd: repo });
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "base",
+    ],
+    { cwd: repo },
+  );
   execFileSync("git", ["remote", "add", "origin", "git@github.com:Org/App.git"], { cwd: repo });
 
+  return repo;
+}
+
+it("prepare backfills legacy metadata without starting queued jobs until start runs", async () => {
+  const repo = createCheckout();
   const job = insertJob(db, {
     id: "queued-job",
     repoId: repo,
@@ -408,8 +427,8 @@ it("prepare backfills legacy metadata without starting queued jobs until start r
 });
 
 it("enforces per-checkout concurrency limits rather than using the oldest row's repoPath", async () => {
-  const cloneA = "/clones/a";
-  const cloneB = "/clones/b";
+  const cloneA = createCheckout();
+  const cloneB = createCheckout();
 
   // Older finished job on cloneA has high concurrency; cloneB is capped at 1 and already running 1.
   insertJob(db, {

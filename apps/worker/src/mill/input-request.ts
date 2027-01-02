@@ -50,7 +50,8 @@ export async function dropStaleQuestion(
   const current = ctx.state.getJob(job.key);
 
   if (
-    !session?.statusUpdatedAt ||
+    !session ||
+    (!session.statusUpdatedAt && session.turnId == null) ||
     hasOpenWork(session) ||
     justWentIdle(session, Date.now()) ||
     hasNewerTurn(run, session) ||

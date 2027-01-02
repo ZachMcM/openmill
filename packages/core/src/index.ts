@@ -17,6 +17,7 @@ export * from "./prompts.ts";
 export * from "./prune.ts";
 export * from "./remote-server.ts";
 export * from "./repo.ts";
+export * from "./runners.ts";
 export * from "./scheduling.ts";
 export * from "./since.ts";
 export * from "./state-api.ts";

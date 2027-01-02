@@ -7,8 +7,9 @@ export interface SessionState {
   status: "running" | "done" | "idle" | "error";
   // When the status changed. It's compared with times saved in the database, so an unchanged status
   // must keep its time when openmill restarts, even if the runner has to record when it first saw it.
-  // Null means the agent hasn't reported a status yet, which never settles a run.
   statusUpdatedAt: Date | null;
+  // Without a timestamp, an opaque turn ID identifies the active or latest turn.
+  turnId?: string | null;
   pendingRequestCount: number;
   pendingRequestReason?: string;
   pendingBackgroundTasks: number;
@@ -23,6 +24,9 @@ export interface WorktreeSetup {
 }
 
 export interface StartSessionInput extends WorktreeSetup {
+  // Present when openmill prepares the checkout.
+  gitDir?: string;
+  gitCommonDir?: string;
   repoPath: string;
   message: string;
   jobId: string;
@@ -85,14 +89,19 @@ export interface SendInput extends ReopenInput {
   prompt: string | null;
 }
 
-export interface StartedSession {
-  threadId: string;
+interface SessionMetadata {
   sessionLabel?: string | null;
+  turnId?: string | null;
+  worktreePath?: string | null;
+  threadLink?: string | null;
 }
 
-export interface SessionReplacement {
+export interface StartedSession extends SessionMetadata {
+  threadId: string;
+}
+
+export interface SessionReplacement extends SessionMetadata {
   threadId?: string;
-  sessionLabel?: string | null;
   // Null means the new conversation's ID isn't known yet, so the old one must be forgotten.
   agentSessionId?: string | null;
 }
@@ -136,6 +145,7 @@ export interface Runner {
   show(threadId: string): Promise<SessionLookup>;
   rename?(threadId: string, name: string): Promise<string | null | void>;
   interrupt?(target: { threadId: string; agent: string | null }): Promise<void>;
+  // Stop active work and release UI resources. Conversation history may be retained.
   close?(threadId: string): Promise<void>;
   // Explains why a gone session's agent exited, when the runner can tell.
   exitReason?(target: {

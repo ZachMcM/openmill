@@ -331,6 +331,7 @@ export function createWorkerRun(
       startSha: input.startSha ?? null,
       restack: input.restack ?? null,
       threadId: input.threadId ?? null,
+      runnerRunId: input.runnerRunId ?? null,
       ...(input.statusAt !== undefined
         ? { statusAt: input.statusAt === null ? null : new Date(input.statusAt) }
         : {}),
@@ -357,6 +358,7 @@ export function patchWorkerRun(db: Db, runId: number, patch: StatePatchRunReques
 
     updateRun(tx, runId, {
       ...(patch.threadId !== undefined ? { threadId: patch.threadId } : {}),
+      ...(patch.runnerRunId !== undefined ? { runnerRunId: patch.runnerRunId } : {}),
       ...(patch.trigger !== undefined ? { trigger: patch.trigger } : {}),
       ...(patch.statusAt !== undefined
         ? { statusAt: patch.statusAt === null ? null : new Date(patch.statusAt) }

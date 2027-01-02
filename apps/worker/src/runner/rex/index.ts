@@ -17,6 +17,7 @@ import type {
   SessionState,
   StartedSession,
 } from "../types.ts";
+import { setUpWorktree } from "../worktree.ts";
 import {
   checkAgentVersion,
   interruptKey,
@@ -32,7 +33,6 @@ import { watchEvents } from "./events.ts";
 import { ownsStatus, parseCwd, parseOccupant, parseSession } from "./status.ts";
 import { createTabs } from "./tabs.ts";
 import { findTranscriptFile } from "./transcripts.ts";
-import { prepareWorktree, setUpWorktree } from "./worktree.ts";
 
 // Rex may still be bringing an agent back after a restart.
 const RESTORE_GRACE_MS = 30_000;
@@ -326,23 +326,15 @@ export function createRexRunner(
 
     async start(input) {
       const agent = requireAgent(input.agent);
-      const { repoPath, worktreePath, isCurrent } = input;
-      const dirs = await withRepoLock(repoPath, async () => {
-        if (!isCurrent()) {
-          return undefined;
-        }
+      const { repoPath, worktreePath, gitDir, gitCommonDir } = input;
 
-        await prepareWorktree(input);
-
-        return gitDirs(worktreePath);
-      });
-
-      if (!dirs || !(await setUpWorktree(input, dirs.gitDir, { log, shutdown }))) {
-        return undefined;
+      if (!gitDir || !gitCommonDir) {
+        throw new Error("Rex needs a prepared worktree");
       }
 
       const { command, agentSessionId } = launchAgent(agent, {
-        ...dirs,
+        gitDir,
+        gitCommonDir,
         trustedPath: await trustedWorktree(agent, repoPath, worktreePath),
         prompt: input.message,
         sessionId: randomUUID(),

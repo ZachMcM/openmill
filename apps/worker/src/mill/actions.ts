@@ -234,13 +234,14 @@ export async function handoffJobById(
   }
 
   if (
-    request.agent === current.agent &&
+    (request.runner ?? current.runner) === current.runner &&
+    (request.agent === undefined || request.agent === current.agent) &&
     request.model === undefined &&
     request.effort === undefined
   ) {
     throw new ApiError(
       409,
-      `${job.id} already uses ${request.agent}; name another agent, pass --model or --effort, or run openmill requeue ${job.id}`,
+      `${job.id} already uses ${current.agent ?? current.runner}; name another agent, pass --model or --effort, or run openmill requeue ${job.id}`,
     );
   }
 
