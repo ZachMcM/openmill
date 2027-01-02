@@ -197,6 +197,14 @@ async function promptConfig(path: string, current: Config): Promise<WizardResult
     "Install the openmill agent skill? Pick where, or deselect all to skip.",
   );
 
+  // An older worker would reload the migrated file without seeing worktree setup.
+  const client = localClient();
+  const status = await workerStatus(client);
+
+  if (status && isNewerVersion(pkg.version, status.version)) {
+    await stopWorker(client);
+  }
+
   await writeSetupFields(path, choice);
   warnProblem(await writeConfigValue(path, "concurrency", Number(concurrency)));
 

@@ -85,8 +85,14 @@ has no `agent` key.
 
 openmill reads legacy flat Rex settings into the matching block and renames `rex_worktree_setup`
 to `worktree_setup`. Existing nested values win, including `null`. The next config write saves the
-new format. Before downgrading, keep a copy of your old file because earlier releases read only
-flat settings. See [Coming from T3 Code](#coming-from-t3-code) for files without a named runner.
+new format. See [Coming from T3 Code](#coming-from-t3-code) for files without a named runner.
+
+**Before upgrading**, save a copy of `config.json` if you may need to roll back. Installation
+can rewrite the file. Older releases read only flat settings. To downgrade, stop the worker
+and restore the old file before starting the older release. Without a backup, move the fields
+from `runners.rex` back to their parent scope globally and in each repo, keep `runner` set to
+`rex` globally, and rename each `worktree_setup` to `rex_worktree_setup`. Remove the migrated
+Rex blocks so they won't override later flat edits when you upgrade again.
 
 | Setting  | Value                                                                             |
 | -------- | --------------------------------------------------------------------------------- |

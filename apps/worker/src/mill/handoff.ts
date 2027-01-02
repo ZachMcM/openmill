@@ -105,12 +105,11 @@ export async function rerunWith(
     throw conflict(`${job.id} has no run to hand off; reply in its session (${session})`);
   }
 
-  const saved = savedExecution(job) ?? { runner, agent: null, model: null, effort: null };
-  const settings = resolveRunnerSettings(
-    ctx.runners,
-    { ...saved, runners: resolveRepoConfig(config, job.repoPath).runners },
-    [overrides],
-  );
+  const base =
+    runner !== job.runner
+      ? resolveRepoConfig(config, job.repoPath)
+      : (savedExecution(job) ?? { runner, agent: null, model: null, effort: null });
+  const settings = resolveRunnerSettings(ctx.runners, base, [overrides]);
 
   if (!settings.ok) {
     throw new ApiError(400, settings.error);
